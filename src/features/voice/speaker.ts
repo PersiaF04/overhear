@@ -5,6 +5,8 @@ const REPEAT_MS = 30_000;
 const queue: string[] = [];
 const recent = new Map<string, number>();
 let busy = false;
+/** Chrome refuses speech before the first user gesture; hold the queue until one. */
+let blocked = false;
 let lastStart = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -33,7 +35,7 @@ export function hush() {
 }
 
 function pump() {
-  if (busy || !queue.length) return;
+  if (busy || blocked || !queue.length) return;
   const wait = lastStart + GAP_MS - Date.now();
   if (wait > 0) { clearTimeout(timer); timer = setTimeout(pump, wait); return; }
   const u = new SpeechSynthesisUtterance(queue.shift()!);
@@ -45,7 +47,14 @@ function pump() {
   let done = false;
   const finish = () => { if (done) return; done = true; busy = false; emit(false); pump(); };
   u.onend = finish;
-  u.onerror = finish;
+  u.onerror = (e) => {
+    if (e.error === "not-allowed" && !done) {
+      queue.unshift(u.text);
+      blocked = true;
+      window.addEventListener("pointerdown", () => { blocked = false; lastStart = 0; pump(); }, { once: true });
+    }
+    finish();
+  };
   // Some browsers drop onend; never let the queue stall.
   setTimeout(finish, 4000 + u.text.length * 120);
   emit(true);

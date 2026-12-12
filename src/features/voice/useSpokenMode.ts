@@ -41,6 +41,7 @@ export function useSpokenMode(room: RoomState, me: Participant | null) {
   }, [room, on]);
 
   useEffect(() => { if (!on) hush(); }, [on]);
+  useEffect(() => hush, []);
 
   const toggle = useCallback(() => {
     localStorage.setItem(KEY, on ? "off" : "on");

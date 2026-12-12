@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRooms } from "../room.ts";
 import { createBuilder } from "./builder.ts";
-import { createSteer } from "./steer.ts";
+import { createSteer, voiceChange } from "./steer.ts";
 
 function setup(run: (p: string) => Promise<string>) {
   const rooms = createRooms(); const r = rooms.createRoom("S");
@@ -17,7 +17,7 @@ function setup(run: (p: string) => Promise<string>) {
 }
 const settle = (jobs: Map<string, Promise<void>>, id: string) => jobs.get(id)!;
 
-test("steer: guest suggests, host applies, live app updates to version 2", async () => {
+test("steer: guest suggests, host applies, live app updates to version 2; undo makes version 3", async () => {
   const t = setup(async (p) => p.startsWith("Change requested") ? "<html>dark</html>" : "<html>v1</html>");
   await t.build(t.id);
   const c = t.steer.change(t.id, t.guest, "make it dark");
@@ -29,6 +29,11 @@ test("steer: guest suggests, host applies, live app updates to version 2", async
   assert.deepEqual(b.versions!.map((v) => [v.n, v.change]), [[1, undefined], [2, "make it dark"]]);
   assert.equal(b.changes![0].status, "applied");
   assert.equal(b.url, "https://x/v2");
+  t.steer.undo(t.id, t.host);
+  await settle(t.jobs, t.id);
+  b = t.rooms.get(t.id)!.build;
+  assert.deepEqual(t.deployed, ["<html>v1</html>", "<html>dark</html>", "<html>v1</html>"]);
+  assert.equal(b.versions!.at(-1)!.change, "Back to version 1");
 });
 
 test("steer: a host change while the first version is written restarts it with the change", async () => {
@@ -48,12 +53,20 @@ test("steer: a host change while the first version is written restarts it with t
   assert.deepEqual(b.versions!.map((v) => v.change), ["make it dark"], "the replaced run must not overwrite the new one");
 });
 
-test("steer: rejects, empty text and idle builds", async () => {
+test("steer: rejects, empty text, idle builds and early undo", async () => {
   const t = setup(async () => "<html>a</html>");
   assert.throws(() => t.steer.change(t.id, t.host, "x"), /build the app first/);
   await t.build(t.id);
   assert.throws(() => t.steer.change(t.id, t.host, "  "), /say what/);
+  assert.throws(() => t.steer.undo(t.id, t.host), /nothing to undo/);
   const c = t.steer.change(t.id, t.guest, "bigger");
   t.steer.decide(t.id, c.id, t.host, "reject");
   assert.equal(t.rooms.get(t.id)!.build.changes![0].status, "rejected");
+});
+
+test("voiceChange picks out spoken change requests only", () => {
+  assert.equal(voiceChange("Helper, make it dark"), "make it dark");
+  assert.equal(voiceChange("hey helper add a price filter"), "add a price filter");
+  assert.equal(voiceChange("make it dark"), undefined);
+  assert.equal(voiceChange("Helper, research desks"), undefined);
 });

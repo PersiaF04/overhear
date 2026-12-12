@@ -170,3 +170,22 @@ test("GET /build/preview serves the sandboxed page, 204 before any", async () =>
     assert.match(res.headers.get("content-security-policy")!, /sandbox/);
   } finally { srv.close(); }
 });
+
+test("POST /build/change, /build/change/:id, /build/undo reach the steer", async () => {
+  const rooms = createRooms(); const r = rooms.createRoom("S"); const calls: string[] = [];
+  const steer = {
+    change: (_id: string, pid: string, text: string) => { calls.push(`change ${pid} ${text}`); return { id: "c1" }; },
+    decide: (_id: string, cid: string, pid: string, d: string) => { calls.push(`decide ${cid} ${pid} ${d}`); },
+    undo: (_id: string, pid: string) => { calls.push(`undo ${pid}`); },
+  };
+  const srv = createServer(createRoutes({ rooms, steer })); await new Promise<void>((ok) => srv.listen(0, ok));
+  const post = (path: string, body: unknown) => fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/rooms/${r.id}/build/${path}`,
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post("change", { participantId: "p", text: "dark" })).status, 201);
+    assert.equal((await post("change/c1", { participantId: "p", decision: "apply" })).status, 202);
+    assert.equal((await post("change/c1", { participantId: "p", decision: "maybe" })).status, 400);
+    assert.equal((await post("undo", { participantId: "p" })).status, 202);
+    assert.deepEqual(calls, ["change p dark", "decide c1 p apply", "undo p"]);
+  } finally { srv.close(); }
+});

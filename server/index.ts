@@ -9,6 +9,8 @@ import { createReplay } from "./replay/player.ts";
 import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
 import { createTts } from "./tts.ts";
+import { createSteer, voiceChange } from "./build/steer.ts";
+import type { Coordinator } from "./ports.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
@@ -21,18 +23,35 @@ export const rooms = createRooms();
 const replay = createReplay(rooms);
 // One shared limiter: a build waits for agent turns instead of spawning another claude process.
 const run = limitConcurrency(runClaude, maxClaude());
-// Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
-if (process.env.OVERHEAR_AGENTS !== "off") {
-  rooms.setCoordinator(gateCoordinator(createCoordinator(rooms, run), replay.isReplaying));
-}
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = new Map<string, string>();
 const built = new Map<string, string>();
 const previews = new Map<string, string>();
-const build = createBuilder({ rooms, run, built, previews, deploy: createDeploy(process.env, { apps }) });
+const running = new Map<string, AbortController>();
+const jobs = new Map<string, Promise<void>>();
+const history = new Map<string, string[]>();
+const deploy = createDeploy(process.env, { apps });
+const build = createBuilder({ rooms, run, built, previews, running, jobs, history, deploy });
+const steer = createSteer({ rooms, run, deploy, build, built, jobs, history });
+// "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
+const steerByVoice = (inner: Coordinator): Coordinator => ({
+  nudge: (roomId) => inner.nudge(roomId),
+  onUtterance(roomId, u) {
+    const text = voiceChange(u.text); const room = rooms.get(roomId);
+    if (text && !u.ignored && room && room.build.status !== "idle" && room.participants.some((p) => p.id === u.speakerId)) {
+      try { steer.change(roomId, u.speakerId, text); return; } catch { /* not steerable now: let the agents hear it */ }
+    }
+    inner.onUtterance(roomId, u);
+  },
+});
+// Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
+if (process.env.OVERHEAR_AGENTS !== "off") {
+  rooms.setCoordinator(steerByVoice(gateCoordinator(createCoordinator(rooms, run), replay.isReplaying)));
+}
 export const deps: RouteDeps = {
   rooms,
   build,
+  steer,
   speak: createTts(),
   previews,
   replay: (roomId, script) => {

@@ -80,3 +80,16 @@ test("utterances flag directives, notify the coordinator and bump version", () =
   for (let i = 0; i < 310; i++) rooms.addUtterance(room.id, "Ana", `l${i}`);
   assert.equal(room.transcript.length, 300);
 });
+
+test("a pending proposal settles when the last non-voter stops listening", () => {
+  const { rooms, room, a, b, propose } = setup();
+  rooms.setApprovalMode(room.id, a.id, "everyone");
+  rooms.setListening(room.id, a.id, true);
+  rooms.setListening(room.id, b.id, true);
+  const p = propose();
+  rooms.vote(room.id, p.id, a.id, "approve");
+  assert.equal(p.status, "pending");
+  rooms.setListening(room.id, b.id, false);
+  assert.equal(p.status, "approved");
+  assert.equal(room.canvas.length, 1);
+});

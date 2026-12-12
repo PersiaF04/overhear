@@ -70,3 +70,16 @@ test("closing a participant's last SSE stream clears their listening flag", asyn
     assert.equal(rooms.get(room.id)!.participants[0].listening, false);
   } finally { stop(); }
 });
+
+test("a malformed request target gets an error response, not a crash", async () => {
+  const { base, stop } = await start();
+  const { request } = await import("node:http");
+  try {
+    const status = await new Promise<number>((resolve, reject) => {
+      const r = request(base, { path: "//[" }, (res) => { res.resume(); resolve(res.statusCode ?? 0); });
+      r.on("error", reject);
+      r.end();
+    });
+    assert.ok(status >= 400);
+  } finally { stop(); }
+});

@@ -101,9 +101,9 @@ export function createRoutes(deps: RouteDeps) {
   }
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const url = new URL(req.url ?? "/", "http://x");
-    const path = url.pathname;
     try {
+      const url = new URL(req.url ?? "/", "http://x");
+      const path = url.pathname;
       if (path === "/api/rooms" && req.method === "POST") {
         const b = await readJson(req);
         const title = typeof b.title === "string" ? b.title.slice(0, 80) : undefined;

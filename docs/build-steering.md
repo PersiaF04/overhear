@@ -1,0 +1,23 @@
+# Build view and steering (contract)
+
+The build becomes visible and steerable. Plain words only in the UI: no "deploy", "brief" or "HTML".
+
+## Stages (`BuildState.stage`)
+1. `reading`: "Reading your ideas". Show `inputs` (approved design and decision titles) as chips.
+2. `writing`: "Writing the app". `step` holds a live line ("Adding the search box"). The preview fills in.
+3. `checking`: "Checking it".
+4. `publishing`: "Putting it online". Then `status: "live"` with `url` and the QR.
+
+## Preview
+`previewRev` increases while the app is written (throttled to about once a second). When it changes,
+fetch `GET /api/rooms/:id/build/preview` (text/html, 204 if nothing yet) and show it in a sandboxed iframe (`srcdoc`).
+
+## Changes
+- `POST /api/rooms/:id/build/change` `{ participantId, text }`
+  - host: `queued`, then `applying` → `applied` (or `failed`). While writing, the build restarts with the change; once live, a quick update republishes it.
+  - anyone else: `suggested`; the host decides with
+- `POST /api/rooms/:id/build/change/:changeId` `{ participantId, decision: "apply" | "reject" }` (host only).
+- `POST /api/rooms/:id/build/undo` `{ participantId }` (host only): republishes the previous version; 409 with fewer than 2 versions.
+- Voice: a line starting "Helper, change/make/add …" while a build exists is treated as a change by the speaker.
+
+Every applied change adds a `BuildVersion`; the UI shows them as a timeline ("Persia asked: make it dark") with Undo.

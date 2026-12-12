@@ -103,8 +103,39 @@ export type ApprovalMode = "host" | "everyone";
 
 export type BuildStatus = "idle" | "building" | "deploying" | "live" | "failed";
 
+/** The four plain-language steps of a build, in order. */
+export type BuildStage = "reading" | "writing" | "checking" | "publishing";
+
+/** "Change something…": a request to change the app, typed or said while it builds or once it is live. */
+export interface BuildChange {
+  id: string;
+  /** Name of the person who asked. */
+  by: string;
+  text: string;
+  at: number;
+  /** suggested: waiting for the host (non-host asks). queued: will apply after the current step. */
+  status: "suggested" | "queued" | "applying" | "applied" | "rejected" | "failed";
+}
+
+/** One live version of the app; the newest is last. Undo goes back one. */
+export interface BuildVersion {
+  n: number;
+  url: string;
+  at: number;
+  /** The change that made this version; absent for the first build. */
+  change?: string;
+}
+
 /** "Build it": the approved designs and notes become a sample web app, deployed to Vercel. */
 export interface BuildState {
+  /** Which of the four steps is running (absent when idle). */
+  stage?: BuildStage;
+  /** Titles of the approved designs and decisions this build reads from, for "Reading your ideas". */
+  inputs?: string[];
+  /** Bumped as the app is written; fetch GET /api/rooms/:id/build/preview (text/html) when it changes. */
+  previewRev?: number;
+  changes?: BuildChange[];
+  versions?: BuildVersion[];
   status: BuildStatus;
   /** What the builder is doing now, in a few words. */
   step?: string;

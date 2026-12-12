@@ -72,13 +72,16 @@ def run_task(task):
     fd, result = tempfile.mkstemp(suffix=".json", prefix="overhear-research-")
     os.close(fd)
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "overhear_voice.py")
-    proc = subprocess.run([sys.executable, script, "--agent", "--task", task, "--result", result], stdin=subprocess.PIPE)
+    # stdin stays open: the child treats a line (or EOF) on stdin as "stop".
+    proc = subprocess.Popen([sys.executable, script, "--agent", "--task", task, "--result", result], stdin=subprocess.PIPE)
+    proc.wait()
     try:
         with open(result, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return {"ok": False, "error": f"agent exited with code {proc.returncode}"}
     finally:
+        proc.stdin.close()
         try:
             os.remove(result)
         except OSError:

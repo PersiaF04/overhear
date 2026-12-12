@@ -7,7 +7,8 @@ export function linkify(text: string): Part[] {
   const parts: Part[] = [];
   let last = 0;
   for (const m of text.matchAll(URL_RE)) {
-    const raw = m[0].replace(/[.,;:!?)\]]+$/, "");
+    let raw = m[0].replace(/[.,;:!?\]]+$/, "");
+    while (raw.endsWith(")") && raw.split(")").length > raw.split("(").length) raw = raw.slice(0, -1).replace(/[.,;:!?]+$/, "");
     let u: URL;
     try { u = new URL(raw); } catch { continue; }
     const at = m.index ?? 0;

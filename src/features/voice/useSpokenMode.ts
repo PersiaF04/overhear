@@ -15,6 +15,8 @@ export function spokenLines(before: RoomState, after: RoomState): string[] {
       lines.push(`${agentName(p.agentId)} has a ${p.kind} ready: ${p.title}. Approve it on screen.`);
     if (p.status === "approved" && was.get(p.id) !== "approved") lines.push(`Approved. ${p.title} is on the canvas.`);
   }
+  const known = new Set(before.notes.map((n) => n.id));
+  for (const n of after.notes) if (n.kind === "flag" && !known.has(n.id)) lines.push(`Heads up. ${n.text}`);
   const state = new Map(before.agents.map((a) => [a.id, a.state]));
   for (const a of after.agents)
     if (a.state === "interrupted" && state.get(a.id) !== "interrupted") lines.push(`Got it, ${a.name} is changing course.`);

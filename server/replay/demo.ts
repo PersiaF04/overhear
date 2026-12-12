@@ -76,6 +76,8 @@ const LINES: DemoLine[] = [
   { at: 113500, speaker: "Sam", text: "Okay, for the demo let's do one story end to end, maybe a two-minute short." },
   { at: 118500, speaker: "Persia", text: "Agreed. Open question is whether the storyboard frames are generated or drawn as stick figures." },
   { at: 123500, speaker: "Sam", text: "Stick figures for now. Fast, cheap, and it's obviously a draft, which is the point." },
+  { at: 129000, speaker: "Persia", text: "I'm not sure. Real generated frames would look way better in front of judges." },
+  { at: 134500, speaker: "Sam", text: "But generation is slow and burns credits. If it stalls live, the whole demo dies." },
 ];
 
 // --- Sketcher: first mockup (~900x600). Agents panel bottom-left, approvals right. ---
@@ -204,6 +206,12 @@ export const DEMO: DemoScript = {
         { kind: "todo", text: "Demo one two-minute story end to end", by: "Sam" },
         { kind: "question", text: "Storyboard frames: generated images or stick figures?", by: "Persia" },
         { kind: "decision", text: "Stick figures for now: fast, cheap and obviously a draft", by: "Sam" },
+      ],
+    },
+    {
+      at: 139000, agentId: "scribe", task: "Spotted a disagreement",
+      notes: [
+        { kind: "flag", text: "Persia wants generated frames for judges; Sam wants stick figures for reliability. Decide: stick figures live, generated frames in the video?", by: "Persia & Sam" },
       ],
     },
   ],

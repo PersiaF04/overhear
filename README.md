@@ -26,7 +26,7 @@ Nothing lands on the shared canvas until it's approved (by the host, or by every
 
 ## Demo
 
-1. `npm i`, then `npm run server` and `npm run dev` in two terminals (Chrome, mic allowed).
+1. `npm i`, then `npm start` (builds the UI and serves app + API on http://localhost:8787). For development: `npm run server` and `npm run dev`. Teammates on other laptops need HTTPS for the mic: `cloudflared tunnel --url http://localhost:8787`.
 2. Start a room, share the code, press **Start listening**, and talk.
 3. No mic? Use **Replay demo** to play a recorded conversation end to end.
 

@@ -128,6 +128,7 @@ test("routes: save to GitHub is host only, 409 unless live or while saving, 202,
     assert.equal((await post(gh, { participantId: host.id })).status, 202);
     assert.deepEqual(saved, [roomId]);
     assert.equal((await post(gh, { participantId: host.id })).status, 409);
+    assert.equal((await post(`/api/rooms/${roomId}/build`, { participantId: host.id })).status, 409, "no rebuild while saving");
     assert.equal((await post(`/api/rooms/${roomId}/saveRepo`, { participantId: host.id })).status, 404);
     assert.equal((await post(`/api/rooms/${roomId}/notes/github`, { participantId: host.id })).status, 404);
   } finally { server.closeAllConnections(); server.close(); }

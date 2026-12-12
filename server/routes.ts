@@ -85,6 +85,7 @@ export function createRoutes(deps: RouteDeps) {
       const room = rooms.get(id)!;
       if (room.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can build");
       if (room.build.status === "building" || room.build.status === "deploying") throw new RoomError(409, "a build is already running");
+      if (room.build.repoSaving) throw new RoomError(409, "wait for Save to GitHub to finish");
       if (!deps.build) throw new RoomError(501, "build not available");
       deps.build(id).catch((e) => console.error("build failed:", e));
       send(res, 202);

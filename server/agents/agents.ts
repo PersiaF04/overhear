@@ -1,0 +1,88 @@
+// The three agents as data, the prompt they see and a tolerant parser for what they send back.
+import type { NoteKind, ProposalKind, RoomState, SkeletonElement, Utterance } from "../../src/shared/contract.ts";
+
+export interface AgentDef { id: string; name: string; role: string; output: "notes" | "drawing"; kinds: ProposalKind[]; system: string }
+
+const JSON_ONLY = "Reply with one JSON object only: no prose, no code fences.";
+const DRAW_RULES = "Elements are Excalidraw skeletons: {type:\"rectangle\"|\"ellipse\"|\"diamond\"|\"text\"|\"arrow\"|\"line\", id, x, y, width?, height?, label?:{text}, text?, points?:[[0,0],[dx,dy]], start?:{id}, end?:{id}}. Use 8-25 elements inside a 900x600 box with top-left at the given origin. basedOn lists the [ids] of the transcript lines you used. If nothing in the conversation is worth drawing, reply {\"none\":true}.";
+
+export const AGENTS: AgentDef[] = [
+  { id: "scribe", name: "Scribe", role: "Takes notes", output: "notes", kinds: ["notes"],
+    system: `You are Scribe, a silent note-taker for a hackathon team. From the transcript, extract NEW ideas, decisions, questions and todos not already in the notes. Each note at most 15 words; by = the speaker's name. ${JSON_ONLY} Shape: {"notes":[{"kind":"idea"|"decision"|"question"|"todo","text":"...","by":"Name"}]} (empty array if nothing new).` },
+  { id: "sketcher", name: "Sketcher", role: "Draws UI mockups", output: "drawing", kinds: ["mockup"],
+    system: `You are Sketcher. You draw a lo-fi wireframe of the product screen the team is describing: a screen frame, header, buttons, inputs, lists, as labelled rectangles and text. ${DRAW_RULES} ${JSON_ONLY} Shape: {"title":"...","summary":"1-2 sentences","basedOn":["id"],"elements":[...]}` },
+  { id: "architect", name: "Architect", role: "Draws architecture and flows", output: "drawing", kinds: ["architecture", "flow"],
+    system: `You are Architect. You draw the system architecture or user flow the team is describing: labelled boxes (rectangle with label.text and a unique id) joined by arrows whose start/end {id} name the boxes; arrows may carry label.text. ${DRAW_RULES} ${JSON_ONLY} Shape: {"kind":"architecture"|"flow","title":"...","summary":"1-2 sentences","basedOn":["id"],"elements":[...]}` },
+];
+
+export function agentById(id: string): AgentDef {
+  const a = AGENTS.find((x) => x.id === id);
+  if (!a) throw new Error(`unknown agent ${id}`);
+  return a;
+}
+
+/** Which agent an instruction is for. */
+export function routeDirective(text: string): string {
+  const t = text.toLowerCase();
+  if (/\b(architecture|diagram|flow|backend|system)/.test(t)) return "architect";
+  if (/\b(draw|screen|mockup|ui|page)/.test(t)) return "sketcher";
+  if (/\b(note|remember|decision|todo)/.test(t)) return "scribe";
+  return "sketcher";
+}
+
+export function canvasSummary(canvas: SkeletonElement[]): string {
+  const labels = canvas.map((e) => e.label?.text ?? e.text).filter((s): s is string => !!s);
+  return canvas.length ? `${canvas.length} elements: ${labels.slice(0, 30).join(", ")}` : "empty";
+}
+
+export function buildPrompt(agent: AgentDef, room: RoomState, directives: Utterance[], origin = { x: 0, y: 0 }): string {
+  const lines = room.transcript.filter((u) => !u.directive).slice(-40);
+  const pending = room.proposals.find((p) => p.agentId === agent.id && p.status === "pending");
+  return [
+    ...directives.map((d) => `Instruction from ${d.speakerName}: ${d.text}`),
+    "Transcript:", ...lines.map((u) => `[${u.id}] ${u.speakerName}: ${u.text}`),
+    "Notes:", ...(room.notes.length ? room.notes.slice(-30).map((n) => `- (${n.kind}) ${n.text}`) : ["none"]),
+    `Canvas: ${canvasSummary(room.canvas)}`,
+    pending ? `Your pending proposal: ${pending.title} (replace it only with something better)` : "",
+    agent.output === "drawing" ? `Origin: x=${origin.x}, y=${origin.y}` : "",
+  ].filter(Boolean).join("\n");
+}
+
+/** Strips code fences and takes the outermost {...}. */
+export function extractJson(raw: string): unknown {
+  const s = raw.replace(/```(?:json)?/gi, "");
+  const a = s.indexOf("{"); const b = s.lastIndexOf("}");
+  if (a < 0 || b <= a) return undefined;
+  try { return JSON.parse(s.slice(a, b + 1)); } catch { return undefined; }
+}
+
+export interface ParsedNote { kind: NoteKind; text: string; by?: string }
+export interface ParsedDrawing { kind: ProposalKind; title: string; summary: string; basedOn: string[]; elements: SkeletonElement[] }
+export type AgentOutput = { type: "notes"; notes: ParsedNote[] } | { type: "drawing"; drawing: ParsedDrawing } | { type: "none" };
+
+const KINDS = ["idea", "decision", "question", "todo"];
+const TYPES = ["rectangle", "ellipse", "diamond", "text", "arrow", "line"];
+const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+const isEl = (e: unknown): e is SkeletonElement => {
+  const o = e as SkeletonElement;
+  return !!o && TYPES.includes(o.type) && Number.isFinite(o.x) && Number.isFinite(o.y);
+};
+
+/** Validated output, or null when the reply is unusable. */
+export function parseOutput(agent: AgentDef, raw: string): AgentOutput | null {
+  const o = extractJson(raw) as Record<string, unknown> | undefined;
+  if (!o || typeof o !== "object") return null;
+  if (o.none === true) return { type: "none" };
+  if (agent.output === "notes") {
+    if (!Array.isArray(o.notes)) return null;
+    const notes = (o.notes as Record<string, unknown>[])
+      .filter((n) => n && KINDS.includes(n.kind as string) && str(n.text))
+      .map((n) => ({ kind: n.kind as NoteKind, text: (n.text as string).trim().split(/\s+/).slice(0, 15).join(" "), by: str(n.by) ? n.by : undefined }));
+    return { type: "notes", notes };
+  }
+  const els = Array.isArray(o.elements) ? o.elements.filter(isEl) : [];
+  if (!str(o.title) || els.length < 3) return null;
+  const kind = agent.kinds.includes(o.kind as ProposalKind) ? (o.kind as ProposalKind) : agent.kinds[0];
+  const basedOn = Array.isArray(o.basedOn) ? o.basedOn.filter(str) : [];
+  return { type: "drawing", drawing: { kind, title: o.title, summary: str(o.summary) ? o.summary : "", basedOn, elements: els.slice(0, 40) } };
+}

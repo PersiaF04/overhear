@@ -7,6 +7,7 @@ import { CanvasArea } from "./features/canvas/CanvasArea.tsx";
 import { ApprovalsPanel } from "./features/approvals/ApprovalsPanel.tsx";
 import { NotesPanel } from "./features/notes/NotesPanel.tsx";
 import { BuildPanel } from "./features/build/BuildPanel.tsx";
+import { SpokenToggle } from "./features/voice/SpokenToggle.tsx";
 
 export function Room({ roomId }: { roomId: string }) {
   const [pid, setPid] = useState(() => loadIdentity(roomId)?.participantId ?? null);
@@ -24,7 +25,7 @@ export function Room({ roomId }: { roomId: string }) {
     <div className="grid h-full grid-cols-[320px_1fr_360px] grid-rows-[56px_1fr] overflow-hidden">
       <TopBar {...props} />
       <aside className="min-h-0 overflow-y-auto border-r border-line bg-panel"><TranscriptRail {...props} /></aside>
-      <main className="relative min-h-0 min-w-0"><CanvasArea {...props} /></main>
+      <main className="relative min-h-0 min-w-0"><CanvasArea {...props} /><SpokenToggle {...props} /></main>
       <aside className="grid min-h-0 grid-rows-[auto_minmax(0,1fr)_minmax(0,1fr)] border-l border-line bg-panel">
         <div className="border-b border-line"><BuildPanel {...props} /></div>
         <div className="min-h-0 overflow-y-auto border-b border-line"><ApprovalsPanel {...props} /></div>

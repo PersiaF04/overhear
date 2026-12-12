@@ -8,6 +8,8 @@ import { runClaude } from "./agents/runClaude.ts";
 import { createReplay } from "./replay/player.ts";
 import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
+import { createBuilder } from "./build/builder.ts";
+import { createDeploy } from "./build/deploy.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
@@ -15,12 +17,18 @@ const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_C
 
 export const rooms = createRooms();
 const replay = createReplay(rooms);
+// One shared limiter: a build waits for agent turns instead of spawning another claude process.
+const run = limitConcurrency(runClaude, maxClaude());
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
-  rooms.setCoordinator(gateCoordinator(createCoordinator(rooms, limitConcurrency(runClaude, maxClaude())), replay.isReplaying));
+  rooms.setCoordinator(gateCoordinator(createCoordinator(rooms, run), replay.isReplaying));
 }
+// Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
+const apps = new Map<string, string>();
+const build = createBuilder({ rooms, run, deploy: createDeploy(process.env, { apps }) });
 export const deps: RouteDeps = {
   rooms,
+  build,
   replay: (roomId, script) => {
     if (!rooms.get(roomId)) throw new RoomError(404, "room not found");
     try { replay(roomId, script); } catch { throw new RoomError(400, "unknown script"); }
@@ -31,6 +39,12 @@ const serveUi = createStatic();
 
 export const server = createServer((req, res) => {
   if (req.url === "/api/health") return health(req, res);
+  const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/?(?:\?.*)?$/.exec(req.url ?? "") : null;
+  if (app && apps.has(app[1])) {
+    // Sandboxed: generated code runs in an opaque origin and cannot fetch or post to the room API.
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "sandbox allow-scripts allow-forms allow-modals allow-popups; connect-src 'none'; form-action 'none'" });
+    return void res.end(apps.get(app[1]));
+  }
   if (!req.url?.startsWith("/api/") && req.method === "GET" && serveUi(req, res)) return;
   void routes(req, res);
 });

@@ -1,7 +1,7 @@
 // In-memory room store. Every mutation bumps version and notifies SSE subscribers.
 import { randomUUID, randomInt } from "node:crypto";
 import { isDirective } from "../src/shared/contract.ts";
-import type { AgentStatus, ApprovalMode, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
+import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
 
 export const PALETTE = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
@@ -137,6 +137,13 @@ export function createRooms(opts: RoomsOptions = {}) {
     return p;
   }
 
+  /** Merges a patch into the room's build state and broadcasts it. */
+  function setBuild(roomId: string, patch: Partial<BuildState>): void {
+    const room = must(roomId);
+    room.build = { ...room.build, ...patch };
+    changed(room);
+  }
+
   function subscribe(roomId: string, fn: (s: RoomState) => void): () => void {
     let set = subs.get(roomId);
     if (!set) subs.set(roomId, (set = new Set()));
@@ -183,7 +190,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    createRoom, join, setListening, setApprovalMode, vote, subscribe,
+    createRoom, join, setListening, setApprovalMode, vote, subscribe, setBuild,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
   };

@@ -54,3 +54,11 @@ body {
 .excalidraw .sidebar-trigger,
 .excalidraw .help-icon { display: none !important; }
 .excalidraw { --color-primary: #ff4a1c; --border-radius-lg: 6px; --border-radius-md: 6px; }
+
+.build-bar { position: relative; }
+.build-bar::after {
+  content: ""; position: absolute; inset: 0; width: 40%; border-radius: inherit;
+  background: var(--color-air); animation: build-slide 1.2s ease-in-out infinite;
+}
+@keyframes build-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .build-bar::after { animation: none; width: 100%; opacity: 0.6; } }

@@ -105,3 +105,16 @@ test("a waiting agent goes back to listening once its proposal is decided", () =
   assert.equal(a.state, "listening");
   assert.equal(a.task, "Approved: Home");
 });
+
+test("setBuild merges the patch, bumps version and broadcasts", () => {
+  const rooms = createRooms();
+  const room = rooms.createRoom();
+  let seen = 0;
+  rooms.subscribe(room.id, () => { seen++; });
+  const v = room.version;
+  rooms.setBuild(room.id, { status: "building", step: "a" });
+  rooms.setBuild(room.id, { step: "b" });
+  assert.deepEqual(rooms.get(room.id)!.build, { status: "building", step: "b" });
+  assert.equal(room.version, v + 2);
+  assert.equal(seen, 2);
+});

@@ -3,11 +3,11 @@ import type { PanelProps } from "./features/types.ts";
 import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 
 export function TopBar({ room, me }: PanelProps) {
-  const [copied, setCopied] = useState(false);
-  function copy() {
-    void navigator.clipboard?.writeText(`${location.origin}/r/${room.id}`);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
+  const [copied, setCopied] = useState<string | null>(null);
+  async function copy() {
+    const ok = await navigator.clipboard?.writeText(`${location.origin}/r/${room.id}`).then(() => true, () => false);
+    setCopied(ok ? "Copied" : "Copy failed");
+    setTimeout(() => setCopied(null), 1500);
   }
   return (
     <header className="col-span-3 flex items-center gap-6 border-b border-line bg-panel px-4">
@@ -16,7 +16,7 @@ export function TopBar({ room, me }: PanelProps) {
       </a>
       <button onClick={copy} title="Copy room link" className="flex items-center gap-2 rounded-md border border-line px-3 py-1 hover:bg-ground">
         <span className="font-mono text-xl font-semibold tracking-[0.2em]">{room.id}</span>
-        <span className="text-sm text-muted">{copied ? "Copied" : "Copy link"}</span>
+        <span className="text-sm text-muted">{copied ?? "Copy link"}</span>
       </button>
       <div id="agents-slot" className="min-w-0 flex-1"><AgentsStrip room={room} me={me} /></div>
       <ul className="flex items-center gap-2" aria-label="Participants">

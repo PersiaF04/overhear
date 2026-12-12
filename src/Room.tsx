@@ -35,10 +35,12 @@ export function Room({ roomId }: { roomId: string }) {
 function JoinPrompt({ roomId, onJoined }: { roomId: string; onJoined: (id: string) => void }) {
   const [name, setName] = useState(lastName);
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!name.trim()) return;
-    try { onJoined(await joinRoom(roomId, name.trim())); } catch (err) { setError((err as Error).message); }
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    try { onJoined(await joinRoom(roomId, name.trim())); } catch (err) { setError((err as Error).message); setBusy(false); }
   }
   return (
     <main className="grid h-full place-items-center px-6">
@@ -46,7 +48,7 @@ function JoinPrompt({ roomId, onJoined }: { roomId: string; onJoined: (id: strin
         <h1 className="text-3xl font-semibold">Join room <span className="font-mono">{roomId}</span></h1>
         <input className="field" autoFocus value={name} maxLength={40} placeholder="Your name"
           onChange={(e) => setName(e.target.value)} />
-        <button className="btn btn-air h-12 text-base">Join</button>
+        <button className="btn btn-air h-12 text-base" disabled={busy}>Join</button>
         {error && <p role="alert" className="text-air">{error}</p>}
       </form>
     </main>

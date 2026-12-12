@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { api, joinRoom, lastName } from "./lib/api.ts";
+import { api, joinRoom, lastName, loadIdentity } from "./lib/api.ts";
 import { navigate } from "./lib/nav.ts";
 
 export function Landing() {
@@ -9,7 +9,7 @@ export function Landing() {
   const [error, setError] = useState<string | null>(null);
 
   async function enter(roomId: string) {
-    await joinRoom(roomId, name.trim());
+    if (!loadIdentity(roomId)) await joinRoom(roomId, name.trim());
     navigate(`/r/${roomId}`);
   }
   async function run(fn: () => Promise<void>) {

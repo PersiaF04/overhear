@@ -39,3 +39,11 @@ export function saveIdentity(roomId: string, id: Identity): void {
 }
 export const lastName = () => localStorage.getItem("overhear:name") ?? "";
 export const rememberName = (name: string) => localStorage.setItem("overhear:name", name);
+
+/** Join a room and remember who this browser is in it. */
+export async function joinRoom(roomId: string, name: string): Promise<string> {
+  const p = await api.join(roomId, name);
+  rememberName(p.name);
+  saveIdentity(roomId, { participantId: p.id, name: p.name });
+  return p.id;
+}

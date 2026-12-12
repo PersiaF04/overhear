@@ -1,3 +1,9 @@
+import { Landing } from "./Landing.tsx";
+import { Room } from "./Room.tsx";
+import { usePath } from "./lib/nav.ts";
+
 export default function App() {
-  return <main className="grid h-full place-items-center text-3xl font-semibold">Overhear</main>;
+  const path = usePath();
+  const m = /^\/r\/([A-Za-z0-9]{5})\/?$/.exec(path);
+  return m ? <Room key={m[1]} roomId={m[1].toUpperCase()} /> : <Landing />;
 }

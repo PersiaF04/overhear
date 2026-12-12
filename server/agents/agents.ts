@@ -79,7 +79,7 @@ export function parseOutput(agent: AgentDef, raw: string): AgentOutput | null {
     if (!Array.isArray(o.notes)) return null;
     const notes = (o.notes as Record<string, unknown>[])
       .filter((n) => n && KINDS.includes(n.kind as string) && str(n.text))
-      .map((n) => ({ kind: n.kind as NoteKind, text: (n.text as string).trim().split(/\s+/).slice(0, 15).join(" "), by: str(n.by) ? n.by : undefined }));
+      .map((n) => ({ kind: n.kind as NoteKind, text: (n.text as string).trim().split(/\s+/).slice(0, n.kind === "flag" ? 30 : 15).join(" "), by: str(n.by) ? n.by : undefined }));
     return { type: "notes", notes };
   }
   const els = Array.isArray(o.elements) ? o.elements.filter(isEl) : [];

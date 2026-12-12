@@ -47,7 +47,7 @@ test("plays the whole demo in order with well-formed outputs", () => {
   const said = calls.filter((c) => c.op === "utterance").map((c) => c.text);
   assert.deepEqual(said, DEMO.lines.map((l) => l.text));
   assert.ok(said.length >= 20 && said.length <= 24);
-  assert.equal(calls.filter((c) => c.op === "notes").length, 3);
+  assert.equal(calls.filter((c) => c.op === "notes").length, 4); // three Scribe batches plus the disagreement flag
   const proposals = calls.filter((c) => c.op === "proposal").map((c) => c.proposal!);
   assert.deepEqual(proposals.map((p) => [p.agentId, p.kind]), [
     ["sketcher", "mockup"], ["architect", "architecture"], ["sketcher", "mockup"],

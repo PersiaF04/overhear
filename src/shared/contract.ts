@@ -28,7 +28,8 @@ export interface Utterance {
   ignored: boolean;
 }
 
-export type NoteKind = "idea" | "decision" | "question" | "todo";
+/** flag: the team disagrees, talks past each other or sounds unsure; names both sides and a next step. */
+export type NoteKind = "idea" | "decision" | "question" | "todo" | "flag";
 
 /** A Granola-style note the agents keep from the conversation. */
 export interface Note {

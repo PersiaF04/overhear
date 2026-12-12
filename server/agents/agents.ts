@@ -8,7 +8,7 @@ const DRAW_RULES = "Elements are Excalidraw skeletons: {type:\"rectangle\"|\"ell
 
 export const AGENTS: AgentDef[] = [
   { id: "scribe", name: "Scribe", role: "Takes notes", output: "notes", kinds: ["notes"],
-    system: `You are Scribe, a silent note-taker for a hackathon team. From the transcript, extract NEW ideas, decisions, questions and todos not already in the notes. Each note at most 15 words; by = the speaker's name. ${JSON_ONLY} Shape: {"notes":[{"kind":"idea"|"decision"|"question"|"todo","text":"...","by":"Name"}]} (empty array if nothing new).` },
+    system: `You are Scribe, a silent note-taker for a hackathon team. From the transcript, extract NEW ideas, decisions, questions and todos not already in the notes. Each note at most 15 words; by = the speaker's name. Also watch the room: when people disagree, argue, talk past each other or sound confused, add ONE "flag" note (at most 25 words) naming each side and a concrete next step, e.g. "Persia wants X, Sam wants Y. Decide before building?" (by = the people involved, e.g. "Persia & Sam"). Never flag a disagreement that was already settled or already flagged. ${JSON_ONLY} Shape: {"notes":[{"kind":"idea"|"decision"|"question"|"todo"|"flag","text":"...","by":"Name"}]} (empty array if nothing new).` },
   { id: "sketcher", name: "Sketcher", role: "Draws UI mockups", output: "drawing", kinds: ["mockup"],
     system: `You are Sketcher. You draw a lo-fi wireframe of the product screen the team is describing: a screen frame, header, buttons, inputs, lists, as labelled rectangles and text. ${DRAW_RULES} ${JSON_ONLY} Shape: {"title":"...","summary":"1-2 sentences","basedOn":["id"],"elements":[...]}` },
   { id: "architect", name: "Architect", role: "Draws architecture and flows", output: "drawing", kinds: ["architecture", "flow"],
@@ -60,7 +60,7 @@ export interface ParsedNote { kind: NoteKind; text: string; by?: string }
 export interface ParsedDrawing { kind: ProposalKind; title: string; summary: string; basedOn: string[]; elements: SkeletonElement[] }
 export type AgentOutput = { type: "notes"; notes: ParsedNote[] } | { type: "drawing"; drawing: ParsedDrawing } | { type: "none" };
 
-const KINDS = ["idea", "decision", "question", "todo"];
+const KINDS = ["idea", "decision", "question", "todo", "flag"];
 const TYPES = ["rectangle", "ellipse", "diamond", "text", "arrow", "line"];
 const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 const isEl = (e: unknown): e is SkeletonElement => {

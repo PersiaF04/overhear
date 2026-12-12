@@ -1,0 +1,171 @@
+// In-memory room store. Every mutation bumps version and notifies SSE subscribers.
+import { randomUUID, randomInt } from "node:crypto";
+import { isDirective } from "../src/shared/contract.ts";
+import type { AgentStatus, ApprovalMode, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
+import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
+
+export const PALETTE = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
+const TRANSCRIPT_LIMIT = 300;
+
+/** A failure the routes turn into an HTTP status. */
+export class RoomError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export interface RoomsOptions {
+  coordinator?: Coordinator;
+  now?: () => number;
+  id?: (kind: "room" | "item") => string;
+}
+
+export type Rooms = ReturnType<typeof createRooms>;
+
+function defaultId(kind: "room" | "item"): string {
+  if (kind === "item") return randomUUID();
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  return Array.from({ length: 5 }, () => abc[randomInt(abc.length)]).join("");
+}
+
+export function createRooms(opts: RoomsOptions = {}) {
+  const now = opts.now ?? Date.now;
+  const id = opts.id ?? defaultId;
+  let coordinator = opts.coordinator;
+  const rooms = new Map<string, RoomState>();
+  const subs = new Map<string, Set<(s: RoomState) => void>>();
+
+  function must(roomId: string): RoomState {
+    const room = rooms.get(roomId);
+    if (!room) throw new RoomError(404, "room not found");
+    return room;
+  }
+  function member(room: RoomState, participantId: string): Participant {
+    const p = room.participants.find((x) => x.id === participantId);
+    if (!p) throw new RoomError(400, "unknown participant");
+    return p;
+  }
+  function changed(room: RoomState): void {
+    room.version++;
+    for (const fn of subs.get(room.id) ?? []) fn(room);
+  }
+
+  function createRoom(title?: string): RoomState {
+    let roomId = id("room");
+    while (rooms.has(roomId)) roomId = id("room");
+    const t = now();
+    const agent = (aid: string, name: string, role: string): AgentStatus => ({ id: aid, name, role, state: "idle", updatedAt: t });
+    const room: RoomState = {
+      id: roomId, title: title?.trim() || "Hackathon room", hostId: null, approvalMode: "host",
+      participants: [], transcript: [], notes: [], canvas: [], proposals: [],
+      agents: [agent("scribe", "Scribe", "notes"), agent("sketcher", "Sketcher", "mockups"), agent("architect", "Architect", "architecture")],
+      version: 0,
+    };
+    rooms.set(roomId, room);
+    return room;
+  }
+
+  function join(roomId: string, name: string): Participant {
+    const room = must(roomId);
+    const p: Participant = {
+      id: id("item"), name, color: PALETTE[room.participants.length % PALETTE.length], listening: false, joinedAt: now(),
+    };
+    room.participants.push(p);
+    if (!room.hostId) room.hostId = p.id;
+    changed(room);
+    return p;
+  }
+
+  function setListening(roomId: string, participantId: string, listening: boolean): void {
+    const room = must(roomId);
+    member(room, participantId).listening = listening;
+    changed(room);
+  }
+
+  function setApprovalMode(roomId: string, participantId: string, mode: ApprovalMode): void {
+    const room = must(roomId);
+    member(room, participantId);
+    if (room.hostId !== participantId) throw new RoomError(403, "only the host can change settings");
+    room.approvalMode = mode;
+    changed(room);
+  }
+
+  function decide(room: RoomState, p: Proposal): Proposal["status"] {
+    const listeners = room.participants.filter((x) => x.listening);
+    if (room.approvalMode === "host" || listeners.length === 0) {
+      const v = room.hostId ? p.votes[room.hostId] : undefined;
+      return v === "approve" ? "approved" : v === "reject" ? "rejected" : "pending";
+    }
+    if (listeners.some((x) => p.votes[x.id] === "reject")) return "rejected";
+    return listeners.every((x) => p.votes[x.id] === "approve") ? "approved" : "pending";
+  }
+
+  function vote(roomId: string, proposalId: string, participantId: string, v: Vote): Proposal {
+    const room = must(roomId);
+    member(room, participantId);
+    const p = room.proposals.find((x) => x.id === proposalId);
+    if (!p) throw new RoomError(404, "proposal not found");
+    if (p.status !== "pending") throw new RoomError(409, `proposal is ${p.status}`);
+    p.votes[participantId] = v;
+    p.status = decide(room, p);
+    if (p.status === "approved") {
+      room.canvas.push(...p.elements);
+      room.notes.push(...p.notes);
+    }
+    changed(room);
+    return p;
+  }
+
+  function subscribe(roomId: string, fn: (s: RoomState) => void): () => void {
+    let set = subs.get(roomId);
+    if (!set) subs.set(roomId, (set = new Set()));
+    set.add(fn);
+    return () => { set.delete(fn); };
+  }
+
+  const ops: RoomOps = {
+    get: (roomId) => rooms.get(roomId),
+    addUtterance(roomId, speakerName, text, speakerId) {
+      const room = must(roomId);
+      const u: Utterance = {
+        id: id("item"), speakerId: speakerId ?? "replay", speakerName, text, at: now(), directive: isDirective(text),
+      };
+      room.transcript.push(u);
+      if (room.transcript.length > TRANSCRIPT_LIMIT) room.transcript.splice(0, room.transcript.length - TRANSCRIPT_LIMIT);
+      changed(room);
+      coordinator?.onUtterance(roomId, u);
+      return u;
+    },
+    addNotes(roomId, notes: Note[]) {
+      const room = must(roomId);
+      room.notes.push(...notes);
+      changed(room);
+    },
+    addProposal(roomId, np: NewProposal) {
+      const room = must(roomId);
+      for (const old of room.proposals) {
+        if (old.agentId === np.agentId && old.status === "pending") old.status = "superseded";
+      }
+      const p: Proposal = { ...np, id: id("item"), status: "pending", votes: {}, createdAt: now() };
+      room.proposals.push(p);
+      changed(room);
+      return p;
+    },
+    setAgent(roomId, status) {
+      const room = must(roomId);
+      const i = room.agents.findIndex((a) => a.id === status.id);
+      if (i >= 0) room.agents[i] = status;
+      else room.agents.push(status);
+      changed(room);
+    },
+  };
+
+  return {
+    ...ops,
+    createRoom, join, setListening, setApprovalMode, vote, subscribe,
+    setCoordinator(c: Coordinator | undefined) { coordinator = c; },
+    getCoordinator: () => coordinator,
+  };
+}

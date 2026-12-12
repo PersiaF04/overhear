@@ -93,3 +93,15 @@ test("a pending proposal settles when the last non-voter stops listening", () =>
   assert.equal(p.status, "approved");
   assert.equal(room.canvas.length, 1);
 });
+
+test("a waiting agent goes back to listening once its proposal is decided", () => {
+  const rooms = createRooms();
+  const { id } = rooms.createRoom("t");
+  const host = rooms.join(id, "Host");
+  rooms.setAgent(id, { id: "sketcher", name: "Sketcher", role: "mockups", state: "waiting", task: "Waiting", updatedAt: 0 });
+  const p = rooms.addProposal(id, { agentId: "sketcher", kind: "mockup", title: "Home", summary: "s", elements: [], notes: [], basedOn: [] });
+  rooms.vote(id, p.id, host.id, "approve");
+  const a = rooms.get(id)!.agents.find((x) => x.id === "sketcher")!;
+  assert.equal(a.state, "listening");
+  assert.equal(a.task, "Approved: Home");
+});

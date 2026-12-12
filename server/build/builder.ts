@@ -55,25 +55,49 @@ export interface BuilderDeps {
   built?: Map<string, string>;
   /** The half-written page per room, served at GET /build/preview while it is written. */
   previews?: Map<string, string>;
+  /** Shared with steer.ts: the running build's abort switch, its promise, and every live version's page. */
+  running?: Map<string, AbortController>;
+  jobs?: Map<string, Promise<void>>;
+  history?: Map<string, string[]>;
   now?: () => number;
 }
 
-export function createBuilder({ rooms, run, deploy, built, previews = new Map(), now = Date.now }: BuilderDeps) {
-  return async function build(roomId: string): Promise<void> {
+export interface BuildOptions {
+  /** Changes the team asked for; set when a change restarts the build. Keeps the change and version history. */
+  changes?: string[];
+}
+
+export function changesBlock(changes: string[]): string {
+  return changes.length ? `\n\nThe team also asked for these changes; apply all of them:\n${changes.map((c) => `- ${c}`).join("\n")}` : "";
+}
+
+export function createBuilder({ rooms, run, deploy, built, previews = new Map(), running = new Map(), jobs = new Map(), history = new Map(), now = Date.now }: BuilderDeps) {
+  return function build(roomId: string, opts: BuildOptions = {}): Promise<void> {
+    running.get(roomId)?.abort();
+    const ac = new AbortController();
+    running.set(roomId, ac);
+    const job = buildOnce(roomId, opts, ac).finally(() => { if (running.get(roomId) === ac) running.delete(roomId); });
+    jobs.set(roomId, job);
+    return job;
+  };
+
+  async function buildOnce(roomId: string, opts: BuildOptions, ac: AbortController): Promise<void> {
     const room = rooms.get(roomId);
     if (!room) return;
+    const keep = !!opts.changes;
     const inputs = buildInputs(room);
     rooms.setBuild(roomId, {
       status: "building", stage: "reading", step: `Reading ${inputs.length} approved idea${inputs.length === 1 ? "" : "s"}`, inputs,
       brief: undefined, startedAt: now(), url: undefined, error: undefined, repo: undefined, repoError: undefined,
-      previewRev: 0, versions: [], changes: [],
+      previewRev: 0, ...(keep ? {} : { versions: [], changes: [] }),
     });
     previews.delete(roomId);
     try {
-      const brief = makeBrief(room);
+      const brief = makeBrief(room) + changesBlock(opts.changes ?? []);
       rooms.setBuild(roomId, { brief, stage: "writing", step: "Laying out the page" });
       let rev = 0; let last = 0;
       const onText = (soFar: string) => {
+        if (ac.signal.aborted) return;
         const t = now();
         if (t - last < PREVIEW_EVERY_MS) return;
         last = t;
@@ -82,16 +106,21 @@ export function createBuilder({ rooms, run, deploy, built, previews = new Map(),
         previews.set(roomId, soFar.slice(start));
         rooms.setBuild(roomId, { previewRev: ++rev, step: describeProgress(soFar) });
       };
-      const text = await run({ system: BUILD_SYSTEM, prompt: brief, timeoutMs: BUILD_TIMEOUT_MS, onText });
+      const text = await run({ system: BUILD_SYSTEM, prompt: brief, timeoutMs: BUILD_TIMEOUT_MS, onText, signal: ac.signal });
+      if (ac.signal.aborted) return; // replaced by a newer run (a change restarted it)
       rooms.setBuild(roomId, { stage: "checking", step: "Making sure the page is complete" });
       const html = extractHtml(text);
       built?.set(roomId, html);
       previews.set(roomId, html);
       rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: "Putting it online", previewRev: ++rev });
       const url = await deploy(roomId, html);
-      rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url, versions: [{ n: 1, url, at: now() }] });
+      const old = keep ? rooms.get(roomId)!.build.versions ?? [] : [];
+      history.set(roomId, [...(keep ? history.get(roomId) ?? [] : []), html]);
+      rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url,
+        versions: [...old, { n: old.length + 1, url, at: now(), ...(keep ? { change: opts.changes!.at(-1) } : {}) }] });
     } catch (e) {
+      if (ac.signal.aborted) return; // a change restarted the build; the new run owns the state
       rooms.setBuild(roomId, { status: "failed", stage: undefined, step: undefined, error: String((e as Error)?.message ?? e).slice(0, 200) });
     }
-  };
+  }
 }

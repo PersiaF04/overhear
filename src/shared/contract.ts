@@ -114,6 +114,11 @@ export interface BuildState {
   startedAt?: number;
   /** The brief handed to the builder (and to the swarm for a full build). */
   brief?: string;
+  /** "Save to GitHub": URL of the private repo holding the built app, once saved. */
+  repo?: string;
+  /** True while the built app is being saved to a new GitHub repo. */
+  repoSaving?: boolean;
+  repoError?: string;
 }
 
 /** The whole room, sent to every browser on every change. */
@@ -158,6 +163,9 @@ export const API = {
   mute: (roomId: string) => `/api/rooms/${roomId}/mute`,
   /** POST { participantId } -> 202 (host only): build and deploy a sample app from the approved designs. */
   build: (roomId: string) => `/api/rooms/${roomId}/build`,
+  /** POST { participantId } -> 202 (host only): save the live built app to a new private GitHub repo.
+   * 409 unless the build is live or while a save runs; 501 if no GitHub saver is configured. */
+  saveRepo: (roomId: string) => `/api/rooms/${roomId}/build/github`,
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,
 } as const;

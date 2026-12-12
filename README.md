@@ -10,7 +10,9 @@
 
 ## At a glance
 
-The hand-drawn overview (`docs/architecture/overview.svg`, editable `overview.excalidraw`) is being drawn; until it lands, the model is in [`docs/architecture/architecture.yaml`](docs/architecture/architecture.yaml) and the C4 views below.
+[![Overhear at a glance: five layers. The team at the table talks out loud and says "helper, ..." to steer, and the host (or everyone) approves each change. On each laptop in Chrome, Start listening sends that person's own mic (own mic = own speaker) to browser speech recognition and finished lines to the room server; the laptop shows the shared Excalidraw canvas with the live transcript, approval cards with what was said and a preview, and live notes. The room server keeps rooms in memory (transcript, notes, votes, canvas), receives votes, streams state back over SSE, and can play a recorded demo conversation. New lines go to the agent team: a coordinator batches lines and interrupts on "helper, ...", and runs the Scribe (writes notes), the Sketcher (draws mockups) and the Architect (draws architecture), each calling Claude (claude -p) per turn; their proposals and notes go back to the room server.](docs/architecture/overview.svg)](docs/architecture/overview.svg)
+
+Editable source: [`docs/architecture/overview.excalidraw`](docs/architecture/overview.excalidraw) (open it at [excalidraw.com](https://excalidraw.com) via *Open*). Re-render with `node docs/architecture/render.mjs docs/architecture/overview.excalidraw`. The model behind it is [`docs/architecture/architecture.yaml`](docs/architecture/architecture.yaml).
 
 ## The idea
 

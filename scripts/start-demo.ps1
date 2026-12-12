@@ -6,8 +6,14 @@ $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 New-Item -ItemType Directory -Force "$root\data" | Out-Null
 
+# Keys can live in voice/.env (gitignored) so restarts don't ask: VERCEL_TOKEN=..., ELEVENLABS_API_KEY=...
+$envFile = "$root\voice\.env"
+if (-not $env:VERCEL_TOKEN -and (Test-Path $envFile)) {
+  $line = Select-String -Path $envFile -Pattern '^VERCEL_TOKEN=(.+)$' | Select-Object -First 1
+  if ($line) { $env:VERCEL_TOKEN = $line.Matches[0].Groups[1].Value.Trim() }
+}
 if (-not $env:VERCEL_TOKEN) {
-  $secure = Read-Host "Vercel token (input hidden; Enter to skip and host apps locally)" -AsSecureString
+  $secure = Read-Host "Vercel token (input hidden; Enter to skip and host apps locally; or put VERCEL_TOKEN= in voice/.env)" -AsSecureString
   $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
   if ($plain) { $env:VERCEL_TOKEN = $plain }
 }

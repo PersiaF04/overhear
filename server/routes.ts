@@ -15,6 +15,8 @@ export interface RouteDeps {
   saveRepo?: (roomId: string) => Promise<void>;
   /** Injected by index.ts: speaks a line with ElevenLabs (null when no key). */
   speak?: (text: string) => Promise<Buffer | null>;
+  /** The half-written (or finished) page per room, for GET /api/rooms/:id/build/preview. */
+  previews?: Map<string, string>;
   heartbeatMs?: number;
 }
 
@@ -149,6 +151,14 @@ export function createRoutes(deps: RouteDeps) {
         const b = await readJson(req);
         const title = typeof b.title === "string" ? b.title.slice(0, 80) : undefined;
         return send(res, 201, { roomId: rooms.createRoom(title).id });
+      }
+      const pm = /^\/api\/rooms\/([^/]+)\/build\/preview$/.exec(path);
+      if (pm && req.method === "GET") {
+        const html = deps.previews?.get(pm[1]);
+        if (!html) return send(res, 204);
+        // The page is model-written: sandbox it even if someone opens the URL directly.
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "sandbox allow-scripts", "cache-control": "no-store" });
+        return void res.end(html);
       }
       const m = /^\/api\/rooms\/([^/]+)(?:\/(\w+)(?:\/([^/]+)\/(vote)|\/(github))?)?$/.exec(path);
       if (!m) return send(res, 404, { error: "not found" });

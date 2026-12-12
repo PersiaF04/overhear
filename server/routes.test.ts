@@ -157,3 +157,16 @@ test("POST /tts: members only, 501 without a voice, mp3 with one", async () => {
     assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [9]);
   } finally { srv.close(); }
 });
+
+test("GET /build/preview serves the sandboxed page, 204 before any", async () => {
+  const rooms = createRooms(); const r = rooms.createRoom("P"); const previews = new Map<string, string>();
+  const srv = createServer(createRoutes({ rooms, previews })); await new Promise<void>((ok) => srv.listen(0, ok));
+  const base = `http://127.0.0.1:${(srv.address() as { port: number }).port}/api/rooms/${r.id}/build/preview`;
+  try {
+    assert.equal((await fetch(base)).status, 204);
+    previews.set(r.id, "<html>hi</html>");
+    const res = await fetch(base);
+    assert.equal(await res.text(), "<html>hi</html>");
+    assert.match(res.headers.get("content-security-policy")!, /sandbox/);
+  } finally { srv.close(); }
+});

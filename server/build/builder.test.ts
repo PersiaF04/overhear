@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRooms } from "../room.ts";
-import { createBuilder, extractHtml, BUILD_TIMEOUT_MS } from "./builder.ts";
+import { createBuilder, extractHtml, describeProgress, BUILD_TIMEOUT_MS } from "./builder.ts";
 
 test("extractHtml strips fences and chatter; rejects non-HTML", () => {
   assert.equal(extractHtml("Here:\n```html\n<!DOCTYPE html><html><body>hi</body></html>\n```\nDone"), "<!DOCTYPE html><html><body>hi</body></html>");
@@ -28,7 +28,9 @@ test("builder: building -> deploying -> live with the brief and url", async () =
   });
   await build(roomId);
   const b = rooms.get(roomId)!.build;
-  assert.deepEqual(states, ["building", "building", "deploying", "live"]);
+  assert.deepEqual(states, ["building", "building", "building", "deploying", "live"]);
+  assert.equal(b.stage, undefined);
+  assert.deepEqual(b.versions, [{ n: 1, url: `https://x/${roomId}`, at: 42 }]);
   assert.equal(b.url, `https://x/${roomId}`);
   assert.equal(b.startedAt, 42);
   assert.equal(b.brief, input!.prompt);
@@ -44,4 +46,33 @@ test("builder: model or deploy errors end in failed with a short error", async (
   assert.match(rooms.get(roomId)!.build.error!, /HTML/);
   await createBuilder({ rooms, run: async () => "<html></html>", deploy: async () => { throw new Error("boom"); } })(roomId);
   assert.deepEqual([rooms.get(roomId)!.build.status, rooms.get(roomId)!.build.error], ["failed", "boom"]);
+});
+
+test("builder: streams a preview with plain-words steps through the 4 stages", async () => {
+  const { rooms, roomId } = setup();
+  const stages: (string | undefined)[] = [];
+  rooms.subscribe(roomId, (s) => { if (stages.at(-1) !== s.build.stage) stages.push(s.build.stage); });
+  const previews = new Map<string, string>();
+  let t = 0;
+  const steps: string[] = [];
+  rooms.subscribe(roomId, (s) => { if (s.build.step && steps.at(-1) !== s.build.step) steps.push(s.build.step); });
+  await createBuilder({
+    rooms, previews, now: () => (t += 2000),
+    run: async ({ onText }) => {
+      onText?.("Sure! <!DOCTYPE html><html><body><header>Top");
+      onText?.("Sure! <!DOCTYPE html><html><body><header>Top</header><button>Search</button>");
+      return "<!DOCTYPE html><html><body>done</body></html>";
+    },
+    deploy: async () => "https://x",
+  })(roomId);
+  assert.deepEqual(stages, ["reading", "writing", "checking", "publishing", undefined]);
+  assert.ok(steps.includes('Adding the "Search" button'), steps.join(" | "));
+  assert.equal(previews.get(roomId), "<!DOCTYPE html><html><body>done</body></html>");
+  assert.ok(rooms.get(roomId)!.build.previewRev! >= 3);
+});
+
+test("describeProgress names the last part being written", () => {
+  assert.equal(describeProgress("<html><body><nav>"), "Adding the menu");
+  assert.equal(describeProgress("<h1>Desk finder</h1><table>"), "Adding a table");
+  assert.equal(describeProgress("<div>"), "Laying out the page");
 });

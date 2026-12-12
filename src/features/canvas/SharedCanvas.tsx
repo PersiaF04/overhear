@@ -20,12 +20,25 @@ const UI = {
   tools: { image: false },
 } as const;
 
+/** Converts agent skeletons, dropping any element Excalidraw can't convert instead of crashing the room. */
+function toElements(skeletons: unknown[]) {
+  try {
+    return convertToExcalidrawElements(withPoints(skeletons as never) as Skeletons, { regenerateIds: false });
+  } catch {
+    // Find the skeletons that throw alone, then convert the rest together so arrow bindings still resolve.
+    const ok = skeletons.filter((one) => {
+      try { convertToExcalidrawElements(withPoints([one] as never) as Skeletons, { regenerateIds: false }); return true; } catch { return false; }
+    });
+    try { return convertToExcalidrawElements(withPoints(ok as never) as Skeletons, { regenerateIds: false }); } catch { return []; }
+  }
+}
+
 export function SharedCanvas({ room }: PanelProps) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   // Excalidraw loads initialData after the API is ready, so the canvas present at mount goes in there.
   const applied = useRef(room.canvas.length);
   const [initialData] = useState(() => ({
-    elements: convertToExcalidrawElements(withPoints(room.canvas) as Skeletons, { regenerateIds: false }),
+    elements: toElements(room.canvas),
     appState: { viewBackgroundColor: "#F4F4F1", currentItemFontFamily: 1 },
   }));
 
@@ -41,7 +54,7 @@ export function SharedCanvas({ room }: PanelProps) {
     if (total === applied.current) return;
     const fresh = total < applied.current ? room.canvas : room.canvas.slice(applied.current);
     const keep = total < applied.current ? [] : api.getSceneElements();
-    const added = convertToExcalidrawElements(withPoints(fresh) as Skeletons, { regenerateIds: false });
+    const added = toElements(fresh);
     // Never part of local undo history: approved drawings belong to the room.
     api.updateScene({ elements: [...keep, ...added], captureUpdate: CaptureUpdateAction.NEVER });
     applied.current = total;

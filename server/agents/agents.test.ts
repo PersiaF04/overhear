@@ -42,4 +42,6 @@ test("parseOutput validates shapes", () => {
   assert.equal(d?.type === "drawing" && d.drawing.kind, "flow");
   assert.equal(parseOutput(agentById("sketcher"), '{"title":"T","elements":[]}'), null);
   assert.deepEqual(parseOutput(agentById("sketcher"), '{"none":true}'), { type: "none" });
+  const bad = { type: "arrow", x: 0, y: 0, points: [null, [1, 1]] };
+  assert.equal(parseOutput(agentById("architect"), JSON.stringify({ title: "T", elements: [el, el, bad] })), null);
 });

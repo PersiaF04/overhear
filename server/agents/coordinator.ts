@@ -1,0 +1,110 @@
+// Decides when each agent runs, keeps one call in flight per agent, and turns replies into room changes.
+import { randomUUID } from "node:crypto";
+import type { AgentState, Utterance } from "../../src/shared/contract.ts";
+import type { Coordinator, RoomOps, RunModel } from "../ports.ts";
+import { AGENTS, type AgentDef, type AgentOutput, buildPrompt, parseOutput, routeDirective } from "./agents.ts";
+import { chooseOrigin, placeElements } from "./layout.ts";
+
+export interface CoordinatorOptions { batchLines?: number; quietMs?: number; timeoutMs?: number; interruptMs?: number; drawMs?: number }
+
+interface Lane { gen: number; inFlight: boolean; rerun: boolean; directives: Utterance[] }
+interface RoomRun { fresh: number; timer?: ReturnType<typeof setTimeout>; lanes: Map<string, Lane> }
+
+export function createCoordinator(rooms: RoomOps, run: RunModel, opts: CoordinatorOptions = {}): Coordinator {
+  const { batchLines = 3, quietMs = 8000, timeoutMs = 25000, interruptMs = 1000, drawMs = 800 } = opts;
+  const state = new Map<string, RoomRun>();
+
+  const set = (roomId: string, a: AgentDef, s: AgentState, task?: string) =>
+    rooms.setAgent(roomId, { id: a.id, name: a.name, role: a.role, state: s, task, updatedAt: Date.now() });
+
+  function roomRun(roomId: string): RoomRun {
+    let r = state.get(roomId);
+    if (!r) {
+      r = { fresh: 0, lanes: new Map(AGENTS.map((a) => [a.id, { gen: 0, inFlight: false, rerun: false, directives: [] }])) };
+      state.set(roomId, r);
+      for (const a of AGENTS) set(roomId, a, "listening");
+    }
+    return r;
+  }
+
+  /** One call, plus one retry on an unusable reply unless a directive has made this run stale. */
+  async function ask(a: AgentDef, prompt: string, current: () => boolean): Promise<AgentOutput | null> {
+    const first = parseOutput(a, await run({ system: a.system, prompt, timeoutMs }));
+    if (first || !current()) return first;
+    const retry = `${prompt}\n\nYour last reply was not valid JSON of the required shape. Reply with the JSON object only.`;
+    return parseOutput(a, await run({ system: a.system, prompt: retry, timeoutMs }));
+  }
+
+  // RunModel has no cancel, so an interrupted call is left to finish (bounded by timeoutMs) and ignored.
+  async function start(roomId: string, a: AgentDef): Promise<void> {
+    const lane = roomRun(roomId).lanes.get(a.id)!;
+    const room = rooms.get(roomId);
+    if (!room) return;
+    if (lane.inFlight) { lane.rerun = true; return; }
+    const gen = ++lane.gen; lane.inFlight = true;
+    const current = () => gen === lane.gen;
+    const directives = lane.directives.slice();
+    const n = Math.min(40, room.transcript.filter((u) => !u.directive).length);
+    set(roomId, a, "thinking", `Reading the last ${n} lines`);
+    try {
+      const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id)), current);
+      if (!current()) return;
+      await apply(roomId, a, out, current);
+    } catch {
+      if (current()) set(roomId, a, "waiting", "Model unavailable");
+    }
+    if (!current()) return; // interrupted: a newer run owns this lane now
+    lane.directives = lane.directives.filter((d) => !directives.includes(d));
+    lane.inFlight = false;
+    if (lane.rerun) { lane.rerun = false; void start(roomId, a); }
+  }
+
+  function freeOrigin(roomId: string, agentId: string) {
+    const room = rooms.get(roomId);
+    if (!room) return { x: 0, y: 0 };
+    const others = room.proposals.filter((p) => p.status === "pending" && p.agentId !== agentId).flatMap((p) => p.elements);
+    return chooseOrigin(room.canvas.concat(others));
+  }
+
+  async function apply(roomId: string, a: AgentDef, out: AgentOutput | null, current: () => boolean): Promise<void> {
+    if (out?.type === "notes") {
+      const seen = new Set((rooms.get(roomId)?.notes ?? []).map((n) => n.text.toLowerCase()));
+      const notes = out.notes.filter((n) => !seen.has(n.text.toLowerCase()) && seen.add(n.text.toLowerCase()))
+        .map((n) => ({ id: randomUUID(), kind: n.kind, text: n.text, by: n.by, at: Date.now() }));
+      if (notes.length) rooms.addNotes(roomId, notes);
+      set(roomId, a, "idle", notes.length ? `Added ${notes.length} notes` : undefined);
+    } else if (out?.type === "drawing") {
+      const d = out.drawing;
+      set(roomId, a, "drawing", d.title);
+      await new Promise((r) => setTimeout(r, drawMs)); // a beat of "drawing" before the card appears
+      if (!current()) return;
+      const elements = placeElements(d.elements, freeOrigin(roomId, a.id), `${a.id}-${randomUUID().slice(0, 8)}`);
+      rooms.addProposal(roomId, { agentId: a.id, kind: d.kind, title: d.title, summary: d.summary, elements, notes: [], basedOn: d.basedOn });
+      set(roomId, a, "waiting", `Waiting for approval: ${d.title}`);
+    } else set(roomId, a, "idle");
+  }
+
+  function runAll(roomId: string): void {
+    const r = roomRun(roomId);
+    clearTimeout(r.timer); r.timer = undefined; r.fresh = 0;
+    for (const a of AGENTS) void start(roomId, a);
+  }
+
+  return {
+    onUtterance(roomId, u) {
+      const r = roomRun(roomId);
+      if (u.directive) {
+        const a = AGENTS.find((x) => x.id === routeDirective(u.text))!;
+        const lane = r.lanes.get(a.id)!;
+        lane.gen++; lane.inFlight = false; lane.rerun = false; lane.directives.push(u);
+        set(roomId, a, "interrupted", `Instruction from ${u.speakerName}`);
+        setTimeout(() => void start(roomId, a), interruptMs);
+        return;
+      }
+      if (++r.fresh >= batchLines) return runAll(roomId);
+      clearTimeout(r.timer);
+      r.timer = setTimeout(() => runAll(roomId), quietMs);
+    },
+    nudge: (roomId) => runAll(roomId),
+  };
+}

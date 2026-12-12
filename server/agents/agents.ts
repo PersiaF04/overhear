@@ -65,7 +65,9 @@ const TYPES = ["rectangle", "ellipse", "diamond", "text", "arrow", "line"];
 const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 const isEl = (e: unknown): e is SkeletonElement => {
   const o = e as SkeletonElement;
-  return !!o && TYPES.includes(o.type) && Number.isFinite(o.x) && Number.isFinite(o.y);
+  const pts = o?.points;
+  const okPts = pts === undefined || (Array.isArray(pts) && pts.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite)));
+  return !!o && TYPES.includes(o.type) && Number.isFinite(o.x) && Number.isFinite(o.y) && okPts;
 };
 
 /** Validated output, or null when the reply is unusable. */

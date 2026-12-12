@@ -42,6 +42,16 @@ $url = $null
 $tunnel = Get-Process cloudflared -ErrorAction SilentlyContinue | Select-Object -First 1
 if ($tunnel -and (Test-Path $tunnelLog)) {
   $url = (Select-String -Path $tunnelLog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -First 1).Matches.Value
+  # Quick tunnels can die while cloudflared keeps running: any HTTP answer (even 502 while the server is down) means alive.
+  if ($url) {
+    $alive = $true
+    try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 $url | Out-Null } catch { $alive = [bool]$_.Exception.Response }
+    if (-not $alive) {
+      Write-Host "Old tunnel $url is dead; starting a new one (update vercel.json and redeploy the site)." -ForegroundColor Yellow
+      Stop-Process -Id $tunnel.Id -Confirm:$false -ErrorAction SilentlyContinue
+      $url = $null
+    }
+  }
 }
 if (-not $url) {
   Remove-Item $tunnelLog -ErrorAction SilentlyContinue

@@ -27,30 +27,35 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     return r;
   }
 
-  async function ask(a: AgentDef, system: string, prompt: string): Promise<AgentOutput | null> {
-    const first = parseOutput(a, await run({ system, prompt, timeoutMs }));
-    if (first) return first;
+  /** One call, plus one retry on an unusable reply unless a directive has made this run stale. */
+  async function ask(a: AgentDef, prompt: string, current: () => boolean): Promise<AgentOutput | null> {
+    const first = parseOutput(a, await run({ system: a.system, prompt, timeoutMs }));
+    if (first || !current()) return first;
     const retry = `${prompt}\n\nYour last reply was not valid JSON of the required shape. Reply with the JSON object only.`;
-    return parseOutput(a, await run({ system, prompt: retry, timeoutMs }));
+    return parseOutput(a, await run({ system: a.system, prompt: retry, timeoutMs }));
   }
 
+  // RunModel has no cancel, so an interrupted call is left to finish (bounded by timeoutMs) and ignored.
   async function start(roomId: string, a: AgentDef): Promise<void> {
     const lane = roomRun(roomId).lanes.get(a.id)!;
     const room = rooms.get(roomId);
     if (!room) return;
     if (lane.inFlight) { lane.rerun = true; return; }
     const gen = ++lane.gen; lane.inFlight = true;
+    const current = () => gen === lane.gen;
     const directives = lane.directives.slice();
-    const origin = freeOrigin(roomId, a.id);
     const n = Math.min(40, room.transcript.filter((u) => !u.directive).length);
     set(roomId, a, "thinking", `Reading the last ${n} lines`);
-    let out: AgentOutput | null = null; let failed = false;
-    try { out = await ask(a, a.system, buildPrompt(a, room, directives, origin)); } catch { failed = true; }
-    if (gen !== lane.gen) return; // interrupted: a newer run owns this lane now
-    lane.inFlight = false;
+    try {
+      const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id)), current);
+      if (!current()) return;
+      await apply(roomId, a, out, current);
+    } catch {
+      if (current()) set(roomId, a, "waiting", "Model unavailable");
+    }
+    if (!current()) return; // interrupted: a newer run owns this lane now
     lane.directives = lane.directives.filter((d) => !directives.includes(d));
-    if (failed) set(roomId, a, "waiting", "Model unavailable");
-    else apply(roomId, a, out, () => gen === lane.gen);
+    lane.inFlight = false;
     if (lane.rerun) { lane.rerun = false; void start(roomId, a); }
   }
 
@@ -61,7 +66,7 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     return chooseOrigin(room.canvas.concat(others));
   }
 
-  function apply(roomId: string, a: AgentDef, out: AgentOutput | null, current: () => boolean): void {
+  async function apply(roomId: string, a: AgentDef, out: AgentOutput | null, current: () => boolean): Promise<void> {
     if (out?.type === "notes") {
       const seen = new Set((rooms.get(roomId)?.notes ?? []).map((n) => n.text.toLowerCase()));
       const notes = out.notes.filter((n) => !seen.has(n.text.toLowerCase()) && seen.add(n.text.toLowerCase()))
@@ -71,12 +76,11 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     } else if (out?.type === "drawing") {
       const d = out.drawing;
       set(roomId, a, "drawing", d.title);
-      setTimeout(() => { // a beat of "drawing" in the agents strip before the card appears
-        if (!current()) return;
-        const elements = placeElements(d.elements, freeOrigin(roomId, a.id), `${a.id}-${randomUUID().slice(0, 8)}`);
-        rooms.addProposal(roomId, { agentId: a.id, kind: d.kind, title: d.title, summary: d.summary, elements, notes: [], basedOn: d.basedOn });
-        set(roomId, a, "waiting", `Waiting for approval: ${d.title}`);
-      }, drawMs);
+      await new Promise((r) => setTimeout(r, drawMs)); // a beat of "drawing" before the card appears
+      if (!current()) return;
+      const elements = placeElements(d.elements, freeOrigin(roomId, a.id), `${a.id}-${randomUUID().slice(0, 8)}`);
+      rooms.addProposal(roomId, { agentId: a.id, kind: d.kind, title: d.title, summary: d.summary, elements, notes: [], basedOn: d.basedOn });
+      set(roomId, a, "waiting", `Waiting for approval: ${d.title}`);
     } else set(roomId, a, "idle");
   }
 

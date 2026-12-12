@@ -60,12 +60,14 @@ test("a directive interrupts the right agent and discards its stale output", asy
   const fresh = t.of("Sketcher")[1];
   assert.match(fresh.prompt, /^Instruction from Ana: helper, draw the signup page/);
   stale.resolve(DRAW); await flush();
-  mock.timers.tick(1000);
+  mock.timers.tick(1000); await flush();
   assert.equal(t.room.proposals.length, 0, "stale result dropped");
+  t.say("a"); t.say("b"); t.say("c"); // queues a rerun while the directed drawing is in flight
   fresh.resolve(DRAW); await flush();
-  mock.timers.tick(1000);
-  assert.equal(t.room.proposals.length, 1);
-  assert.equal(t.statuses.at(-1)!.state, "waiting");
+  mock.timers.tick(1000); await flush();
+  assert.equal(t.room.proposals.length, 1, "directed drawing survives the queued rerun");
+  const rerun = t.of("Sketcher")[2];
+  assert.doesNotMatch(rerun.prompt, /^Instruction/, "directive consumed after publishing");
   mock.timers.reset();
 });
 

@@ -81,6 +81,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   function setListening(roomId: string, participantId: string, listening: boolean): void {
     const room = must(roomId);
     member(room, participantId).listening = listening;
+    settle(room);
     changed(room);
   }
 
@@ -89,6 +90,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     member(room, participantId);
     if (room.hostId !== participantId) throw new RoomError(403, "only the host can change settings");
     room.approvalMode = mode;
+    settle(room);
     changed(room);
   }
 
@@ -102,6 +104,18 @@ export function createRooms(opts: RoomsOptions = {}) {
     return listeners.every((x) => p.votes[x.id] === "approve") ? "approved" : "pending";
   }
 
+  /** Re-decides every pending proposal; approved ones land on the canvas and notes once. */
+  function settle(room: RoomState): void {
+    for (const p of room.proposals) {
+      if (p.status !== "pending") continue;
+      p.status = decide(room, p);
+      if (p.status === "approved") {
+        room.canvas.push(...p.elements);
+        room.notes.push(...p.notes);
+      }
+    }
+  }
+
   function vote(roomId: string, proposalId: string, participantId: string, v: Vote): Proposal {
     const room = must(roomId);
     member(room, participantId);
@@ -109,11 +123,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     if (!p) throw new RoomError(404, "proposal not found");
     if (p.status !== "pending") throw new RoomError(409, `proposal is ${p.status}`);
     p.votes[participantId] = v;
-    p.status = decide(room, p);
-    if (p.status === "approved") {
-      room.canvas.push(...p.elements);
-      room.notes.push(...p.notes);
-    }
+    settle(room);
     changed(room);
     return p;
   }

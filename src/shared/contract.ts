@@ -39,6 +39,10 @@ export interface Note {
   /** Name of the person the point came from, when known. */
   by?: string;
   at: number;
+  /** Set by people in the room; absent means "normal". Lists show high first. */
+  priority?: "high" | "normal" | "low";
+  /** Name of the last person who edited it, when someone has. */
+  editedBy?: string;
 }
 
 /**
@@ -96,6 +100,8 @@ export interface AgentStatus {
   /** What it is doing now, in a few words. */
   task?: string;
   updatedAt: number;
+  /** Its recent activity, newest last (at most 20): what it did and why, in plain words. */
+  log?: { at: number; text: string }[];
 }
 
 /** host: only the host's vote decides. everyone: every listening participant must approve. */

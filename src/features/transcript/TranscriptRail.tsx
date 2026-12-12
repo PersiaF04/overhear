@@ -19,10 +19,10 @@ export function TranscriptRail({ room, me }: PanelProps) {
   useEffect(() => {
     const el = list.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [room.transcript.length, speech.interim]);
+  }, [room.transcript.at(-1)?.id, speech.interim]);
 
   function onKey(e: KeyboardEvent<HTMLInputElement>) {
-    if (e.key !== "Enter") return;
+    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
     speech.send(e.currentTarget.value);
     e.currentTarget.value = "";
   }
@@ -49,7 +49,7 @@ export function TranscriptRail({ room, me }: PanelProps) {
             {typing ? "Hide typing" : "Type instead"}
           </button>
         )}
-        {typing && <input className="field h-10" placeholder="Type a line, press Enter" disabled={!me} onKeyDown={onKey} />}
+        {typing && <input className="field h-10" maxLength={2000} placeholder="Type a line, press Enter" disabled={!me} onKeyDown={onKey} />}
       </div>
       <h2 className="panel-title">Transcript</h2>
       <div ref={list} className="min-h-0 flex-1 overflow-y-auto px-4 pb-4"

@@ -28,11 +28,13 @@ if (process.env.OVERHEAR_AGENTS !== "off") {
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = new Map<string, string>();
 const built = new Map<string, string>();
-const build = createBuilder({ rooms, run, built, deploy: createDeploy(process.env, { apps }) });
+const previews = new Map<string, string>();
+const build = createBuilder({ rooms, run, built, previews, deploy: createDeploy(process.env, { apps }) });
 export const deps: RouteDeps = {
   rooms,
   build,
   speak: createTts(),
+  previews,
   replay: (roomId, script) => {
     if (!rooms.get(roomId)) throw new RoomError(404, "room not found");
     try { replay(roomId, script); } catch { throw new RoomError(400, "unknown script"); }

@@ -16,7 +16,14 @@ export interface RoomOps {
 }
 
 /** Runs one model call and returns its raw text. Real: `claude -p`. Tests: a fake. */
-export type RunModel = (input: { system: string; prompt: string; timeoutMs: number }) => Promise<string>;
+export interface RunInput {
+  system: string; prompt: string; timeoutMs: number;
+  /** When given, the text is streamed: called with everything written so far. */
+  onText?: (soFar: string) => void;
+  /** Aborting stops the call; it rejects with "aborted". */
+  signal?: AbortSignal;
+}
+export type RunModel = (input: RunInput) => Promise<string>;
 
 /** Implemented by server/agents/coordinator.ts. */
 export interface Coordinator {

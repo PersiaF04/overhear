@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { SkeletonElement } from "../../src/shared/contract.ts";
 import { bbox, chooseOrigin, placeElements } from "./layout.ts";
-import { claudeArgs, parseEnvelope } from "./runClaude.ts";
+import { claudeArgs, parseEnvelope, parseStreamLine } from "./runClaude.ts";
 
 const overlaps = (a: SkeletonElement[], b: SkeletonElement[]) => a.some((x) => b.some((y) => {
   const p = bbox(x); const q = bbox(y);
@@ -43,4 +43,12 @@ test("runClaude args and envelope", () => {
   assert.equal(args[args.indexOf("--tools") + 1], "");
   assert.equal(parseEnvelope('{"type":"result","is_error":false,"result":"{}"}'), "{}");
   assert.throws(() => parseEnvelope('{"is_error":true,"result":"boom"}'));
+});
+
+test("parseStreamLine reads text deltas, the result and errors", () => {
+  assert.deepEqual(parseStreamLine('{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}'), { delta: "Hi" });
+  assert.deepEqual(parseStreamLine('{"type":"result","is_error":false,"result":"all"}'), { result: "all" });
+  assert.deepEqual(parseStreamLine('{"type":"result","is_error":true,"result":"bad"}'), { error: "bad" });
+  assert.deepEqual(parseStreamLine("not json"), {});
+  assert.ok(claudeArgs("S", true).includes("--include-partial-messages"));
 });

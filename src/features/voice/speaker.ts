@@ -14,8 +14,11 @@ const supported = () => typeof window !== "undefined" && "speechSynthesis" in wi
 const emit = (speaking: boolean) => window.dispatchEvent(new CustomEvent("overhear:speaking", { detail: speaking }));
 
 function pickVoice(): SpeechSynthesisVoice | undefined {
+  // Natural/cloud voices (Edge "Sonia Online (Natural)", Chrome "Google UK English") beat the robotic local
+  // Windows ones (Hazel, David, Zira) whatever their accent; British English breaks ties.
   const score = (v: SpeechSynthesisVoice) =>
-    (/^en[-_]GB/i.test(v.lang) ? 2 : 0) + (/natural|neural|online|premium|enhanced/i.test(v.name) ? 1 : 0);
+    (/natural|neural|online|premium|enhanced/i.test(v.name) ? 4 : 0) + (/^google/i.test(v.name) ? 3 : 0) +
+    (v.localService === false ? 1 : 0) + (/^en[-_]GB/i.test(v.lang) ? 2 : 0) - (/hazel|david|zira|mark/i.test(v.name) ? 3 : 0);
   return speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang)).sort((a, b) => score(b) - score(a))[0];
 }
 

@@ -34,6 +34,14 @@ export function hush() {
   if (supported()) speechSynthesis.cancel();
 }
 
+const unblock = () => {
+  window.removeEventListener("keydown", unblock);
+  window.removeEventListener("click", unblock);
+  blocked = false;
+  lastStart = 0;
+  pump();
+};
+
 function pump() {
   if (busy || blocked || !queue.length) return;
   const wait = lastStart + GAP_MS - Date.now();
@@ -51,7 +59,8 @@ function pump() {
     if (e.error === "not-allowed" && !done) {
       queue.unshift(u.text);
       blocked = true;
-      window.addEventListener("pointerdown", () => { blocked = false; lastStart = 0; pump(); }, { once: true });
+      window.addEventListener("keydown", unblock);
+      window.addEventListener("click", unblock);
     }
     finish();
   };

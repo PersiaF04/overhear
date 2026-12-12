@@ -1,0 +1,41 @@
+// Typed helpers for every route in src/shared/contract.ts.
+import { API, type ApprovalMode, type Participant, type Proposal, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
+
+async function call<T>(url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, body === undefined ? undefined : {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw new Error(err.error ?? `HTTP ${res.status}`);
+  }
+  return res.status === 204 || res.status === 202 ? (undefined as T) : res.json();
+}
+
+export const api = {
+  createRoom: (title?: string) => call<{ roomId: string }>(API.createRoom, { title }),
+  room: (roomId: string) => call<RoomState>(API.room(roomId)),
+  join: (roomId: string, name: string) => call<Participant>(API.join(roomId), { name }),
+  listening: (roomId: string, participantId: string, listening: boolean) =>
+    call<void>(API.listening(roomId), { participantId, listening }),
+  utterance: (roomId: string, participantId: string, text: string) =>
+    call<Utterance>(API.utterance(roomId), { participantId, text }),
+  vote: (roomId: string, proposalId: string, participantId: string, vote: Vote) =>
+    call<Proposal>(API.vote(roomId, proposalId), { participantId, vote }),
+  settings: (roomId: string, participantId: string, approvalMode: ApprovalMode) =>
+    call<void>(API.settings(roomId), { participantId, approvalMode }),
+  nudge: (roomId: string, participantId: string) => call<void>(API.nudge(roomId), { participantId }),
+  replay: (roomId: string, script = "demo") => call<void>(API.replay(roomId), { script }),
+};
+
+export interface Identity { participantId: string; name: string }
+const key = (roomId: string) => `overhear:${roomId}`;
+
+export function loadIdentity(roomId: string): Identity | null {
+  try { return JSON.parse(localStorage.getItem(key(roomId)) ?? "null"); } catch { return null; }
+}
+export function saveIdentity(roomId: string, id: Identity): void {
+  localStorage.setItem(key(roomId), JSON.stringify(id));
+}
+export const lastName = () => localStorage.getItem("overhear:name") ?? "";
+export const rememberName = (name: string) => localStorage.setItem("overhear:name", name);

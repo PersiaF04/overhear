@@ -82,3 +82,12 @@ class ResearcherTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ClaudeEngineTest(unittest.TestCase):
+    def test_claude_cmd_only_allows_web_tools(self):
+        import researcher
+        argv = researcher.claude_cmd("find desks")
+        self.assertIn("-p", argv)
+        self.assertEqual(argv[argv.index("--tools") + 1], "WebSearch,WebFetch")
+        self.assertIn("--strict-mcp-config", argv)

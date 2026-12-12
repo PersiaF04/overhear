@@ -42,7 +42,7 @@ const deployPage = createDeploy(process.env, { apps });
 const deploy: typeof deployPage = (roomId, html) =>
   deployPage(roomId, rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, kitBase(roomId)) : html);
 const build = createBuilder({ rooms, run, built, previews, running, jobs, history, deploy });
-const steer = createSteer({ rooms, run, deploy, build, built, jobs, history });
+const steer = createSteer({ rooms, run, deploy, build, built, jobs, history, previews });
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
 const steerByVoice = (inner: Coordinator): Coordinator => ({
   nudge: (roomId) => inner.nudge(roomId),

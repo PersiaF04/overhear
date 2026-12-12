@@ -4,7 +4,7 @@ import type { BuildChange, BuildState, RoomState } from "../../src/shared/contra
 import type { RunModel } from "../ports.ts";
 import type { Deploy } from "./deploy.ts";
 import { ONESHOT_RULES } from "./kit.ts";
-import { BUILD_TIMEOUT_MS, extractHtml, type BuildOptions } from "./builder.ts";
+import { BUILD_TIMEOUT_MS, describeProgress, extractHtml, type BuildOptions } from "./builder.ts";
 import { RoomError } from "../room.ts";
 
 export const EDIT_SYSTEM = "You change an existing single-file web app. Output ONLY the complete updated index.html " +
@@ -23,10 +23,14 @@ export interface SteerDeps {
   built: Map<string, string>;
   jobs: Map<string, Promise<void>>;
   history: Map<string, string[]>;
+  /** The half-written page per room, served at GET /build/preview: changes stream into it like the first build. */
+  previews?: Map<string, string>;
   now?: () => number;
 }
 
-export function createSteer({ rooms, run, deploy, build, built, jobs, history, now = Date.now }: SteerDeps) {
+export function createSteer({ rooms, run, deploy, build, built, jobs, history, previews = new Map(), now = Date.now }: SteerDeps) {
+  /** The change being written right now per room, so a newer change can take over and include it. */
+  const editing = new Map<string, { ac: AbortController; texts: string[] }>();
   const room = (id: string) => { const r = rooms.get(id); if (!r) throw new RoomError(404, "room not found"); return r; };
   const person = (r: RoomState, pid: string) => {
     const p = r.participants.find((x) => x.id === pid);
@@ -37,26 +41,53 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, n
   const mark = (roomId: string, cid: string, status: BuildChange["status"]) =>
     rooms.setBuild(roomId, { changes: (room(roomId).build.changes ?? []).map((c) => c.id === cid ? { ...c, status } : c) });
 
-  /** Same edit path as the first build, but starts from the live page. */
-  async function update(roomId: string, change: BuildChange): Promise<void> {
+  /** Same edit path as the first build, but starts from the live page and streams the edit into the preview. */
+  async function update(roomId: string, texts: string[]): Promise<void> {
     const html = built.get(roomId);
-    if (!html) return build(roomId, { changes: [change.text] });
-    rooms.setBuild(roomId, { status: "building", stage: "writing", step: `Changing: ${change.text}`, error: undefined });
+    if (!html) return build(roomId, { changes: texts });
+    const ac = new AbortController();
+    editing.set(roomId, { ac, texts });
+    const what = texts.join("; ");
+    rooms.setBuild(roomId, { status: "building", stage: "writing", step: `Changing: ${what}`, error: undefined });
+    let rev = room(roomId).build.previewRev ?? 0; let last = 0;
+    const onText = (soFar: string) => {
+      const t = now();
+      if (ac.signal.aborted || t - last < 1000) return;
+      last = t;
+      const start = soFar.search(/<!doctype html|<html/i);
+      if (start < 0) return;
+      previews.set(roomId, soFar.slice(start));
+      rooms.setBuild(roomId, { previewRev: ++rev, step: `${describeProgress(soFar)} · ${what}` });
+    };
     try {
-      const out = extractHtml(await run({ system: room(roomId).build.mode === "oneshot" ? `${EDIT_SYSTEM}\n\n${ONESHOT_RULES}` : EDIT_SYSTEM, timeoutMs: BUILD_TIMEOUT_MS,
-        prompt: `Change requested: ${change.text}\n\nCurrent index.html:\n${html}` }));
-      rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: "Putting your change online" });
+      const text = await run({ system: room(roomId).build.mode === "oneshot" ? `${EDIT_SYSTEM}\n\n${ONESHOT_RULES}` : EDIT_SYSTEM, timeoutMs: BUILD_TIMEOUT_MS,
+        prompt: `Changes requested:\n${texts.map((t) => `- ${t}`).join("\n")}\n\nCurrent index.html:\n${html}`, onText, signal: ac.signal });
+      if (ac.signal.aborted) return;
+      editing.delete(roomId);
+      const out = extractHtml(text);
+      previews.set(roomId, out);
+      rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: "Putting your change online", previewRev: ++rev });
       const url = await deploy(roomId, out);
       built.set(roomId, out);
       history.set(roomId, [...history.get(roomId) ?? [], out]);
       const versions = room(roomId).build.versions ?? [];
       rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url,
-        versions: [...versions, { n: versions.length + 1, url, at: now(), change: change.text }] });
+        versions: [...versions, { n: versions.length + 1, url, at: now(), change: what }] });
     } catch (e) {
+      if (ac.signal.aborted) return; // a newer change took over and includes this one
+      editing.delete(roomId);
       rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", error: `That change didn't work: ${String((e as Error)?.message ?? e).slice(0, 150)}` });
       throw e;
     }
   }
+
+  /** Marks every change still "applying" as applied or failed once the run that carries them settles. */
+  const settleApplying = (roomId: string, ok: boolean) => rooms.setBuild(roomId, {
+    changes: (room(roomId).build.changes ?? []).map((c) => c.status === "applying" ? { ...c, status: ok ? "applied" : "failed" } : c),
+  });
+
+  /** A run finished: unless a newer change has taken over (and will settle them all), its changes are applied. */
+  const settled = (roomId: string) => { if (!editing.has(roomId)) settleApplying(roomId, true); };
 
   function apply(roomId: string, change: BuildChange): void {
     const b = room(roomId).build;
@@ -71,10 +102,19 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, n
       });
       return;
     }
+    // A change is being written: stop it and write both together, so steering mid-change is instant.
+    const current = editing.get(roomId);
+    if (current && room(roomId).build.stage === "writing") {
+      current.ac.abort();
+      editing.delete(roomId);
+      const job = update(roomId, [...current.texts, change.text]).then(() => settled(roomId), () => settleApplying(roomId, false));
+      jobs.set(roomId, job);
+      return;
+    }
     // Otherwise wait for whatever is running, then update the live page.
     const job = (jobs.get(roomId) ?? Promise.resolve()).catch(() => {})
-      .then(() => update(roomId, change))
-      .then(() => mark(roomId, change.id, "applied"), () => mark(roomId, change.id, "failed"));
+      .then(() => update(roomId, [change.text]))
+      .then(() => settled(roomId), () => settleApplying(roomId, false));
     jobs.set(roomId, job);
   }
 

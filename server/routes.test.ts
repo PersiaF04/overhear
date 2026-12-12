@@ -83,3 +83,28 @@ test("a malformed request target gets an error response, not a crash", async () 
     assert.ok(status >= 400);
   } finally { stop(); }
 });
+
+test("routes: build is host only, 501 without a builder, 202 then 409 while running", async () => {
+  const rooms = createRooms();
+  const started: string[] = [];
+  const routes = createRoutes({ rooms, build: async (id) => { started.push(id); rooms.setBuild(id, { status: "building" }); } });
+  const server = createServer((req, res) => void routes(req, res));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", body: JSON.stringify(body) });
+  try {
+    const { roomId } = await (await post("/api/rooms", {})).json();
+    const host = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
+    const guest = await (await post(`/api/rooms/${roomId}/join`, { name: "Ben" })).json();
+    assert.equal((await post(`/api/rooms/${roomId}/build`, { participantId: guest.id })).status, 403);
+    assert.equal((await post(`/api/rooms/${roomId}/build`, { participantId: host.id })).status, 202);
+    assert.deepEqual(started, [roomId]);
+    assert.equal((await post(`/api/rooms/${roomId}/build`, { participantId: host.id })).status, 409);
+  } finally { server.closeAllConnections(); server.close(); }
+  const { post: p2, stop } = await start();
+  try {
+    const { roomId } = await (await p2("/api/rooms", {})).json();
+    const host = await (await p2(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
+    assert.equal((await p2(`/api/rooms/${roomId}/build`, { participantId: host.id })).status, 501);
+  } finally { stop(); }
+});

@@ -1,5 +1,5 @@
 // Typed helpers for every route in src/shared/contract.ts.
-import { API, type ApprovalMode, type BuildMode, type Participant, type Proposal, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
+import { API, type ApprovalMode, type BuildMode, type Note, type NoteKind, type Participant, type Proposal, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
 
 async function call<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, body === undefined ? undefined : {
@@ -28,6 +28,10 @@ export const api = {
   replay: (roomId: string, script = "demo") => call<void>(API.replay(roomId), { script }),
   mute: (roomId: string, participantId: string, targetId: string, muted: boolean) =>
     call<void>(API.mute(roomId), { participantId, targetId, muted }),
+  /** docs/room-control.md: any member edits, reprioritises or removes a note; 204 when removed. */
+  updateNote: (roomId: string, participantId: string, noteId: string,
+    patch: { text?: string; kind?: NoteKind; priority?: Note["priority"]; remove?: true }) =>
+    call<Note | void>(`/api/rooms/${roomId}/notes/${noteId}`, { participantId, ...patch }),
   build: (roomId: string, participantId: string, mode: BuildMode = "page") => call<void>(API.build(roomId), { participantId, mode }),
   saveRepo: (roomId: string, participantId: string) => call<void>(API.saveRepo(roomId), { participantId }),
   // docs/build-steering.md: steer a running or live build.

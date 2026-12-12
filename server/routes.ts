@@ -166,6 +166,18 @@ export function createRoutes(deps: RouteDeps) {
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "sandbox allow-scripts", "cache-control": "no-store" });
         return void res.end(html);
       }
+      const nm = /^\/api\/rooms\/([^/]+)\/notes\/([^/]+)$/.exec(path);
+      if (nm && req.method === "POST") {
+        if (!rooms.get(nm[1])) return send(res, 404, { error: "room not found" });
+        const b = await readJson(req);
+        const kinds = ["idea", "decision", "question", "todo", "flag"], prios = ["high", "normal", "low"];
+        if (b.kind !== undefined && !kinds.includes(b.kind as string)) throw new RoomError(400, "unknown kind");
+        if (b.priority !== undefined && !prios.includes(b.priority as string)) throw new RoomError(400, "priority must be high, normal or low");
+        const note = rooms.editNote(nm[1], nm[2], str(b, "participantId"), {
+          text: b.text === undefined ? undefined : str(b, "text", 500), kind: b.kind as never, priority: b.priority as never, remove: b.remove === true,
+        });
+        return note ? send(res, 200, note) : send(res, 204);
+      }
       const sm = /^\/api\/rooms\/([^/]+)\/build\/(change|undo)(?:\/([^/]+))?$/.exec(path);
       if (sm && req.method === "POST") {
         const [, sid, what, changeId] = sm;

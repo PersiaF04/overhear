@@ -41,8 +41,10 @@ const deployPage = createDeploy(process.env, { apps });
 /** One-shot pages get the kit at deploy time, so edits and Undo always start from the app's own code. */
 const deploy: typeof deployPage = (roomId, html) =>
   deployPage(roomId, rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, kitBase(roomId)) : html);
-const build = createBuilder({ rooms, run, built, previews, running, jobs, history, deploy });
-const steer = createSteer({ rooms, run, deploy, build, built, jobs, history, previews });
+// Laptop-hosted apps: every version keeps its own link, /apps/:room/v/:n/ (Vercel deploys already have one each).
+const versionUrl = (roomId: string, n: number, url: string) => process.env.VERCEL_TOKEN ? url : `${kitBase(roomId)}v/${n}/`;
+const build = createBuilder({ rooms, run, built, previews, running, jobs, history, deploy, versionUrl });
+const steer = createSteer({ rooms, run, deploy, build, built, jobs, history, previews, versionUrl });
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
 const steerByVoice = (inner: Coordinator): Coordinator => ({
   nudge: (roomId) => inner.nudge(roomId),
@@ -76,18 +78,25 @@ void githubEnabled(process.env).then((on) => {
 const routes = createRoutes(deps);
 const serveUi = createStatic();
 
+/** One exact version of a laptop-hosted app (history holds each version's own code; one-shot pages get the kit). */
+const versionPage = (roomId: string, n: number) => {
+  const html = history.get(roomId)?.[n - 1];
+  return html && rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, kitBase(roomId)) : html;
+};
 /** Sandboxed apps may only call their own one-shot data routes (and nothing at all if they are plain pages). */
 const connectSrc = (roomId: string) => rooms.get(roomId)?.build.mode !== "oneshot" ? "'none'"
   : ["'self'", process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL).origin : ""].filter(Boolean).join(" ");
 export const server = createServer((req, res) => {
   if (req.url === "/api/health") return health(req, res);
   if (/^\/apps\/[^/]+\/db\//.test(req.url ?? "")) return void dataRoutes(req, res);
-  const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/?(?:\?.*)?$/.exec(req.url ?? "") : null;
-  if (app && apps.has(app[1])) {
+  const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/(?:v\/(\d+)\/?)?(?:\?.*)?$/.exec(req.url ?? "") ?? /^\/apps\/([^/?#]+)(?:\?.*)?$/.exec(req.url ?? "") : null;
+  const page = app && (app[2] ? versionPage(app[1], Number(app[2])) : apps.get(app[1]));
+  if (app && page) {
     // Sandboxed: generated code runs in an opaque origin and cannot fetch or post to the room API.
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `sandbox allow-scripts allow-forms allow-modals allow-popups; connect-src ${connectSrc(app[1])}; form-action 'none'` });
-    return void res.end(apps.get(app[1]));
+    return void res.end(page);
   }
+  if (app) { res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }); return void res.end("This app (or version) isn't built yet."); }
   if (!req.url?.startsWith("/api/") && req.method === "GET" && serveUi(req, res)) return;
   void routes(req, res);
 });

@@ -189,3 +189,18 @@ test("POST /build/change, /build/change/:id, /build/undo reach the steer", async
     assert.deepEqual(calls, ["change p dark", "decide c1 p apply", "undo p"]);
   } finally { srv.close(); }
 });
+
+test("POST /notes/:id edits and removes notes, validating kind and priority", async () => {
+  const rooms = createRooms(); const r = rooms.createRoom("N"); const me = rooms.join(r.id, "Ana");
+  rooms.addNotes(r.id, [{ id: "n1", kind: "idea", text: "x", at: 1 }]);
+  const srv = createServer(createRoutes({ rooms })); await new Promise<void>((ok) => srv.listen(0, ok));
+  const post = (body: unknown) => fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/rooms/${r.id}/notes/n1`,
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await (await post({ participantId: me.id, priority: "high" })).json()).priority, "high");
+    assert.equal((await post({ participantId: me.id, priority: "urgent" })).status, 400);
+    assert.equal((await post({ participantId: me.id, kind: "nope" })).status, 400);
+    assert.equal((await post({ participantId: me.id, remove: true })).status, 204);
+    assert.equal((await post({ participantId: me.id, text: "y" })).status, 404);
+  } finally { srv.close(); }
+});

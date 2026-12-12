@@ -62,6 +62,8 @@ export interface BuilderDeps {
   jobs?: Map<string, Promise<void>>;
   history?: Map<string, string[]>;
   now?: () => number;
+  /** Link to one exact version (laptop hosting: /apps/:room/v/:n/); default: the deploy URL. */
+  versionUrl?: (roomId: string, n: number, url: string) => string;
 }
 
 export interface BuildOptions {
@@ -75,7 +77,7 @@ export function changesBlock(changes: string[]): string {
   return changes.length ? `\n\nThe team also asked for these changes; apply all of them:\n${changes.map((c) => `- ${c}`).join("\n")}` : "";
 }
 
-export function createBuilder({ rooms, run, deploy, built, previews = new Map(), running = new Map(), jobs = new Map(), history = new Map(), now = Date.now }: BuilderDeps) {
+export function createBuilder({ rooms, run, deploy, built, previews = new Map(), running = new Map(), jobs = new Map(), history = new Map(), now = Date.now, versionUrl = (_r: string, _n: number, u: string) => u }: BuilderDeps) {
   return function build(roomId: string, opts: BuildOptions = {}): Promise<void> {
     running.get(roomId)?.abort();
     const ac = new AbortController();
@@ -122,7 +124,7 @@ export function createBuilder({ rooms, run, deploy, built, previews = new Map(),
       const old = keep ? rooms.get(roomId)!.build.versions ?? [] : [];
       history.set(roomId, [...(keep ? history.get(roomId) ?? [] : []), html]);
       rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url,
-        versions: [...old, { n: old.length + 1, url, at: now(), ...(keep ? { change: opts.changes!.at(-1) } : {}) }] });
+        versions: [...old, { n: old.length + 1, url: versionUrl(roomId, old.length + 1, url), at: now(), ...(keep ? { change: opts.changes!.at(-1) } : {}) }] });
     } catch (e) {
       if (ac.signal.aborted) return; // a change restarted the build; the new run owns the state
       rooms.setBuild(roomId, { status: "failed", stage: undefined, step: undefined, error: String((e as Error)?.message ?? e).slice(0, 200) });

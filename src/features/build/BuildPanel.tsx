@@ -1,8 +1,9 @@
-// "Build it": turn the approved designs into a deployed sample app, and show its progress.
+// "Build it": turn the approved designs into a live sample app, and show its progress.
 import { useEffect, useState } from "react";
 import { api } from "../../lib/api.ts";
 import type { PanelProps } from "../types.ts";
 import { Qr } from "../share/Qr.tsx";
+import { BuildSteps } from "./BuildSteps.tsx";
 
 function useElapsed(since: number | undefined, running: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -40,14 +41,11 @@ export function BuildPanel({ room, me }: PanelProps) {
   return (
     <section className="flex flex-col gap-2 px-4 pb-4">
       <h2 className="panel-title !px-0">Build</h2>
-      {running && (
-        <div className="flex flex-col gap-1.5" aria-live="polite">
-          <div className="build-bar h-1.5 overflow-hidden rounded-full bg-ground" role="progressbar" aria-label="Building" />
-          <p className="flex justify-between gap-2 text-sm">
-            <span>{build.step ?? (build.status === "deploying" ? "Deploying…" : "Building…")}</span>
-            <span className="font-mono text-muted">{elapsed}s</span>
-          </p>
-        </div>
+      {(running || build.status === "live") && (
+        <>
+          <BuildSteps build={build} />
+          {running && <p className="text-right font-mono text-sm text-muted">{elapsed}s</p>}
+        </>
       )}
       {build.status === "live" && build.url && (
         <div className="flex items-center gap-3">
@@ -72,7 +70,7 @@ export function BuildPanel({ room, me }: PanelProps) {
         </>
       )}
       {(build.status === "idle" || (build.status === "live" && !build.url)) && (
-        hasDesign ? startButton("Build & deploy") : <p className="text-sm text-muted">Approve a design, then build it.</p>
+        hasDesign ? startButton("Build it") : <p className="text-sm text-muted">Approve a design, then build it.</p>
       )}
       {error && <p role="alert" className="text-sm text-air">{error}</p>}
     </section>

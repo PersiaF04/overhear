@@ -23,5 +23,6 @@ test("serves files, falls back to index.html, blocks traversal", async () => {
   assert.equal((await call(serve, "/a.js")).body, "JS");
   assert.equal((await call(serve, "/r/ABCDE")).body, "INDEX");
   assert.equal((await call(serve, "/../../etc/passwd")).body, "INDEX");
+  assert.equal((await call(serve, "/%E0%A4%A")).body, "INDEX");
   assert.equal((await call(createStatic(join(dir, "none")), "/")).ok, false);
 });

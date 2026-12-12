@@ -17,6 +17,8 @@ export interface RouteDeps {
   speak?: (text: string) => Promise<Buffer | null>;
   /** The half-written (or finished) page per room, for GET /api/rooms/:id/build/preview. */
   previews?: Map<string, string>;
+  /** Adjusts a preview before it is served (one shot: adds the in-memory kit). */
+  previewPage?: (roomId: string, html: string) => string;
   /** Injected by index.ts: "Change something…" and Undo for the build (docs/build-steering.md). */
   steer?: {
     change(roomId: string, participantId: string, text: string): unknown;
@@ -164,7 +166,7 @@ export function createRoutes(deps: RouteDeps) {
         if (!html) return send(res, 204);
         // The page is model-written: sandbox it even if someone opens the URL directly.
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "sandbox allow-scripts", "cache-control": "no-store" });
-        return void res.end(html);
+        return void res.end(deps.previewPage ? deps.previewPage(pm[1], html) : html);
       }
       const nm = /^\/api\/rooms\/([^/]+)\/notes\/([^/]+)$/.exec(path);
       if (nm && req.method === "POST") {

@@ -38,11 +38,11 @@ A PolyAI live voice agent joins the room as "Voice agent": it passes requests to
 2. Put `Polyai_API_KEY` and `OPENROUTER_API_KEY` in `voice/.env` (git-ignored) and drop the PolyAI module in as `voice/service.py`.
 3. `voice/.venv/Scripts/python voice/overhear_voice.py --room ABCDE [--server http://localhost:8787] [--host-id <id>]`. Only the host can deploy and the voice's own vote never decides a proposal: pass the host's participant id (browser localStorage `overhear:<room>`) to let the voice act for them. Without `service.py` it uses a typed stub: `/tool ask_helper {"instruction": "draw a login screen"}`.
 
-### Researcher (AutoCua)
+### Researcher (Claude or AutoCua)
 
 A side agent joins as "Researcher" and browses for the team. Say "Helper, research the best vector databases", "Helper, find a USB mic under £50 on Amazon" or "Helper, look up Vercel pricing" (also "search" and "compare"). It posts "On it: ...", then one "Research: name - price - URL" line per result; links show as preview chips in the transcript. One task runs at a time, up to 3 queue.
 
-Needs `OPENROUTER_API_KEY` in `voice/.env`. Run `voice/.venv/Scripts/python voice/researcher.py --room ABCDE [--server http://localhost:8787]`.
+Run `voice/.venv/Scripts/python voice/researcher.py --room ABCDE [--server http://localhost:8787]`. By default it researches with your signed-in Claude Code (web search and fetch only), so no key is needed. `--engine autocua` drives Chrome with an AutoCua browser agent instead and needs `OPENROUTER_API_KEY` in `voice/.env`.
 
 ### One shared mic (speaker separation)
 

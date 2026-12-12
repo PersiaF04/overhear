@@ -1,12 +1,14 @@
 """Researcher: a side agent that browses with AutoCua when someone says "Helper, research ..." and posts findings.
 
-Run: voice/.venv/Scripts/python voice/researcher.py --room ABCDE [--server http://localhost:8787]
-Needs OPENROUTER_API_KEY in voice/.env.
+Run: voice/.venv/Scripts/python voice/researcher.py --room ABCDE [--server http://localhost:8787] [--engine claude|autocua]
+--engine claude (default) researches with the signed-in Claude Code CLI (web search and fetch), no API key needed.
+--engine autocua drives Chrome with an AutoCua browser agent and needs OPENROUTER_API_KEY in voice/.env.
 """
 import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -88,15 +90,37 @@ def run_task(task):
             pass
 
 
+def claude_cmd(task):
+    """argv for a one-shot Claude Code research run: only web search and fetch, no project settings or MCP servers."""
+    exe = shutil.which("claude") or "claude"
+    return [exe, "-p", task, "--output-format", "json", "--model", "sonnet", "--max-turns", "12",
+            "--strict-mcp-config", "--setting-sources", "", "--tools", "WebSearch,WebFetch",
+            "--allowedTools", "WebSearch", "WebFetch"]
+
+
+def run_claude(task):
+    """Research with the signed-in Claude Code CLI; returns the same shape as run_task."""
+    try:
+        p = subprocess.run(claude_cmd(task), capture_output=True, text=True, encoding="utf-8",
+                           timeout=300, stdin=subprocess.DEVNULL)
+        out = json.loads(p.stdout or "{}")
+        if out.get("is_error") or not out.get("result"):
+            return {"ok": False, "error": out.get("result") or (p.stderr or "claude gave no result").strip()[:300]}
+        return {"ok": True, "result": out["result"]}
+    except (OSError, ValueError, subprocess.TimeoutExpired) as e:
+        return {"ok": False, "error": f"claude failed: {e}"}
+
+
 def main():
     load_env()
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--room", required=True)
     ap.add_argument("--server", default="http://localhost:8787")
+    ap.add_argument("--engine", choices=["claude", "autocua"], default="claude")
     args = ap.parse_args()
     room = Overhear(args.server, args.room, name="Researcher")
     room.join()
-    bot = Researcher(room)
+    bot = Researcher(room, runner=run_claude if args.engine == "claude" else run_task)
     first = room.call("GET", "")
     bot.prime(first["data"] if first["ok"] else {})
     print(f"Researcher joined room {args.room}; say 'Helper, research ...'")

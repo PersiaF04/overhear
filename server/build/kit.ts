@@ -18,9 +18,14 @@ remove:(c,i)=>q("DELETE",e(c)+"/"+e(i)),watch(c,fn){let last="",stop=false;const
 const s=JSON.stringify(it);if(s!==last){last=s;fn(it);}}catch(_){}if(!stop)setTimeout(tick,2000);};tick();return()=>{stop=true;};}};})();</script>`;
 }
 
+/** For the live preview: the same window.db API, kept in memory, so a half-written page never writes real data. */
+export const MEMORY_KIT = `<script>(()=>{const D={},w=[],e=c=>(D[c]=D[c]||[]),n=()=>w.forEach(([c,f])=>f(e(c).slice()));let k=0;
+window.db={list:async c=>e(c).slice(),add:async(c,f)=>{const it={...f,id:"p"+(++k),createdAt:Date.now()};e(c).push(it);n();return it;},
+update:async(c,i,p)=>{const it=e(c).find(x=>x.id===i);if(it)Object.assign(it,p);n();return it;},
+remove:async(c,i)=>{D[c]=e(c).filter(x=>x.id!==i);n();},watch(c,f){w.push([c,f]);f(e(c).slice());return()=>{};}};})();</script>`;
+
 /** Puts the kit first in <head> (or at the top) so the app's own scripts can use window.db. */
-export function injectKit(html: string, base: string): string {
-  const kit = kitScript(base);
+export function injectKit(html: string, base: string, kit = kitScript(base)): string {
   const head = /<head[^>]*>/i.exec(html);
   if (head) return html.slice(0, head.index + head[0].length) + kit + html.slice(head.index + head[0].length);
   const top = /<html[^>]*>/i.exec(html);

@@ -13,7 +13,7 @@ import { createSteer, voiceChange } from "./build/steer.ts";
 import type { Coordinator } from "./ports.ts";
 import { createFileStore } from "./backends/store.ts";
 import { createDataRoutes } from "./backends/routes.ts";
-import { injectKit } from "./build/kit.ts";
+import { injectKit, MEMORY_KIT } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
@@ -66,6 +66,7 @@ export const deps: RouteDeps = {
   steer,
   speak: createTts(),
   previews,
+  previewPage: (roomId, html) => rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, "", MEMORY_KIT) : html,
   replay: (roomId, script) => {
     if (!rooms.get(roomId)) throw new RoomError(404, "room not found");
     try { replay(roomId, script); } catch { throw new RoomError(400, "unknown script"); }

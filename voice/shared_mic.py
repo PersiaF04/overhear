@@ -117,7 +117,10 @@ def main():
             while True:
                 buf.append(stream.read(RATE // 2)[0])
                 if sum(len(b) for b in buf) >= frames:
-                    chunks.put(np.concatenate(buf))
+                    if chunks.qsize() < 3:  # bounded: if ElevenLabs falls behind, drop rather than lag forever
+                        chunks.put(np.concatenate(buf))
+                    else:
+                        print("transcription is behind: dropped a chunk")
                     buf = []
     except KeyboardInterrupt:
         print("Stopping: sending the last chunk...")

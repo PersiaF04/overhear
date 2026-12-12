@@ -30,8 +30,13 @@ GREETING = "Hi, I'm Overhear's voice. Ask me to sketch, research or check on the
 class Overhear:
     """Small urllib client for the Overhear room API, joined as one voice participant."""
 
-    def __init__(self, server, room, name="Voice agent"):
+    def __init__(self, server, room, name="Voice agent", host_id=None):
         self.base, self.room, self.name, self.pid = server.rstrip("/"), room, name, None
+        self.host_id = host_id  # the host's participant id, if the host lent it for votes and builds
+
+    @property
+    def voter(self):
+        return self.host_id or self.pid
 
     def call(self, method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
@@ -55,7 +60,11 @@ class Overhear:
         if not r["ok"]:
             raise RuntimeError(f"could not join room {self.room}: {r.get('error')}")
         self.pid = r["data"]["id"]
+        self.listening(True)  # in everyone mode only listening participants' votes count
         return r["data"]
+
+    def listening(self, on):
+        return self.call("POST", "/listening", {"participantId": self.pid, "listening": on})
 
     def say(self, text):
         r = self.call("POST", "/utterances", {"participantId": self.pid, "text": text})
@@ -147,20 +156,23 @@ def make_tools(room, tasks, convo_ref):
             return r
         want = proposal_title.strip().lower()
         pending = [p for p in r["data"].get("proposals", []) if p.get("status") == "pending"]
-        match = next((p for p in pending if p["title"].lower() == want), None) or \
-            next((p for p in pending if want in p["title"].lower()), None)
-        if not match:
-            return {"ok": False, "error": "no pending proposal with that title", "pending": [p["title"] for p in pending]}
-        v = room.call("POST", f"/proposals/{match['id']}/vote", {"participantId": room.pid, "vote": "approve"})
+        hits = [p for p in pending if p["title"].lower() == want] or [p for p in pending if want in p["title"].lower()]
+        if len(hits) != 1:
+            why = "several proposals match; ask which one" if hits else "no pending proposal with that title"
+            return {"ok": False, "error": why, "pending": [p["title"] for p in hits or pending]}
+        match = hits[0]
+        v = room.call("POST", f"/proposals/{match['id']}/vote", {"participantId": room.voter, "vote": "approve"})
         if not v["ok"]:
             return v
         return {"ok": True, "title": match["title"], "status": v["data"].get("status"),
-                "note": "only the host's vote counts unless the room is in everyone mode"}
+                "note": "votes as the host" if room.host_id else "only the host's vote counts unless the room is in everyone mode"}
 
     def build_and_deploy(confirmed=False):
         if confirmed is not True:
             return {"ok": False, "error": "not confirmed: ask 'Deploy to Vercel now?' and call again with confirmed=true only after a yes"}
-        r = room.call("POST", "/build", {"participantId": room.pid})
+        if not room.host_id and room.call("GET", "").get("data", {}).get("hostId") != room.pid:
+            return {"ok": False, "error": "only the host can deploy: press Build in the app, or restart the voice agent with --host-id"}
+        r = room.call("POST", "/build", {"participantId": room.voter})
         return {"ok": True, "started": True} if r["ok"] else r
 
     def end_conversation():
@@ -221,6 +233,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--room")
     ap.add_argument("--server", default="http://localhost:8787")
+    ap.add_argument("--host-id", default=os.environ.get("OVERHEAR_HOST_ID"),
+                    help="host's participant id (localStorage in the host's browser) so the voice can vote and build as host")
     ap.add_argument("--agent", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--task", help=argparse.SUPPRESS)
     ap.add_argument("--result", help=argparse.SUPPRESS)
@@ -237,7 +251,7 @@ def main():
     except ImportError:
         import service_stub as service
         print("NOTE: voice/service.py not found, using the typed stub. Call tools with /tool name {json}.")
-    room = Overhear(a.server, a.room)
+    room = Overhear(a.server, a.room, host_id=a.host_id)
     room.join()
     print(f"Joined room {a.room} as {room.name}.")
     convo_ref = {}
@@ -250,7 +264,11 @@ def main():
         tasks.loop = asyncio.get_running_loop()
         await convo.run()
 
-    asyncio.run(run())
+    try:
+        asyncio.run(run())
+    finally:
+        tasks.stop()
+        room.listening(False)
 
 
 if __name__ == "__main__":

@@ -36,7 +36,7 @@ A PolyAI live voice agent joins the room as "Voice agent": it passes requests to
 
 1. `python -m venv voice/.venv`, then `voice/.venv/Scripts/pip install python-dotenv AutoCua`.
 2. Put `Polyai_API_KEY` and `OPENROUTER_API_KEY` in `voice/.env` (git-ignored) and drop the PolyAI module in as `voice/service.py`.
-3. `voice/.venv/Scripts/python voice/overhear_voice.py --room ABCDE [--server http://localhost:8787]`. Without `service.py` it uses a typed stub: `/tool ask_helper {"instruction": "draw a login screen"}`.
+3. `voice/.venv/Scripts/python voice/overhear_voice.py --room ABCDE [--server http://localhost:8787] [--host-id <id>]`. Only the host can deploy, and only the host's vote counts in host mode: pass the host's participant id (browser localStorage `overhear:<room>`) to let the voice act for them. Without `service.py` it uses a typed stub: `/tool ask_helper {"instruction": "draw a login screen"}`.
 
 ## Architecture (C4)
 

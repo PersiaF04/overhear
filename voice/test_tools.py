@@ -10,9 +10,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import overhear_voice as ov  # noqa: E402
 import service_stub  # noqa: E402
 
-STATE = {"notes": [{"kind": "idea"}, {"kind": "flag"}],
+STATE = {"hostId": "ana", "notes": [{"kind": "idea"}, {"kind": "flag"}],
          "proposals": [{"id": "p1", "title": "Login screen", "status": "pending"},
-                       {"id": "p2", "title": "Old", "status": "approved"}],
+                       {"id": "p2", "title": "Old", "status": "approved"},
+                       {"id": "p3", "title": "Signup screen", "status": "pending"}],
          "build": {"status": "idle"}}
 
 
@@ -75,11 +76,24 @@ class ToolTests(unittest.TestCase):
         self.assertFalse(out["ok"])
         self.assertFalse(any(p.endswith("/build") for p, _ in Fake.posts))
         out = self.tools["build_and_deploy"]["function"](confirmed=True)
-        self.assertEqual(out, {"ok": False, "status": 403, "error": "only the host can build"})
+        self.assertIn("only the host", out["error"])
+        self.assertFalse(any(p.endswith("/build") for p, _ in Fake.posts))
+        self.room.host_id = "ana"
+        self.tools["build_and_deploy"]["function"](confirmed=True)
+        self.assertEqual(Fake.posts[-1], ("/api/rooms/ABCDE/build", {"participantId": "ana"}))
+
+    def test_join_starts_listening(self):
+        self.assertEqual(Fake.posts[1], ("/api/rooms/ABCDE/listening", {"participantId": "voice-1", "listening": True}))
+
+    def test_approve_refuses_ambiguous_title(self):
+        out = self.tools["approve"]["function"](proposal_title="screen")
+        self.assertFalse(out["ok"])
+        self.assertEqual(out["pending"], ["Login screen", "Signup screen"])
+        self.assertFalse(any(p.endswith("/vote") for p, _ in Fake.posts))
 
     def test_room_status_shape(self):
         out = self.tools["room_status"]["function"]()
-        self.assertEqual(out, {"ok": True, "notes": 2, "flags": 1, "pending_proposals": ["Login screen"],
+        self.assertEqual(out, {"ok": True, "notes": 2, "flags": 1, "pending_proposals": ["Login screen", "Signup screen"],
                                "build": {"status": "idle", "url": None}})
 
     def test_approve_votes_on_matching_title(self):

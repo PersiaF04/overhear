@@ -96,6 +96,21 @@ export interface AgentStatus {
 /** host: only the host's vote decides. everyone: every listening participant must approve. */
 export type ApprovalMode = "host" | "everyone";
 
+export type BuildStatus = "idle" | "building" | "deploying" | "live" | "failed";
+
+/** "Build it": the approved designs and notes become a sample web app, deployed to Vercel. */
+export interface BuildState {
+  status: BuildStatus;
+  /** What the builder is doing now, in a few words. */
+  step?: string;
+  /** Public URL of the deployed sample app once live. */
+  url?: string;
+  error?: string;
+  startedAt?: number;
+  /** The brief handed to the builder (and to the swarm for a full build). */
+  brief?: string;
+}
+
 /** The whole room, sent to every browser on every change. */
 export interface RoomState {
   id: string;
@@ -109,6 +124,7 @@ export interface RoomState {
   canvas: SkeletonElement[];
   proposals: Proposal[];
   agents: AgentStatus[];
+  build: BuildState;
   /** Increments on every change. */
   version: number;
 }
@@ -133,6 +149,8 @@ export const API = {
   nudge: (roomId: string) => `/api/rooms/${roomId}/nudge`,
   /** POST { script: "demo" } -> 202: play a recorded conversation into the room (demo fallback). */
   replay: (roomId: string) => `/api/rooms/${roomId}/replay`,
+  /** POST { participantId } -> 202 (host only): build and deploy a sample app from the approved designs. */
+  build: (roomId: string) => `/api/rooms/${roomId}/build`,
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,
 } as const;

@@ -9,6 +9,8 @@ export interface RouteDeps {
   rooms: Rooms;
   /** Injected by the replay lane; read at request time so it can be set after startup. */
   replay?: Replay;
+  /** Injected by index.ts: builds and deploys a sample app; runs in the background. */
+  build?: (roomId: string) => Promise<void>;
   heartbeatMs?: number;
 }
 
@@ -70,6 +72,14 @@ export function createRoutes(deps: RouteDeps) {
       const script = str(b, "script");
       if (!deps.replay) throw new RoomError(501, "replay not available");
       await deps.replay(id, script);
+      send(res, 202);
+    },
+    build: (id, b, res) => {
+      const room = rooms.get(id)!;
+      if (room.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can build");
+      if (room.build.status === "building" || room.build.status === "deploying") throw new RoomError(409, "a build is already running");
+      if (!deps.build) throw new RoomError(501, "build not available");
+      deps.build(id).catch((e) => console.error("build failed:", e));
       send(res, 202);
     },
     vote: (id, b, _res, proposalId) => {

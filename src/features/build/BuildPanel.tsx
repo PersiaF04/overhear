@@ -21,7 +21,8 @@ function useElapsed(since: number | undefined, running: boolean): number {
 export function BuildPanel({ room, me }: PanelProps) {
   const { build } = room;
   const isHost = !!me && me.id === room.hostId;
-  const hasDesign = room.canvas.length > 0;
+  // Builds read approved designs, notes and what people said: any of them is enough to start.
+  const hasDesign = room.canvas.length > 0 || room.notes.length > 0 || room.transcript.some((u) => !u.ignored && room.participants.some((p) => p.id === u.speakerId));
   const running = build.status === "building" || build.status === "deploying";
   const elapsed = useElapsed(build.startedAt, running);
   const [busy, setBusy] = useState(false);
@@ -102,7 +103,7 @@ export function BuildPanel({ room, me }: PanelProps) {
         </>
       )}
       {(build.status === "idle" || (build.status === "live" && !build.url)) && (
-        hasDesign ? startButton("Build it") : <p className="text-sm text-muted">Approve a design, then build it.</p>
+        hasDesign ? startButton("Build it") : <p className="text-sm text-muted">Talk about your idea (or type it), then build it.</p>
       )}
       {error && <p role="alert" className="text-sm text-air">{error}</p>}
     </section>

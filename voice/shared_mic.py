@@ -1,0 +1,113 @@
+"""One shared mic -> one Overhear participant per voice, via ElevenLabs speech-to-text diarization.
+
+Run: voice/.venv/Scripts/python voice/shared_mic.py --room ABCDE [--server http://localhost:8787]
+Batch mode: ~12 s chunks go to POST /v1/speech-to-text with diarize=true, so speaker numbers may shift between chunks.
+"""
+import argparse
+import json
+import os
+import urllib.error
+import urllib.request
+import uuid
+
+STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
+RATE = 16000
+
+
+def group_lines(words):
+    """ElevenLabs words -> [(speaker_id, text)], one line per run of the same speaker."""
+    lines = []
+    for w in words:
+        if w.get("type") == "audio_event":
+            continue
+        spk = w.get("speaker_id") or "speaker_0"
+        if lines and lines[-1][0] == spk:
+            lines[-1][1] += w.get("text", "")
+        elif w.get("type") == "word":
+            lines.append([spk, w.get("text", "")])
+    return [(s, " ".join(t.split())) for s, t in lines if t.strip()]
+
+
+def speaker_name(speaker_id, mapping):
+    """Stable 'Speaker N' label: N follows first appearance in this session."""
+    return mapping.get(speaker_id) or f"Speaker {len(mapping) + 1}"
+
+
+class Room:
+    """Joins once per speaker and posts that speaker's lines as utterances."""
+
+    def __init__(self, server, room):
+        self.base = f"{server.rstrip('/')}/api/rooms/{room}"
+        self.names = {}  # speaker_id -> "Speaker N"
+        self.ids = {}  # speaker_id -> participant id
+
+    def _post(self, path, body):
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={"content-type": "application/json"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            raw = r.read()
+            return json.loads(raw) if raw else None
+
+    def participant(self, speaker_id):
+        if speaker_id not in self.ids:
+            name = speaker_name(speaker_id, self.names)
+            self.ids[speaker_id] = self._post("/join", {"name": name})["id"]
+            self.names[speaker_id] = name
+        return self.ids[speaker_id]
+
+    def post_lines(self, lines):
+        for spk, text in lines:
+            try:
+                self._post("/utterances", {"participantId": self.participant(spk), "text": text})
+                print(f"{self.names[spk]}: {text}")
+            except (urllib.error.URLError, OSError, KeyError) as e:
+                print(f"could not post line: {e}")
+
+
+def transcribe(pcm, key):
+    """POST one chunk of 16 kHz mono int16 PCM to ElevenLabs batch STT with diarize=true; returns words."""
+    boundary = uuid.uuid4().hex
+    fields = {"model_id": "scribe_v2", "diarize": "true", "file_format": "pcm_s16le_16"}
+    body = b"".join(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+                    for k, v in fields.items())
+    body += (f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="chunk.pcm"\r\n'
+             "Content-Type: application/octet-stream\r\n\r\n").encode() + pcm + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(STT_URL, data=body, method="POST", headers={
+        "xi-api-key": key, "content-type": f"multipart/form-data; boundary={boundary}"})
+    with urllib.request.urlopen(req, timeout=60) as r:
+        return json.loads(r.read()).get("words", [])
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--room", required=True)
+    ap.add_argument("--server", default="http://localhost:8787")
+    ap.add_argument("--chunk", type=float, default=12.0, help="seconds of audio per request")
+    args = ap.parse_args()
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+    key = os.environ.get("ELEVENLABS_API_KEY")
+    if not key:
+        raise SystemExit("Set ELEVENLABS_API_KEY in voice/.env")
+    import numpy as np
+    import sounddevice as sd
+
+    room = Room(args.server, args.room)
+    frames = int(RATE * args.chunk)
+    print(f"Listening on the default mic for room {args.room}. Ctrl+C to stop.")
+    try:
+        with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as stream:
+            while True:
+                audio, _ = stream.read(frames)
+                if np.abs(audio).max() < 300:  # near silence: skip the request
+                    continue
+                try:
+                    room.post_lines(group_lines(transcribe(audio.tobytes(), key)))
+                except (urllib.error.URLError, OSError, ValueError) as e:
+                    print(f"transcription failed: {e}")
+    except KeyboardInterrupt:
+        print("Stopped.")
+
+
+if __name__ == "__main__":
+    main()

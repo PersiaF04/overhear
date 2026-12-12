@@ -26,3 +26,6 @@ dist-ssr
 .env.*
 data/
 .claude/
+voice/.venv/
+voice/.env
+__pycache__/

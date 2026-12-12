@@ -30,6 +30,14 @@ Nothing lands on the shared canvas until it's approved (by the host, or by every
 2. Start a room, share the code, press **Start listening**, and talk.
 3. No mic? Use **Replay demo** to play a recorded conversation end to end.
 
+### Voice front end (PolyAI + AutoCua)
+
+A PolyAI live voice agent joins the room as "Voice agent": it passes requests to the agents ("Helper, ..."), reads room status, votes, researches with an AutoCua browser agent and, only after a spoken yes, builds and deploys.
+
+1. `python -m venv voice/.venv`, then `voice/.venv/Scripts/pip install python-dotenv AutoCua`.
+2. Put `Polyai_API_KEY` and `OPENROUTER_API_KEY` in `voice/.env` (git-ignored) and drop the PolyAI module in as `voice/service.py`.
+3. `voice/.venv/Scripts/python voice/overhear_voice.py --room ABCDE [--server http://localhost:8787]`. Without `service.py` it uses a typed stub: `/tool ask_helper {"instruction": "draw a login screen"}`.
+
 ## Architecture (C4)
 
 <details><summary>Context and containers</summary>

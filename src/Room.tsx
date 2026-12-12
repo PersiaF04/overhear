@@ -8,6 +8,7 @@ import { ApprovalsPanel } from "./features/approvals/ApprovalsPanel.tsx";
 import { NotesPanel } from "./features/notes/NotesPanel.tsx";
 import { BuildPanel } from "./features/build/BuildPanel.tsx";
 import { SpokenToggle } from "./features/voice/SpokenToggle.tsx";
+import { ResearchPopup } from "./features/research/ResearchPopup.tsx";
 
 export function Room({ roomId }: { roomId: string }) {
   const [pid, setPid] = useState(() => loadIdentity(roomId)?.participantId ?? null);
@@ -22,8 +23,10 @@ export function Room({ roomId }: { roomId: string }) {
   if (!pid) return <JoinPrompt roomId={roomId} onJoined={setPid} />;
 
   const props = { room, me };
-  if (phone) return <PhoneRoom {...props} />;
+  if (phone) return <><PhoneRoom {...props} /><ResearchPopup {...props} /></>;
   return (
+    <>
+    <ResearchPopup {...props} />
     <div className="grid h-full grid-cols-[320px_1fr_360px] grid-rows-[56px_1fr] overflow-hidden">
       <TopBar {...props} />
       <aside className="min-h-0 overflow-y-auto border-r border-line bg-panel"><TranscriptRail {...props} /></aside>
@@ -34,6 +37,7 @@ export function Room({ roomId }: { roomId: string }) {
         <div className="min-h-0 overflow-y-auto"><NotesPanel {...props} /></div>
       </aside>
     </div>
+    </>
   );
 }
 

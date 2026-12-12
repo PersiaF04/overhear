@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { gateCoordinator } from "./wiring.ts";
+import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 
 test("gate drops events for paused rooms only", () => {
   const seen: string[] = [];
@@ -8,4 +8,13 @@ test("gate drops events for paused rooms only", () => {
   g.onUtterance("busy", {} as never); g.nudge("busy");
   g.onUtterance("free", {} as never); g.nudge("free");
   assert.deepEqual(seen, ["u:free", "n:free"]);
+});
+
+test("limitConcurrency never runs more than max calls at once", async () => {
+  let live = 0, peak = 0;
+  const slow = async () => { live++; peak = Math.max(peak, live); await new Promise((r) => setTimeout(r, 5)); live--; return "ok"; };
+  const run = limitConcurrency(slow, 1);
+  const out = await Promise.all([1, 2, 3].map(() => run({ system: "", prompt: "", timeoutMs: 1 })));
+  assert.deepEqual(out, ["ok", "ok", "ok"]);
+  assert.equal(peak, 1);
 });

@@ -26,9 +26,11 @@ export interface SteerDeps {
   /** The half-written page per room, served at GET /build/preview: changes stream into it like the first build. */
   previews?: Map<string, string>;
   now?: () => number;
+  /** Link to one exact version (laptop hosting: /apps/:room/v/:n/); default: the deploy URL. */
+  versionUrl?: (roomId: string, n: number, url: string) => string;
 }
 
-export function createSteer({ rooms, run, deploy, build, built, jobs, history, previews = new Map(), now = Date.now }: SteerDeps) {
+export function createSteer({ rooms, run, deploy, build, built, jobs, history, previews = new Map(), now = Date.now, versionUrl = (_r: string, _n: number, u: string) => u }: SteerDeps) {
   /** The change being written right now per room, so a newer change can take over and include it. */
   const editing = new Map<string, { ac: AbortController; texts: string[] }>();
   const room = (id: string) => { const r = rooms.get(id); if (!r) throw new RoomError(404, "room not found"); return r; };
@@ -72,7 +74,7 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, p
       history.set(roomId, [...history.get(roomId) ?? [], out]);
       const versions = room(roomId).build.versions ?? [];
       rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url,
-        versions: [...versions, { n: versions.length + 1, url, at: now(), change: what }] });
+        versions: [...versions, { n: versions.length + 1, url: versionUrl(roomId, versions.length + 1, url), at: now(), change: what }] });
     } catch (e) {
       if (ac.signal.aborted) return; // a newer change took over and includes this one
       editing.delete(roomId);
@@ -143,7 +145,7 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, p
           built.set(roomId, back);
           history.set(roomId, [...history.get(roomId) ?? [], back]);
           const vs = room(roomId).build.versions ?? [];
-          rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url, versions: [...vs, { n: vs.length + 1, url, at: now(), change: `Back to version ${to}` }] });
+          rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url, versions: [...vs, { n: vs.length + 1, url: versionUrl(roomId, vs.length + 1, url), at: now(), change: `Back to version ${to}` }] });
         } catch (e) {
           rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", error: `Couldn't go back: ${String((e as Error)?.message ?? e).slice(0, 150)}` });
         }

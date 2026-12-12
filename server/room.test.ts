@@ -133,3 +133,23 @@ test("muting a voice marks past and new lines ignored; only the host mutes other
   rooms.setMuted(id, sam.id, sam.id, false);
   assert.ok(rooms.get(id)!.transcript.every((u) => !u.ignored));
 });
+
+test("notes: anyone in the room edits, re-files, prioritises and removes them", () => {
+  const rooms = createRooms(); const r = rooms.createRoom("N"); const ana = rooms.join(r.id, "Ana");
+  rooms.addNotes(r.id, [{ id: "n1", kind: "idea", text: "dark mode", at: 1 }]);
+  const n = rooms.editNote(r.id, "n1", ana.id, { text: "dark mode by default", kind: "decision", priority: "high" })!;
+  assert.deepEqual([n.text, n.kind, n.priority, n.editedBy], ["dark mode by default", "decision", "high", "Ana"]);
+  assert.equal(rooms.editNote(r.id, "n1", ana.id, { priority: "normal" })!.priority, undefined);
+  assert.throws(() => rooms.editNote(r.id, "n1", "stranger", { text: "x" }));
+  assert.equal(rooms.editNote(r.id, "n1", ana.id, { remove: true }), null);
+  assert.equal(rooms.get(r.id)!.notes.length, 0);
+});
+
+test("agents keep a short plain-words log of what they did", () => {
+  const rooms = createRooms(); const r = rooms.createRoom("A");
+  const set = (state: "listening" | "thinking" | "drawing", task?: string) => rooms.setAgent(r.id, { id: "sk", name: "Sketcher", role: "ui", state, task, updatedAt: 0 });
+  set("listening"); set("listening"); set("thinking", "Reading the last few lines"); set("drawing", "Drawing the desk finder");
+  rooms.addProposal(r.id, { agentId: "sk", kind: "mockup", title: "Desk finder", summary: "", elements: [], basedOn: [] } as never);
+  assert.deepEqual(rooms.get(r.id)!.agents.find((a) => a.id === "sk")!.log!.map((l) => l.text),
+    ["Listening", "Reading the last few lines", "Drawing the desk finder", 'Drew "Desk finder": waiting for approval']);
+});

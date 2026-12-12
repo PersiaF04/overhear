@@ -6,6 +6,10 @@ import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
 
 export const PALETTE = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
 const TRANSCRIPT_LIMIT = 300;
+const AGENT_LOG = 20;
+const STATE_WORDS: Partial<Record<AgentStatus["state"], string>> = {
+  listening: "Listening", thinking: "Thinking about what was said", drawing: "Drawing", waiting: "Waiting for approval", interrupted: "Changing course",
+};
 
 /** A failure the routes turn into an HTTP status. */
 export class RoomError extends Error {
@@ -154,6 +158,22 @@ export function createRooms(opts: RoomsOptions = {}) {
     changed(room);
   }
 
+  /** Anyone in the room can edit, re-file, prioritise or remove a note. */
+  function editNote(roomId: string, noteId: string, participantId: string, patch: { text?: string; kind?: Note["kind"]; priority?: Note["priority"]; remove?: boolean }): Note | null {
+    const room = must(roomId);
+    const who = member(room, participantId);
+    const i = room.notes.findIndex((n) => n.id === noteId);
+    if (i < 0) throw new RoomError(404, "note not found");
+    if (patch.remove) { room.notes.splice(i, 1); changed(room); return null; }
+    const n = room.notes[i];
+    if (patch.text !== undefined) n.text = patch.text;
+    if (patch.kind) n.kind = patch.kind;
+    if (patch.priority) n.priority = patch.priority === "normal" ? undefined : patch.priority;
+    n.editedBy = who.name;
+    changed(room);
+    return n;
+  }
+
   function subscribe(roomId: string, fn: (s: RoomState) => void): () => void {
     let set = subs.get(roomId);
     if (!set) subs.set(roomId, (set = new Set()));
@@ -187,21 +207,29 @@ export function createRooms(opts: RoomsOptions = {}) {
       }
       const p: Proposal = { ...np, id: id("item"), status: "pending", votes: {}, createdAt: now() };
       room.proposals.push(p);
+      const agent = room.agents.find((a) => a.id === np.agentId);
+      if (agent) agent.log = [...agent.log ?? [], { at: now(), text: `Drew "${np.title}": waiting for approval` }].slice(-AGENT_LOG);
       changed(room);
       return p;
     },
     setAgent(roomId, status) {
       const room = must(roomId);
       const i = room.agents.findIndex((a) => a.id === status.id);
-      if (i >= 0) room.agents[i] = status;
-      else room.agents.push(status);
+      const prev = i >= 0 ? room.agents[i] : undefined;
+      // Keep a short plain-words log of what it did: one line per new task or state.
+      const line = status.task ?? STATE_WORDS[status.state];
+      const log = [...prev?.log ?? []];
+      if (line && (prev?.task !== status.task || prev?.state !== status.state) && log.at(-1)?.text !== line) log.push({ at: now(), text: line });
+      const next = { ...status, log: log.slice(-AGENT_LOG) };
+      if (i >= 0) room.agents[i] = next;
+      else room.agents.push(next);
       changed(room);
     },
   };
 
   return {
     ...ops,
-    createRoom, join, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild,
+    createRoom, join, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, editNote,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
   };

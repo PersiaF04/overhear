@@ -76,3 +76,9 @@ test("describeProgress names the last part being written", () => {
   assert.equal(describeProgress("<h1>Desk finder</h1><table>"), "Adding a table");
   assert.equal(describeProgress("<div>"), "Laying out the page");
 });
+
+test("builder: versionUrl gives each version its own link", async () => {
+  const { rooms, roomId } = setup();
+  await createBuilder({ rooms, run: async () => "<html>a</html>", deploy: async () => "https://x/apps/R/", versionUrl: (_r, n, u) => `${u}v/${n}/` })(roomId);
+  assert.equal(rooms.get(roomId)!.build.versions![0].url, "https://x/apps/R/v/1/");
+});

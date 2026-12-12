@@ -1,6 +1,7 @@
 // Steer the app: ask for a change, the host decides on suggestions, and Undo goes back a version.
 import { useState, type FormEvent } from "react";
 import { api } from "../../lib/api.ts";
+import { appSrc } from "../app/LiveApp.tsx";
 import type { PanelProps } from "../types.ts";
 import type { BuildChange } from "../../shared/contract.ts";
 
@@ -24,9 +25,9 @@ export function BuildChanges({ room, me }: PanelProps) {
   const versions = build.versions ?? [];
   const suggested = isHost ? changes.filter((c) => c.status === "suggested") : [];
   const timeline = [
-    ...versions.map((v) => ({ at: v.at, key: `v${v.n}`, text: v.change ? `Version ${v.n} — ${v.change}` : `Version ${v.n}` })),
+    ...versions.map((v) => ({ at: v.at, key: `v${v.n}`, url: v.url, text: v.change ? `Version ${v.n} — ${v.change}` : `Version ${v.n}` })),
     ...changes.filter((c) => c.status !== "suggested")
-      .map((c) => ({ at: c.at, key: c.id, text: `${c.by} asked: ${c.text} — ${STATUS_WORD[c.status]}` })),
+      .map((c) => ({ at: c.at, key: c.id, url: undefined as string | undefined, text: `${c.by} asked: ${c.text} — ${STATUS_WORD[c.status]}` })),
   ].sort((a, b) => a.at - b.at);
 
   async function post(fn: () => Promise<unknown>) {
@@ -63,7 +64,16 @@ export function BuildChanges({ room, me }: PanelProps) {
       ))}
       {timeline.length > 0 && (
         <ol className="flex flex-col gap-1" aria-label="What changed">
-          {timeline.map((t) => <li key={t.key} className="text-sm text-muted">{t.text}</li>)}
+          {timeline.map((t) => (
+            <li key={t.key} className="text-sm text-muted">
+              {t.url ? (
+                <a href={appSrc(t.url)} className="underline decoration-line hover:text-ink"
+                  onClick={(e) => { e.preventDefault(); window.dispatchEvent(new CustomEvent("overhear:open-app", { detail: t.url })); }}>
+                  {t.text}
+                </a>
+              ) : t.text}
+            </li>
+          ))}
         </ol>
       )}
       {isHost && versions.length >= 2 && (

@@ -1,7 +1,28 @@
-// Centre of the room: the shared Excalidraw canvas.
+// Centre of the room: the shared Excalidraw canvas, plus a one-time hint for getting around.
+import { useState } from "react";
 import type { PanelProps } from "../types.ts";
 import { SharedCanvas } from "./SharedCanvas.tsx";
 
+const KEY = "overhear:canvas-hint";
+
 export function CanvasArea(props: PanelProps) {
-  return <SharedCanvas {...props} />;
+  const [showHint, setShowHint] = useState(() => {
+    try { return !localStorage.getItem(KEY); } catch { return false; }
+  });
+  const dismiss = () => {
+    try { localStorage.setItem(KEY, "1"); } catch { /* private mode */ }
+    setShowHint(false);
+  };
+  return (
+    <div className="relative h-full">
+      <SharedCanvas {...props} />
+      {showHint && (
+        <button type="button" onClick={dismiss} title="Got it"
+          className="absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-panel px-3.5 py-1.5 text-sm text-muted shadow-sm">
+          Drag to move · scroll to zoom · approved drawings land here
+          <span aria-hidden className="text-ink">×</span>
+        </button>
+      )}
+    </div>
+  );
 }

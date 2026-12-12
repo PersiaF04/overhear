@@ -18,3 +18,11 @@ test("limitConcurrency never runs more than max calls at once", async () => {
   assert.deepEqual(out, ["ok", "ok", "ok"]);
   assert.equal(peak, 1);
 });
+
+test("gate drops ignored (muted) lines", () => {
+  const seen: string[] = [];
+  const g = gateCoordinator({ onUtterance: (_r, u) => seen.push(u.text), nudge: () => {} }, () => false);
+  g.onUtterance("r", { text: "muted", ignored: true } as never);
+  g.onUtterance("r", { text: "heard", ignored: false } as never);
+  assert.deepEqual(seen, ["heard"]);
+});

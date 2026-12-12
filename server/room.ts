@@ -70,7 +70,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   function join(roomId: string, name: string): Participant {
     const room = must(roomId);
     const p: Participant = {
-      id: id("item"), name, color: PALETTE[room.participants.length % PALETTE.length], listening: false, joinedAt: now(),
+      id: id("item"), name, color: PALETTE[room.participants.length % PALETTE.length], listening: false, muted: false, joinedAt: now(),
     };
     room.participants.push(p);
     if (!room.hostId) room.hostId = p.id;
@@ -82,6 +82,16 @@ export function createRooms(opts: RoomsOptions = {}) {
     const room = must(roomId);
     member(room, participantId).listening = listening;
     settle(room);
+    changed(room);
+  }
+
+  /** Mutes or unmutes a voice; their past and future lines are ignored by the agents while muted. */
+  function setMuted(roomId: string, participantId: string, targetId: string, muted: boolean): void {
+    const room = must(roomId);
+    member(room, participantId);
+    if (participantId !== targetId && room.hostId !== participantId) throw new RoomError(403, "only the host can mute others");
+    member(room, targetId).muted = muted;
+    for (const u of room.transcript) if (u.speakerId === targetId) u.ignored = muted;
     changed(room);
   }
 
@@ -157,6 +167,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       const room = must(roomId);
       const u: Utterance = {
         id: id("item"), speakerId: speakerId ?? "replay", speakerName, text, at: now(), directive: isDirective(text),
+        ignored: room.participants.some((p) => p.id === speakerId && p.muted),
       };
       room.transcript.push(u);
       if (room.transcript.length > TRANSCRIPT_LIMIT) room.transcript.splice(0, room.transcript.length - TRANSCRIPT_LIMIT);
@@ -190,7 +201,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    createRoom, join, setListening, setApprovalMode, vote, subscribe, setBuild,
+    createRoom, join, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
   };

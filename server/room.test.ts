@@ -118,3 +118,18 @@ test("setBuild merges the patch, bumps version and broadcasts", () => {
   assert.equal(room.version, v + 2);
   assert.equal(seen, 2);
 });
+
+test("muting a voice marks past and new lines ignored; only the host mutes others", () => {
+  const rooms = createRooms();
+  const { id } = rooms.createRoom("t");
+  const host = rooms.join(id, "Host");
+  const sam = rooms.join(id, "Sam");
+  rooms.addUtterance(id, "Sam", "before", sam.id);
+  assert.throws(() => rooms.setMuted(id, sam.id, host.id, true), (e: RoomError) => e.status === 403);
+  rooms.setMuted(id, host.id, sam.id, true);
+  const after = rooms.addUtterance(id, "Sam", "after", sam.id);
+  assert.equal(after.ignored, true);
+  assert.ok(rooms.get(id)!.transcript.every((u) => u.ignored));
+  rooms.setMuted(id, sam.id, sam.id, false);
+  assert.ok(rooms.get(id)!.transcript.every((u) => !u.ignored));
+});

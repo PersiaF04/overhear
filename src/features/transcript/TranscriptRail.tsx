@@ -59,11 +59,12 @@ export function TranscriptRail({ room, me }: PanelProps) {
         )}
         <ol className="flex flex-col gap-2">
           {room.transcript.map((u) => (
-            <li key={u.id} className={u.directive ? "border-l-2 border-air pl-2" : ""}>
+            <li key={u.id} className={`${u.directive && !u.ignored ? "border-l-2 border-air pl-2" : ""} ${u.ignored ? "opacity-45" : ""}`}>
               <span className="text-sm font-semibold" style={{ color: colors.get(u.speakerId) ?? "var(--color-muted)" }}>
                 {u.speakerName}
               </span>
-              {u.directive && <span className="ml-2 text-xs font-semibold tracking-wide text-air uppercase">steering</span>}
+              {u.directive && !u.ignored && <span className="ml-2 text-xs font-semibold tracking-wide text-air uppercase">steering</span>}
+              {u.ignored && <span className="ml-2 text-xs font-semibold tracking-wide text-muted uppercase">muted · agents ignore</span>}
               <p className="leading-snug">{u.text}</p>
             </li>
           ))}

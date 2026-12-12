@@ -36,7 +36,7 @@ export function canvasSummary(canvas: SkeletonElement[]): string {
 }
 
 export function buildPrompt(agent: AgentDef, room: RoomState, directives: Utterance[], origin = { x: 0, y: 0 }): string {
-  const lines = room.transcript.filter((u) => !u.directive).slice(-40);
+  const lines = room.transcript.filter((u) => !u.directive && !u.ignored).slice(-40);
   const pending = room.proposals.find((p) => p.agentId === agent.id && p.status === "pending");
   return [
     ...directives.map((d) => `Instruction from ${d.speakerName}: ${d.text}`),

@@ -44,7 +44,7 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     const gen = ++lane.gen; lane.inFlight = true;
     const current = () => gen === lane.gen;
     const directives = lane.directives.slice();
-    const n = Math.min(40, room.transcript.filter((u) => !u.directive).length);
+    const n = Math.min(40, room.transcript.filter((u) => !u.directive && !u.ignored).length);
     set(roomId, a, "thinking", `Reading the last ${n} lines`);
     try {
       const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id)), current);

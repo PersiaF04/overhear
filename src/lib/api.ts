@@ -26,6 +26,8 @@ export const api = {
     call<void>(API.settings(roomId), { participantId, approvalMode }),
   nudge: (roomId: string, participantId: string) => call<void>(API.nudge(roomId), { participantId }),
   replay: (roomId: string, script = "demo") => call<void>(API.replay(roomId), { script }),
+  mute: (roomId: string, participantId: string, targetId: string, muted: boolean) =>
+    call<void>(API.mute(roomId), { participantId, targetId, muted }),
   build: (roomId: string, participantId: string) => call<void>(API.build(roomId), { participantId }),
 };
 

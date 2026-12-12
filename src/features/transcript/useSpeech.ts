@@ -32,6 +32,8 @@ export function useSpeech(roomId: string, participantId: string | null) {
     if (participantId) api.listening(roomId, participantId, on).catch(() => {});
   }, [roomId, participantId]);
 
+  const deafUntil = useRef(0);
+
   const stop = useCallback(() => {
     want.current = false;
     rec.current?.stop();
@@ -50,6 +52,7 @@ export function useSpeech(roomId: string, participantId: string | null) {
       let live = "";
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const res = e.results[i];
+        if (deafUntil.current) continue;
         if (res.isFinal) send(res[0].transcript); else live += res[0].transcript;
       }
       setInterim(live);
@@ -68,6 +71,18 @@ export function useSpeech(roomId: string, participantId: string | null) {
   }, [participantId, send, report, stop]);
 
   useEffect(() => () => { want.current = false; rec.current?.stop(); }, []);
+
+  // While the helper speaks (spoken mode), and for a moment after, drop what the mic hears: it is the helper's own voice.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const on = (e: Event) => {
+      clearTimeout(timer);
+      if ((e as CustomEvent<boolean>).detail) deafUntil.current = Infinity;
+      else timer = setTimeout(() => { deafUntil.current = 0; }, 800);
+    };
+    window.addEventListener("overhear:speaking", on);
+    return () => { window.removeEventListener("overhear:speaking", on); clearTimeout(timer); };
+  }, []);
 
   return { supported: !!Ctor, listening, interim, error, start, stop, send };
 }

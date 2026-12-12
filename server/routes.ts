@@ -64,6 +64,11 @@ export function createRoutes(deps: RouteDeps) {
       rooms.setApprovalMode(id, str(b, "participantId"), b.approvalMode);
       send(res, 204);
     },
+    mute: (id, b, res) => {
+      if (typeof b.muted !== "boolean") throw new RoomError(400, "muted must be true or false");
+      rooms.setMuted(id, str(b, "participantId"), str(b, "targetId"), b.muted);
+      send(res, 204);
+    },
     nudge: (id, _b, res) => {
       rooms.getCoordinator()?.nudge(id);
       send(res, 202);

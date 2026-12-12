@@ -1,3 +1,4 @@
+import { api } from "./lib/api.ts";
 import { useState } from "react";
 import type { PanelProps } from "./features/types.ts";
 import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
@@ -30,6 +31,13 @@ export function TopBar({ room, me }: PanelProps) {
             {room.hostId === p.id && <span className="text-muted">host</span>}
             <span title={p.listening ? "Mic on" : "Mic off"}
               className={`size-2 rounded-full ${p.listening ? "bg-air" : "bg-line"}`} />
+            {me && (me.id === p.id || room.hostId === me.id) && (
+              <button className={`rounded px-1.5 text-xs ${p.muted ? "bg-ink text-white" : "text-muted hover:text-ink"}`}
+                title={p.muted ? "Agents ignore this voice. Click to unmute." : "Mute: agents ignore this voice"}
+                aria-pressed={p.muted} onClick={() => api.mute(room.id, me.id, p.id, !p.muted).catch(() => {})}>
+                {p.muted ? "muted" : "mute"}
+              </button>
+            )}
           </li>
         ))}
       </ul>

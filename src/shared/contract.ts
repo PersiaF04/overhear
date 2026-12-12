@@ -10,6 +10,8 @@ export interface Participant {
   /** CSS colour used for their transcript lines and cursor. */
   color: string;
   listening: boolean;
+  /** Muted voices stay in the transcript, but the agents ignore everything they say. */
+  muted: boolean;
   joinedAt: number;
 }
 
@@ -22,6 +24,8 @@ export interface Utterance {
   at: number;
   /** True when the line steers the agents ("helper, ..." / "hey helper ..."). */
   directive: boolean;
+  /** True while the speaker is muted: shown greyed, never seen by the agents. */
+  ignored: boolean;
 }
 
 export type NoteKind = "idea" | "decision" | "question" | "todo";
@@ -149,6 +153,8 @@ export const API = {
   nudge: (roomId: string) => `/api/rooms/${roomId}/nudge`,
   /** POST { script: "demo" } -> 202: play a recorded conversation into the room (demo fallback). */
   replay: (roomId: string) => `/api/rooms/${roomId}/replay`,
+  /** POST { participantId, targetId, muted } -> 204. Anyone can mute themselves; the host can mute anyone. */
+  mute: (roomId: string) => `/api/rooms/${roomId}/mute`,
   /** POST { participantId } -> 202 (host only): build and deploy a sample app from the approved designs. */
   build: (roomId: string) => `/api/rooms/${roomId}/build`,
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change. */

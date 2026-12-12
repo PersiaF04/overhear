@@ -18,7 +18,7 @@ function setup(run: (p: string) => Promise<string>) {
 const settle = (jobs: Map<string, Promise<void>>, id: string) => jobs.get(id)!;
 
 test("steer: guest suggests, host applies, live app updates to version 2; undo makes version 3", async () => {
-  const t = setup(async (p) => p.startsWith("Change requested") ? "<html>dark</html>" : "<html>v1</html>");
+  const t = setup(async (p) => p.startsWith("Changes requested") ? "<html>dark</html>" : "<html>v1</html>");
   await t.build(t.id);
   const c = t.steer.change(t.id, t.guest, "make it dark");
   assert.equal(c.status, "suggested");
@@ -69,4 +69,36 @@ test("voiceChange picks out spoken change requests only", () => {
   assert.equal(voiceChange("hey helper add a price filter"), "add a price filter");
   assert.equal(voiceChange("make it dark"), undefined);
   assert.equal(voiceChange("Helper, research desks"), undefined);
+});
+
+test("steer: a change streams its preview live, and a newer change mid-edit takes over with both", async () => {
+  const gates: Array<() => void> = [];
+  const t = setup(async () => "<html>v1</html>");
+  await t.build(t.id);
+  const previews = new Map<string, string>(); let clock = 0;
+  const prompts: string[] = [];
+  const steer = createSteer({
+    rooms: t.rooms, build: t.build, built: new Map([[t.id, "<html>v1</html>"]]), jobs: t.jobs, history: new Map([[t.id, ["<html>v1</html>"]]]),
+    previews, now: () => (clock += 2000), deploy: async () => "https://x/new",
+    run: async ({ prompt, onText, signal }) => {
+      prompts.push(prompt);
+      onText?.("<!DOCTYPE html><html><body><nav>");
+      await new Promise<void>((ok, no) => { gates.push(ok); signal?.addEventListener("abort", () => no(new Error("aborted"))); });
+      return "<html>dark and big</html>";
+    },
+  });
+  steer.change(t.id, t.host, "make it dark");
+  await new Promise((ok) => setTimeout(ok, 0));
+  let b = t.rooms.get(t.id)!.build;
+  assert.equal(b.stage, "writing");
+  assert.match(b.step!, /Adding the menu · make it dark/);
+  assert.equal(previews.get(t.id), "<!DOCTYPE html><html><body><nav>");
+  steer.change(t.id, t.host, "bigger text");
+  await new Promise((ok) => setTimeout(ok, 0));
+  assert.match(prompts.at(-1)!, /- make it dark\n- bigger text/);
+  gates.at(-1)!();
+  await t.jobs.get(t.id);
+  b = t.rooms.get(t.id)!.build;
+  assert.deepEqual(b.versions!.map((v) => v.change), [undefined, "make it dark; bigger text"]);
+  assert.deepEqual(b.changes!.map((c) => c.status), ["applied", "applied"]);
 });

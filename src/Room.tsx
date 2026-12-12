@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { joinRoom, lastName, loadIdentity } from "./lib/api.ts";
 import { useRoom } from "./lib/useRoom.ts";
 import { TopBar } from "./TopBar.tsx";
@@ -12,6 +12,7 @@ import { SpokenToggle } from "./features/voice/SpokenToggle.tsx";
 export function Room({ roomId }: { roomId: string }) {
   const [pid, setPid] = useState(() => loadIdentity(roomId)?.participantId ?? null);
   const { room, me, error } = useRoom(roomId, pid);
+  const phone = useNarrow();
 
   if (!room) return (
     <main className="grid h-full place-items-center text-xl text-muted">
@@ -21,6 +22,7 @@ export function Room({ roomId }: { roomId: string }) {
   if (!pid) return <JoinPrompt roomId={roomId} onJoined={setPid} />;
 
   const props = { room, me };
+  if (phone) return <PhoneRoom {...props} />;
   return (
     <div className="grid h-full grid-cols-[320px_1fr_360px] grid-rows-[56px_1fr] overflow-hidden">
       <TopBar {...props} />
@@ -55,5 +57,44 @@ function JoinPrompt({ roomId, onJoined }: { roomId: string; onJoined: (id: strin
         {error && <p role="alert" className="text-air">{error}</p>}
       </form>
     </main>
+  );
+}
+
+const NARROW = "(max-width: 900px)";
+
+function useNarrow() {
+  const [narrow, setNarrow] = useState(() => matchMedia(NARROW).matches);
+  useEffect(() => {
+    const m = matchMedia(NARROW);
+    const on = () => setNarrow(m.matches);
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return narrow;
+}
+
+type Tab = "talk" | "canvas" | "approve" | "notes";
+
+/** Phones: the top bar scrolls sideways and one panel shows at a time, picked from a bottom tab bar. */
+function PhoneRoom(props: Parameters<typeof TopBar>[0]) {
+  const [tab, setTab] = useState<Tab>("talk");
+  const pending = props.room.proposals.filter((p) => p.status === "pending").length;
+  const tabs: [Tab, string][] = [["talk", "Talk"], ["canvas", "Canvas"], ["approve", pending ? `Approve (${pending})` : "Approve"], ["notes", "Notes"]];
+  return (
+    <div className="flex h-full flex-col overflow-hidden">
+      <div className="h-14 shrink-0 overflow-x-auto [&>header]:h-full [&>header]:w-max [&>header]:min-w-full"><TopBar {...props} /></div>
+      <div className="relative min-h-0 flex-1 overflow-y-auto bg-panel">
+        {tab === "talk" && <TranscriptRail {...props} />}
+        {tab === "canvas" && <div className="relative h-full"><CanvasArea {...props} /><SpokenToggle {...props} /></div>}
+        {tab === "approve" && <><div className="border-b border-line"><BuildPanel {...props} /></div><ApprovalsPanel {...props} /></>}
+        {tab === "notes" && <NotesPanel {...props} />}
+      </div>
+      <nav className="grid shrink-0 grid-cols-4 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]" aria-label="Panels">
+        {tabs.map(([id, label]) => (
+          <button key={id} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined}
+            className={`h-12 text-sm font-medium ${tab === id ? "text-air" : "text-muted"}`}>{label}</button>
+        ))}
+      </nav>
+    </div>
   );
 }

@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "node --test \"server/**/*.test.ts\"",
     "server": "node server/index.ts",
-    "dev:all": "node server/index.ts & vite"
+    "dev:all": "node server/index.ts & vite",
+    "start": "npm run build && node server/index.ts"
   },
   "dependencies": {
     "@excalidraw/excalidraw": "^0.18.1",

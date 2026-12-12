@@ -7,6 +7,7 @@ import { createCoordinator } from "./agents/coordinator.ts";
 import { runClaude } from "./agents/runClaude.ts";
 import { createReplay } from "./replay/player.ts";
 import { gateCoordinator } from "./wiring.ts";
+import { createStatic } from "./static.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 
@@ -24,9 +25,11 @@ export const deps: RouteDeps = {
   },
 };
 const routes = createRoutes(deps);
+const serveUi = createStatic();
 
 export const server = createServer((req, res) => {
   if (req.url === "/api/health") return health(req, res);
+  if (!req.url?.startsWith("/api/") && req.method === "GET" && serveUi(req, res)) return;
   void routes(req, res);
 });
 

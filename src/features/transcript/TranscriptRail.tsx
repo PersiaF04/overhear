@@ -2,12 +2,28 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { PanelProps } from "../types.ts";
 import { useSpeech } from "./useSpeech.ts";
+import { linkify } from "../../lib/linkify.ts";
 
 const Mic = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
     <rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
   </svg>
 );
+
+function Line({ text }: { text: string }) {
+  return (
+    <p className="leading-snug break-words">
+      {linkify(text).map((p, i) => "url" in p ? (
+        <a key={i} href={p.url} target="_blank" rel="noopener noreferrer" title={p.url}
+          className="my-0.5 inline-flex max-w-full items-center gap-1.5 rounded-md border border-line bg-ground px-2 py-0.5 align-middle text-sm hover:border-air">
+          <img src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(p.host)}&sz=32`} alt="" width={14} height={14} />
+          <span className="font-semibold text-ink">{p.host}</span>
+          {p.path !== "/" && <span className="truncate text-muted">{p.path.length > 28 ? p.path.slice(0, 27) + "…" : p.path}</span>}
+        </a>
+      ) : <span key={i}>{p.text}</span>)}
+    </p>
+  );
+}
 
 export function TranscriptRail({ room, me }: PanelProps) {
   const speech = useSpeech(room.id, me?.id ?? null);
@@ -65,7 +81,7 @@ export function TranscriptRail({ room, me }: PanelProps) {
               </span>
               {u.directive && !u.ignored && <span className="ml-2 text-xs font-semibold tracking-wide text-air uppercase">steering</span>}
               {u.ignored && <span className="ml-2 text-xs font-semibold tracking-wide text-muted uppercase">muted · agents ignore</span>}
-              <p className="leading-snug">{u.text}</p>
+              <Line text={u.text} />
             </li>
           ))}
           {speech.interim && me && (

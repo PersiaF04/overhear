@@ -1,0 +1,84 @@
+"""Researcher tests against a fake Overhear server. Run: python -m unittest discover voice"""
+import json
+import os
+import sys
+import threading
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import researcher as rs  # noqa: E402
+from overhear_voice import Overhear  # noqa: E402
+
+POSTS = []
+
+
+class Fake(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        POSTS.append((self.path, body))
+        out = json.dumps({"id": "res"} if self.path.endswith("/join") else {"ok": True}).encode()
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(out)
+
+    def log_message(self, *a):
+        pass
+
+
+def line(i, text, speaker="ana", ignored=False):
+    return {"id": i, "text": text, "speakerId": speaker, "ignored": ignored}
+
+
+class ResearcherTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.srv = HTTPServer(("127.0.0.1", 0), Fake)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def setUp(self):
+        POSTS.clear()
+        self.room = Overhear(f"http://127.0.0.1:{self.srv.server_port}", "ABCDE", name="Researcher")
+        self.room.join()
+
+    def test_trigger(self):
+        self.assertEqual(rs.task_of("Helper, research vector DBs"), "research vector DBs")
+        self.assertEqual(rs.task_of("  helper: find a mic on Amazon"), "find a mic on Amazon")
+        self.assertEqual(rs.task_of("Helper look up Vercel pricing"), "look up Vercel pricing")
+        for text in ["Helper, draw a login screen", "please research this", "Helper, researching", "Research: x"]:
+            self.assertIsNone(rs.task_of(text), text)
+
+    def test_tracks_only_new_lines(self):
+        bot = rs.Researcher(self.room, runner=lambda t: {})
+        bot.prime({"transcript": [line("1", "Helper, research old stuff")]})
+        bot.new_tasks({"transcript": [line("1", "Helper, research old stuff"), line("2", "Helper, find muted", ignored=True),
+                                      line("3", "Helper, find mine", speaker="res"), line("4", "Helper, compare A and B")]})
+        self.assertEqual(list(bot.queue), ["compare A and B"])
+        bot.new_tasks({"transcript": [line("4", "Helper, compare A and B")]})
+        self.assertEqual(len(bot.queue), 1)
+
+    def test_posts_report_lines(self):
+        tasks = []
+        bot = rs.Researcher(self.room, runner=lambda t: tasks.append(t) or {"ok": True, "result": "A - $5 - https://a.com/x\n\nB - https://b.com"})
+        bot.new_tasks({"transcript": [line("9", "Helper, find a mic")]})
+        self.assertTrue(bot.run_next())
+        self.assertFalse(bot.run_next())
+        self.assertTrue(tasks[0].startswith("find a mic.") and "full URL" in tasks[0])
+        self.assertEqual(POSTS[0], ("/api/rooms/ABCDE/join", {"name": "Researcher"}))
+        said = [b["text"] for p, b in POSTS[1:]]
+        self.assertTrue(all(p == "/api/rooms/ABCDE/utterances" and b["participantId"] == "res" for p, b in POSTS[1:]))
+        self.assertEqual(said, ["On it: find a mic", "Research: A - $5 - https://a.com/x", "Research: B - https://b.com"])
+        self.assertFalse(any(rs.task_of(s) for s in said))
+
+    def test_queue_cap(self):
+        bot = rs.Researcher(self.room, runner=lambda t: {})
+        bot.new_tasks({"transcript": [line(str(i), f"Helper, search thing {i}") for i in range(5)]})
+        self.assertEqual(len(bot.queue), rs.MAX_QUEUE)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -13,6 +13,8 @@ export interface RouteDeps {
   build?: (roomId: string) => Promise<void>;
   /** Injected by index.ts when gh is signed in: saves the live app to a new GitHub repo; runs in the background. */
   saveRepo?: (roomId: string) => Promise<void>;
+  /** Injected by index.ts: speaks a line with ElevenLabs (null when no key). */
+  speak?: (text: string) => Promise<Buffer | null>;
   heartbeatMs?: number;
 }
 
@@ -98,6 +100,17 @@ export function createRoutes(deps: RouteDeps) {
       if (!deps.saveRepo) throw new RoomError(501, "GitHub saving not available");
       deps.saveRepo(id).catch((e) => console.error("save to GitHub failed:", e));
       send(res, 202);
+    },
+    tts: async (id, b, res) => {
+      const room = rooms.get(id)!;
+      // Members only, so a public link can't spend the ElevenLabs credits.
+      if (!room.participants.some((p) => p.id === str(b, "participantId"))) throw new RoomError(403, "join the room first");
+      const text = str(b, "text").trim().slice(0, 300);
+      if (!text) throw new RoomError(400, "text is required");
+      const audio = deps.speak ? await deps.speak(text) : null;
+      if (!audio) throw new RoomError(501, "voice not configured");
+      res.writeHead(200, { "content-type": "audio/mpeg", "content-length": audio.length, "cache-control": "no-store" });
+      res.end(audio);
     },
     vote: (id, b, _res, proposalId) => {
       if (b.vote !== "approve" && b.vote !== "reject") throw new RoomError(400, "vote must be approve or reject");

@@ -8,6 +8,7 @@ import { runClaude } from "./agents/runClaude.ts";
 import { createReplay } from "./replay/player.ts";
 import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
+import { createTts } from "./tts.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
@@ -31,6 +32,7 @@ const build = createBuilder({ rooms, run, built, deploy: createDeploy(process.en
 export const deps: RouteDeps = {
   rooms,
   build,
+  speak: createTts(),
   replay: (roomId, script) => {
     if (!rooms.get(roomId)) throw new RoomError(404, "room not found");
     try { replay(roomId, script); } catch { throw new RoomError(400, "unknown script"); }

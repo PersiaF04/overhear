@@ -1,4 +1,4 @@
-// One queue of short spoken lines via window.speechSynthesis: no overlap, one line per ~3 s,
+// One queue of short spoken lines in an ElevenLabs voice (via the server): no overlap, one line per ~3 s,
 // no repeats within 30 s. Emits "overhear:speaking" so speech recognition can pause meanwhile.
 const GAP_MS = 3000;
 const REPEAT_MS = 30_000;
@@ -10,16 +10,17 @@ let blocked = false;
 let lastStart = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
 
-const supported = () => typeof window !== "undefined" && "speechSynthesis" in window;
+/** Who is asking: the server only speaks for members of the room. */
+let target: { roomId: string; participantId: string } | null = null;
+/** Set once the server says it has no voice; we then stay silent (never the robotic browser voice). */
+let unavailable = false;
+let audio: HTMLAudioElement | null = null;
+
+const supported = () => typeof window !== "undefined" && typeof Audio !== "undefined" && !unavailable && !!target;
 const emit = (speaking: boolean) => window.dispatchEvent(new CustomEvent("overhear:speaking", { detail: speaking }));
 
-function pickVoice(): SpeechSynthesisVoice | undefined {
-  // Natural/cloud voices (Edge "Sonia Online (Natural)", Chrome "Google UK English") beat the robotic local
-  // Windows ones (Hazel, David, Zira) whatever their accent; British English breaks ties.
-  const score = (v: SpeechSynthesisVoice) =>
-    (/natural|neural|online|premium|enhanced/i.test(v.name) ? 4 : 0) + (/^google/i.test(v.name) ? 3 : 0) +
-    (v.localService === false ? 1 : 0) + (/^en[-_]GB/i.test(v.lang) ? 2 : 0) - (/hazel|david|zira|mark/i.test(v.name) ? 3 : 0);
-  return speechSynthesis.getVoices().filter((v) => /^en/i.test(v.lang)).sort((a, b) => score(b) - score(a))[0];
+export function setVoiceTarget(roomId: string, participantId: string | undefined) {
+  target = participantId ? { roomId, participantId } : null;
 }
 
 export function say(text: string) {
@@ -34,7 +35,7 @@ export function say(text: string) {
 export function hush() {
   queue.length = 0;
   clearTimeout(timer);
-  if (supported()) speechSynthesis.cancel();
+  audio?.pause();
 }
 
 const unblock = () => {
@@ -45,30 +46,48 @@ const unblock = () => {
   pump();
 };
 
+async function fetchLine(text: string): Promise<string | null> {
+  const t = target!;
+  const res = await fetch(`/api/rooms/${encodeURIComponent(t.roomId)}/tts`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ participantId: t.participantId, text }),
+  });
+  if (res.status === 501) { unavailable = true; console.info("Overhear voice: no ElevenLabs key on the server, staying silent"); return null; }
+  if (!res.ok) return null;
+  return URL.createObjectURL(await res.blob());
+}
+
 function pump() {
-  if (busy || blocked || !queue.length) return;
+  if (busy || blocked || !queue.length || !supported()) return;
   const wait = lastStart + GAP_MS - Date.now();
   if (wait > 0) { clearTimeout(timer); timer = setTimeout(pump, wait); return; }
-  const u = new SpeechSynthesisUtterance(queue.shift()!);
-  const voice = pickVoice();
-  if (voice) { u.voice = voice; u.lang = voice.lang; }
-  u.rate = 1.05;
+  const text = queue.shift()!;
   busy = true;
   lastStart = Date.now();
   let done = false;
-  const finish = () => { if (done) return; done = true; busy = false; emit(false); pump(); };
-  u.onend = finish;
-  u.onerror = (e) => {
-    if (e.error === "not-allowed" && !done) {
-      queue.unshift(u.text);
-      blocked = true;
-      window.addEventListener("keydown", unblock);
-      window.addEventListener("click", unblock);
-    }
-    finish();
+  let url: string | null = null;
+  const finish = () => {
+    if (done) return; done = true; busy = false;
+    if (url) URL.revokeObjectURL(url);
+    emit(false); pump();
   };
-  // Some browsers drop onend; never let the queue stall.
-  setTimeout(finish, 4000 + u.text.length * 120);
-  emit(true);
-  speechSynthesis.speak(u);
+  // Never let the queue stall on a slow network or a dropped "ended" event.
+  setTimeout(finish, 8000 + text.length * 120);
+  fetchLine(text).then((u) => {
+    if (!u || done) return finish();
+    url = u;
+    audio = new Audio(u);
+    audio.onended = finish;
+    audio.onerror = finish;
+    emit(true);
+    audio.play().catch((e: DOMException) => {
+      if (e.name === "NotAllowedError" && !done) {
+        // Browsers refuse sound before the first click or key press: hold the line until one.
+        queue.unshift(text);
+        blocked = true;
+        window.addEventListener("keydown", unblock);
+        window.addEventListener("click", unblock);
+      }
+      finish();
+    });
+  }, finish);
 }

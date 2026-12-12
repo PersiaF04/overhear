@@ -13,11 +13,12 @@ function Preview({ proposal }: { proposal: Proposal }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let live = true;
-    const elements = convertToExcalidrawElements(withPoints(proposal.elements) as Skeletons, { regenerateIds: false });
-    exportToSvg({
-      elements, files: null, exportPadding: 12,
+    // Agent output can be malformed; convert inside the promise so a bad drawing only breaks its own preview.
+    Promise.resolve().then(() => exportToSvg({
+      elements: convertToExcalidrawElements(withPoints(proposal.elements) as Skeletons, { regenerateIds: false }),
+      files: null, exportPadding: 12,
       appState: { exportBackground: true, viewBackgroundColor: "#ffffff" },
-    }).then((svg: SVGSVGElement) => {
+    })).then((svg: SVGSVGElement) => {
       if (!live || !box.current) return;
       svg.removeAttribute("width");
       svg.removeAttribute("height");

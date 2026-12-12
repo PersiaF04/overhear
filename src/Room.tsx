@@ -82,7 +82,7 @@ function PhoneRoom(props: Parameters<typeof TopBar>[0]) {
   const tabs: [Tab, string][] = [["talk", "Talk"], ["canvas", "Canvas"], ["approve", pending ? `Approve (${pending})` : "Approve"], ["notes", "Notes"]];
   return (
     <div className="flex h-full flex-col overflow-hidden">
-      <div className="h-14 shrink-0 overflow-x-auto [&>header]:h-full [&>header]:w-max [&>header]:min-w-full"><TopBar {...props} /></div>
+      <div className="relative z-40 h-14 shrink-0 [&>header]:h-full [&>header]:gap-2 [&>header]:px-3"><TopBar {...props} /></div>
       <div className="relative min-h-0 flex-1 overflow-y-auto bg-panel">
         {tab === "talk" && <TranscriptRail {...props} />}
         {tab === "canvas" && <div className="relative h-full"><CanvasArea {...props} /><SpokenToggle {...props} /></div>}

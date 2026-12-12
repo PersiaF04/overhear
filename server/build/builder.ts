@@ -6,9 +6,14 @@ import { makeBrief } from "./brief.ts";
 import { ONESHOT_RULES } from "./kit.ts";
 import type { BuildMode } from "../../src/shared/contract.ts";
 
+/** People open built apps on their phones from the QR code: every build and change must work there. */
+export const PHONE_READY = "It MUST work on a phone (people open it from a QR code) as well as on a laptop: mobile-first, " +
+  "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">, fluid layout that fits 360px wide with no sideways scrolling, " +
+  "columns that stack on small screens, tap targets at least 44px, text at least 16px, and no hover-only controls.";
+
 export const BUILD_SYSTEM = "You build a polished single-file web app prototype. Output ONLY a complete index.html " +
   "(inline CSS and JS, no external requests except Google Fonts allowed). Follow the approved wireframe layout exactly, " +
-  "with realistic sample data and working interactions (tabs, buttons, lists) in plain JS; it must look like a real product, not a wireframe.";
+  "with realistic sample data and working interactions (tabs, buttons, lists) in plain JS; it must look like a real product, not a wireframe. " + PHONE_READY;
 
 export const BUILD_TIMEOUT_MS = 120_000;
 
@@ -19,7 +24,17 @@ export function extractHtml(text: string): string {
   const start = body.search(/<!doctype html|<html/i);
   if (start < 0) throw new Error("model did not return an HTML page");
   const end = body.toLowerCase().lastIndexOf("</html>");
-  return end > start ? body.slice(start, end + 7) : body.slice(start);
+  return withViewport(end > start ? body.slice(start, end + 7) : body.slice(start));
+}
+
+const VIEWPORT = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+/** Without this tag phones render the page zoomed out at desktop width: add it if the model forgot. */
+export function withViewport(html: string): string {
+  if (/<meta[^>]+name=["']?viewport/i.test(html)) return html;
+  const head = /<head[^>]*>/i.exec(html);
+  if (head) return html.slice(0, head.index + head[0].length) + VIEWPORT + html.slice(head.index + head[0].length);
+  const top = /<html[^>]*>/i.exec(html);
+  return top ? html.slice(0, top.index + top[0].length) + `<head>${VIEWPORT}</head>` + html.slice(top.index + top[0].length) : VIEWPORT + html;
 }
 
 const PART_WORDS: Record<string, string> = {

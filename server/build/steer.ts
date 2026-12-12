@@ -4,11 +4,11 @@ import type { BuildChange, BuildState, RoomState } from "../../src/shared/contra
 import type { RunModel } from "../ports.ts";
 import type { Deploy } from "./deploy.ts";
 import { ONESHOT_RULES } from "./kit.ts";
-import { BUILD_TIMEOUT_MS, describeProgress, extractHtml, type BuildOptions } from "./builder.ts";
+import { BUILD_TIMEOUT_MS, PHONE_READY, describeProgress, extractHtml, type BuildOptions } from "./builder.ts";
 import { RoomError } from "../room.ts";
 
 export const EDIT_SYSTEM = "You change an existing single-file web app. Output ONLY the complete updated index.html " +
-  "(inline CSS and JS). Apply the requested change and keep everything else the same.";
+  "(inline CSS and JS). Apply the requested change and keep everything else the same, including working on phones. " + PHONE_READY;
 
 /** "Helper, make it dark" → "make it dark": a spoken change once a build exists. */
 export function voiceChange(text: string): string | undefined {

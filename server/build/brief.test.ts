@@ -37,3 +37,12 @@ test("makeBrief: idea, notes by kind, approved proposals only", () => {
   assert.match(brief, /## Approved designs \(1\)\n\n### Home screen \(mockup\)\nList of plants\.\n\n- rectangle "Plant list" at \(0, 0\) 10x10/);
   assert.doesNotMatch(brief, /Rejected idea/);
 });
+
+test("makeBrief includes what people said, without muted lines or the replay voice", () => {
+  const rooms = createRooms(); const r = rooms.createRoom("Desk"); const ana = rooms.join(r.id, "Ana");
+  rooms.addUtterance(r.id, "Ana", "A standing desk finder with a price filter", ana.id);
+  rooms.addUtterance(r.id, "Replay", "scripted line", "replay");
+  const brief = makeBrief(rooms.get(r.id)!);
+  assert.match(brief, /## What the team said[^\n]*\n- Ana: A standing desk finder with a price filter/);
+  assert.doesNotMatch(brief, /scripted line/);
+});

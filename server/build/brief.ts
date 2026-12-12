@@ -32,6 +32,13 @@ function design(p: Proposal): string[] {
   return [`### ${p.title} (${p.kind})`, p.summary, "", ...describeElements(p.elements), ""];
 }
 
+/** The latest lines people said (not muted, not agents), so a build matches the talk even before notes or designs exist. */
+function said(room: RoomState): string[] {
+  const people = new Set(room.participants.map((p) => p.id));
+  const lines = room.transcript.filter((u) => !u.ignored && people.has(u.speakerId)).slice(-30);
+  return lines.length ? ["## What the team said (most recent last)", ...lines.map((u) => `- ${u.speakerName}: ${u.text.replace(/\s+/g, " ").trim()}`), ""] : [];
+}
+
 export function makeBrief(room: RoomState): string {
   const idea = room.notes.find((n) => n.kind === "idea")?.text ?? room.title;
   const approved = room.proposals.filter((p) => p.status === "approved");
@@ -42,5 +49,6 @@ export function makeBrief(room: RoomState): string {
     ...section("To do", room.notes, "todo"),
     `## Approved designs (${approved.length})`, "",
     ...approved.flatMap(design),
+    ...said(room),
   ].join("\n").trimEnd() + "\n";
 }

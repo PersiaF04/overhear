@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRooms } from "../room.ts";
-import { createBuilder } from "./builder.ts";
+import { createBuilder, withViewport } from "./builder.ts";
 import { createSteer, voiceChange } from "./steer.ts";
 
 function setup(run: (p: string) => Promise<string>) {
@@ -32,7 +32,7 @@ test("steer: guest suggests, host applies, live app updates to version 2; undo m
   t.steer.undo(t.id, t.host);
   await settle(t.jobs, t.id);
   b = t.rooms.get(t.id)!.build;
-  assert.deepEqual(t.deployed, ["<html>v1</html>", "<html>dark</html>", "<html>v1</html>"]);
+  assert.deepEqual(t.deployed, ["<html>v1</html>", "<html>dark</html>", "<html>v1</html>"].map(withViewport));
   assert.equal(b.versions!.at(-1)!.change, "Back to version 1");
 });
 

@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRooms } from "../room.ts";
-import { createBuilder, extractHtml, describeProgress, BUILD_TIMEOUT_MS } from "./builder.ts";
+import { createBuilder, extractHtml, describeProgress, withViewport, BUILD_TIMEOUT_MS } from "./builder.ts";
 
 test("extractHtml strips fences and chatter; rejects non-HTML", () => {
-  assert.equal(extractHtml("Here:\n```html\n<!DOCTYPE html><html><body>hi</body></html>\n```\nDone"), "<!DOCTYPE html><html><body>hi</body></html>");
-  assert.equal(extractHtml("<html>x</html> trailing"), "<html>x</html>");
+  const vp = '<meta name="viewport" content="width=device-width, initial-scale=1">';
+  assert.equal(extractHtml("Here:\n```html\n<!DOCTYPE html><html><body>hi</body></html>\n```\nDone"), `<!DOCTYPE html><html><head>${vp}</head><body>hi</body></html>`);
+  assert.equal(extractHtml(`<html><head>${vp}</head>x</html> trailing`), `<html><head>${vp}</head>x</html>`);
+  assert.equal(extractHtml("<html><head><title>t</title></head></html>"), `<html><head>${vp}<title>t</title></head></html>`);
   assert.throws(() => extractHtml("sorry, no"), /HTML/);
 });
 
@@ -36,7 +38,8 @@ test("builder: building -> deploying -> live with the brief and url", async () =
   assert.equal(b.brief, input!.prompt);
   assert.equal(input!.timeoutMs, BUILD_TIMEOUT_MS);
   assert.match(input!.system, /ONLY a complete index.html/);
-  assert.deepEqual(deployed, ["<html><body>app</body></html>"]);
+  assert.match(input!.system, /work on a phone/);
+  assert.deepEqual(deployed, ['<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>app</body></html>']);
 });
 
 test("builder: model or deploy errors end in failed with a short error", async () => {
@@ -67,7 +70,7 @@ test("builder: streams a preview with plain-words steps through the 4 stages", a
   })(roomId);
   assert.deepEqual(stages, ["reading", "writing", "checking", "publishing", undefined]);
   assert.ok(steps.includes('Adding the "Search" button'), steps.join(" | "));
-  assert.equal(previews.get(roomId), "<!DOCTYPE html><html><body>done</body></html>");
+  assert.equal(previews.get(roomId), withViewport("<!DOCTYPE html><html><body>done</body></html>"));
   assert.ok(rooms.get(roomId)!.build.previewRev! >= 3);
 });
 

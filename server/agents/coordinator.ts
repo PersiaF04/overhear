@@ -43,7 +43,7 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     if (lane.inFlight) { lane.rerun = true; return; }
     const gen = ++lane.gen; lane.inFlight = true;
     const current = () => gen === lane.gen;
-    const directives = lane.directives.slice();
+    const directives = lane.directives.filter((d) => !d.ignored); // a voice muted after queueing loses its command
     const n = Math.min(40, room.transcript.filter((u) => !u.directive && !u.ignored).length);
     set(roomId, a, "thinking", `Reading the last ${n} lines`);
     try {
@@ -54,7 +54,7 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
       if (current()) set(roomId, a, "waiting", "Model unavailable");
     }
     if (!current()) return; // interrupted: a newer run owns this lane now
-    lane.directives = lane.directives.filter((d) => !directives.includes(d));
+    lane.directives = lane.directives.filter((d) => !d.ignored && !directives.includes(d));
     lane.inFlight = false;
     if (lane.rerun) { lane.rerun = false; void start(roomId, a); }
   }

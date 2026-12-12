@@ -55,6 +55,12 @@ export function createDeploy(env: DeployEnv, opts: DeployOptions = {}): Deploy {
       await sleep(pollMs);
       d = await call(`${API}/${encodeURIComponent(d.id)}${team}`);
     }
+    // New Vercel projects default to Vercel Authentication; the built app is for anyone with the QR code.
+    if (d.projectId) {
+      await call(`https://api.vercel.com/v9/projects/${encodeURIComponent(d.projectId)}${team}`, {
+        method: "PATCH", body: JSON.stringify({ ssoProtection: null }),
+      }).catch((e) => console.warn("could not make the built app public:", (e as Error).message));
+    }
     return "https://" + (d.alias?.[0] ?? d.url);
   };
 }

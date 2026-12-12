@@ -32,12 +32,13 @@ export function createBuilder({ rooms, run, deploy, now = Date.now }: BuilderDep
     const room = rooms.get(roomId);
     if (!room) return;
     const n = room.proposals.filter((p) => p.status === "approved").length;
-    const brief = makeBrief(room);
     rooms.setBuild(roomId, {
       status: "building", step: `Writing the app from ${n} approved design${n === 1 ? "" : "s"}`,
-      brief, startedAt: now(), url: undefined, error: undefined,
+      brief: undefined, startedAt: now(), url: undefined, error: undefined,
     });
     try {
+      const brief = makeBrief(room);
+      rooms.setBuild(roomId, { brief });
       const html = extractHtml(await run({ system: BUILD_SYSTEM, prompt: brief, timeoutMs: BUILD_TIMEOUT_MS }));
       rooms.setBuild(roomId, { status: "deploying", step: "Deploying to Vercel" });
       const url = await deploy(roomId, html);

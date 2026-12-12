@@ -34,7 +34,7 @@ export function createDeploy(env: DeployEnv, opts: DeployOptions = {}): Deploy {
   const headers = { authorization: `Bearer ${env.VERCEL_TOKEN}`, "content-type": "application/json" };
 
   async function call(url: string, init?: RequestInit): Promise<Record<string, any>> {
-    const res = await f(url, { ...init, headers });
+    const res = await f(url, { ...init, headers, signal: AbortSignal.timeout(15_000) });
     const data = await res.json().catch(() => ({})) as Record<string, any>;
     if (!res.ok) throw new Error(`vercel ${res.status}: ${data.error?.message ?? "request failed"}`);
     return data;

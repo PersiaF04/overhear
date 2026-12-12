@@ -41,8 +41,8 @@ export const server = createServer((req, res) => {
   if (req.url === "/api/health") return health(req, res);
   const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/?(?:\?.*)?$/.exec(req.url ?? "") : null;
   if (app && apps.has(app[1])) {
-    // Sandboxed: generated code runs in an opaque origin, away from the room API.
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "sandbox allow-scripts allow-forms allow-modals allow-popups" });
+    // Sandboxed: generated code runs in an opaque origin and cannot fetch or post to the room API.
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "sandbox allow-scripts allow-forms allow-modals allow-popups; connect-src 'none'; form-action 'none'" });
     return void res.end(apps.get(app[1]));
   }
   if (!req.url?.startsWith("/api/") && req.method === "GET" && serveUi(req, res)) return;

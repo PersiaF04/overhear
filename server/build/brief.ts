@@ -1,7 +1,7 @@
 // Turns a room's notes and approved designs into a plain markdown brief for the app builder.
 import type { Note, NoteKind, Proposal, RoomState, SkeletonElement } from "../../src/shared/contract.ts";
 
-const labelOf = (e: SkeletonElement): string => (e.label?.text ?? e.text ?? "").replace(/\s+/g, " ").trim();
+const labelOf = (e: SkeletonElement): string => String(e.label?.text ?? e.text ?? "").replace(/\s+/g, " ").trim();
 const isLink = (e: SkeletonElement) => e.type === "arrow" || e.type === "line";
 
 /** Labelled shapes top-to-bottom, left-to-right (rows within 20 px), then arrows as "A -> B". */

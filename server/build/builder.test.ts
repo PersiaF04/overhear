@@ -28,7 +28,7 @@ test("builder: building -> deploying -> live with the brief and url", async () =
   });
   await build(roomId);
   const b = rooms.get(roomId)!.build;
-  assert.deepEqual(states, ["building", "deploying", "live"]);
+  assert.deepEqual(states, ["building", "building", "deploying", "live"]);
   assert.equal(b.url, `https://x/${roomId}`);
   assert.equal(b.startedAt, 42);
   assert.equal(b.brief, input!.prompt);

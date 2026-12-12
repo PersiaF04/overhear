@@ -1,0 +1,96 @@
+// Steering the build: "Change something…" while it is written (restart with the change) or once live (quick update).
+import { randomUUID } from "node:crypto";
+import type { BuildChange, BuildState, RoomState } from "../../src/shared/contract.ts";
+import type { RunModel } from "../ports.ts";
+import type { Deploy } from "./deploy.ts";
+import { BUILD_TIMEOUT_MS, extractHtml, type BuildOptions } from "./builder.ts";
+import { RoomError } from "../room.ts";
+
+export const EDIT_SYSTEM = "You change an existing single-file web app. Output ONLY the complete updated index.html " +
+  "(inline CSS and JS). Apply the requested change and keep everything else the same.";
+
+export interface SteerDeps {
+  rooms: { get(roomId: string): RoomState | undefined; setBuild(roomId: string, patch: Partial<BuildState>): void };
+  run: RunModel;
+  deploy: Deploy;
+  build: (roomId: string, opts?: BuildOptions) => Promise<void>;
+  built: Map<string, string>;
+  jobs: Map<string, Promise<void>>;
+  history: Map<string, string[]>;
+  now?: () => number;
+}
+
+export function createSteer({ rooms, run, deploy, build, built, jobs, history, now = Date.now }: SteerDeps) {
+  const room = (id: string) => { const r = rooms.get(id); if (!r) throw new RoomError(404, "room not found"); return r; };
+  const person = (r: RoomState, pid: string) => {
+    const p = r.participants.find((x) => x.id === pid);
+    if (!p) throw new RoomError(403, "join the room first");
+    return p;
+  };
+  const host = (r: RoomState, pid: string) => { if (r.hostId !== pid) throw new RoomError(403, "only the host can do that"); };
+  const mark = (roomId: string, cid: string, status: BuildChange["status"]) =>
+    rooms.setBuild(roomId, { changes: (room(roomId).build.changes ?? []).map((c) => c.id === cid ? { ...c, status } : c) });
+
+  /** Same edit path as the first build, but starts from the live page. */
+  async function update(roomId: string, change: BuildChange): Promise<void> {
+    const html = built.get(roomId);
+    if (!html) return build(roomId, { changes: [change.text] });
+    rooms.setBuild(roomId, { status: "building", stage: "writing", step: `Changing: ${change.text}`, error: undefined });
+    try {
+      const out = extractHtml(await run({ system: EDIT_SYSTEM, timeoutMs: BUILD_TIMEOUT_MS,
+        prompt: `Change requested: ${change.text}\n\nCurrent index.html:\n${html}` }));
+      rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: "Putting your change online" });
+      const url = await deploy(roomId, out);
+      built.set(roomId, out);
+      history.set(roomId, [...history.get(roomId) ?? [], out]);
+      const versions = room(roomId).build.versions ?? [];
+      rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url,
+        versions: [...versions, { n: versions.length + 1, url, at: now(), change: change.text }] });
+    } catch (e) {
+      rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", error: `That change didn't work: ${String((e as Error)?.message ?? e).slice(0, 150)}` });
+      throw e;
+    }
+  }
+
+  function apply(roomId: string, change: BuildChange): void {
+    const b = room(roomId).build;
+    mark(roomId, change.id, "applying");
+    if (b.status === "building" && (b.stage === "reading" || b.stage === "writing") && !b.versions?.length) {
+      // Still writing the first version: start again with every change asked for so far.
+      const all = (room(roomId).build.changes ?? []).filter((c) => c.status === "applying" || c.status === "applied").map((c) => c.text);
+      void build(roomId, { changes: all }).then(() => {
+        const st = room(roomId).build.status;
+        if (st !== "live" && st !== "failed") return; // superseded by a newer change; that run settles them all
+        rooms.setBuild(roomId, { changes: (room(roomId).build.changes ?? []).map((c) => c.status === "applying" ? { ...c, status: st === "live" ? "applied" : "failed" } : c) });
+      });
+      return;
+    }
+    // Otherwise wait for whatever is running, then update the live page.
+    const job = (jobs.get(roomId) ?? Promise.resolve()).catch(() => {})
+      .then(() => update(roomId, change))
+      .then(() => mark(roomId, change.id, "applied"), () => mark(roomId, change.id, "failed"));
+    jobs.set(roomId, job);
+  }
+
+  return {
+    change(roomId: string, participantId: string, text: string): BuildChange {
+      const r = room(roomId); const p = person(r, participantId);
+      const t = text.trim().slice(0, 300);
+      if (!t) throw new RoomError(400, "say what to change");
+      if (r.build.status === "idle") throw new RoomError(409, "build the app first");
+      const c: BuildChange = { id: randomUUID(), by: p.name, text: t, at: now(), status: r.hostId === participantId ? "queued" : "suggested" };
+      rooms.setBuild(roomId, { changes: [...r.build.changes ?? [], c] });
+      if (c.status === "queued") apply(roomId, c);
+      return c;
+    },
+    decide(roomId: string, changeId: string, participantId: string, decision: "apply" | "reject"): void {
+      const r = room(roomId); host(r, participantId);
+      const c = r.build.changes?.find((x) => x.id === changeId);
+      if (!c) throw new RoomError(404, "change not found");
+      if (c.status !== "suggested") throw new RoomError(409, `change is ${c.status}`);
+      if (decision === "reject") return mark(roomId, c.id, "rejected");
+      apply(roomId, c);
+    },
+  };
+}
+export type Steer = ReturnType<typeof createSteer>;

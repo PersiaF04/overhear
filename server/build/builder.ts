@@ -3,6 +3,8 @@ import type { BuildState } from "../../src/shared/contract.ts";
 import type { RoomOps, RunModel } from "../ports.ts";
 import type { Deploy } from "./deploy.ts";
 import { makeBrief } from "./brief.ts";
+import { ONESHOT_RULES } from "./kit.ts";
+import type { BuildMode } from "../../src/shared/contract.ts";
 
 export const BUILD_SYSTEM = "You build a polished single-file web app prototype. Output ONLY a complete index.html " +
   "(inline CSS and JS, no external requests except Google Fonts allowed). Follow the approved wireframe layout exactly, " +
@@ -65,6 +67,8 @@ export interface BuilderDeps {
 export interface BuildOptions {
   /** Changes the team asked for; set when a change restarts the build. Keeps the change and version history. */
   changes?: string[];
+  /** "oneshot": the page gets a saved, shared data backend (docs/one-shot.md). Changes keep the room's mode. */
+  mode?: BuildMode;
 }
 
 export function changesBlock(changes: string[]): string {
@@ -85,9 +89,10 @@ export function createBuilder({ rooms, run, deploy, built, previews = new Map(),
     const room = rooms.get(roomId);
     if (!room) return;
     const keep = !!opts.changes;
+    const mode: BuildMode = opts.mode ?? (keep ? room.build.mode ?? "page" : "page");
     const inputs = buildInputs(room);
     rooms.setBuild(roomId, {
-      status: "building", stage: "reading", step: `Reading ${inputs.length} approved idea${inputs.length === 1 ? "" : "s"}`, inputs,
+      status: "building", mode, ...(keep ? {} : { data: undefined }), stage: "reading", step: `Reading ${inputs.length} approved idea${inputs.length === 1 ? "" : "s"}`, inputs,
       brief: undefined, startedAt: now(), url: undefined, error: undefined, repo: undefined, repoError: undefined,
       previewRev: 0, ...(keep ? {} : { versions: [], changes: [] }),
     });
@@ -106,7 +111,7 @@ export function createBuilder({ rooms, run, deploy, built, previews = new Map(),
         previews.set(roomId, soFar.slice(start));
         rooms.setBuild(roomId, { previewRev: ++rev, step: describeProgress(soFar) });
       };
-      const text = await run({ system: BUILD_SYSTEM, prompt: brief, timeoutMs: BUILD_TIMEOUT_MS, onText, signal: ac.signal });
+      const text = await run({ system: mode === "oneshot" ? `${BUILD_SYSTEM}\n\n${ONESHOT_RULES}` : BUILD_SYSTEM, prompt: brief, timeoutMs: BUILD_TIMEOUT_MS, onText, signal: ac.signal });
       if (ac.signal.aborted) return; // replaced by a newer run (a change restarted it)
       rooms.setBuild(roomId, { stage: "checking", step: "Making sure the page is complete" });
       const html = extractHtml(text);

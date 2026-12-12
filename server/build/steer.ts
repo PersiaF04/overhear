@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { BuildChange, BuildState, RoomState } from "../../src/shared/contract.ts";
 import type { RunModel } from "../ports.ts";
 import type { Deploy } from "./deploy.ts";
+import { ONESHOT_RULES } from "./kit.ts";
 import { BUILD_TIMEOUT_MS, extractHtml, type BuildOptions } from "./builder.ts";
 import { RoomError } from "../room.ts";
 
@@ -42,7 +43,7 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, n
     if (!html) return build(roomId, { changes: [change.text] });
     rooms.setBuild(roomId, { status: "building", stage: "writing", step: `Changing: ${change.text}`, error: undefined });
     try {
-      const out = extractHtml(await run({ system: EDIT_SYSTEM, timeoutMs: BUILD_TIMEOUT_MS,
+      const out = extractHtml(await run({ system: room(roomId).build.mode === "oneshot" ? `${EDIT_SYSTEM}\n\n${ONESHOT_RULES}` : EDIT_SYSTEM, timeoutMs: BUILD_TIMEOUT_MS,
         prompt: `Change requested: ${change.text}\n\nCurrent index.html:\n${html}` }));
       rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: "Putting your change online" });
       const url = await deploy(roomId, out);

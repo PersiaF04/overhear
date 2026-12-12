@@ -10,7 +10,7 @@ export interface RouteDeps {
   /** Injected by the replay lane; read at request time so it can be set after startup. */
   replay?: Replay;
   /** Injected by index.ts: builds and deploys a sample app; runs in the background. */
-  build?: (roomId: string) => Promise<void>;
+  build?: (roomId: string, opts?: { mode?: "page" | "oneshot" }) => Promise<void>;
   /** Injected by index.ts when gh is signed in: saves the live app to a new GitHub repo; runs in the background. */
   saveRepo?: (roomId: string) => Promise<void>;
   /** Injected by index.ts: speaks a line with ElevenLabs (null when no key). */
@@ -97,7 +97,7 @@ export function createRoutes(deps: RouteDeps) {
       if (room.build.status === "building" || room.build.status === "deploying") throw new RoomError(409, "a build is already running");
       if (room.build.repoSaving) throw new RoomError(409, "wait for Save to GitHub to finish");
       if (!deps.build) throw new RoomError(501, "build not available");
-      deps.build(id).catch((e) => console.error("build failed:", e));
+      deps.build(id, { mode: b.mode === "oneshot" ? "oneshot" : "page" }).catch((e) => console.error("build failed:", e));
       send(res, 202);
     },
     saveRepo: (id, b, res) => {

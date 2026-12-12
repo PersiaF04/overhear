@@ -25,9 +25,11 @@ function toElements(skeletons: unknown[]) {
   try {
     return convertToExcalidrawElements(withPoints(skeletons as never) as Skeletons, { regenerateIds: false });
   } catch {
-    return skeletons.flatMap((one) => {
-      try { return convertToExcalidrawElements(withPoints([one] as never) as Skeletons, { regenerateIds: false }); } catch { return []; }
+    // Find the skeletons that throw alone, then convert the rest together so arrow bindings still resolve.
+    const ok = skeletons.filter((one) => {
+      try { convertToExcalidrawElements(withPoints([one] as never) as Skeletons, { regenerateIds: false }); return true; } catch { return false; }
     });
+    try { return convertToExcalidrawElements(withPoints(ok as never) as Skeletons, { regenerateIds: false }); } catch { return []; }
   }
 }
 

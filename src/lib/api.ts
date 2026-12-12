@@ -1,5 +1,5 @@
 // Typed helpers for every route in src/shared/contract.ts.
-import { API, type ApprovalMode, type Participant, type Proposal, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
+import { API, type ApprovalMode, type BuildMode, type Participant, type Proposal, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
 
 async function call<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, body === undefined ? undefined : {
@@ -28,7 +28,7 @@ export const api = {
   replay: (roomId: string, script = "demo") => call<void>(API.replay(roomId), { script }),
   mute: (roomId: string, participantId: string, targetId: string, muted: boolean) =>
     call<void>(API.mute(roomId), { participantId, targetId, muted }),
-  build: (roomId: string, participantId: string) => call<void>(API.build(roomId), { participantId }),
+  build: (roomId: string, participantId: string, mode: BuildMode = "page") => call<void>(API.build(roomId), { participantId, mode }),
   saveRepo: (roomId: string, participantId: string) => call<void>(API.saveRepo(roomId), { participantId }),
   // docs/build-steering.md: steer a running or live build.
   buildChange: (roomId: string, participantId: string, text: string) =>

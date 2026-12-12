@@ -127,7 +127,14 @@ export interface BuildVersion {
 }
 
 /** "Build it": the approved designs and notes become a sample web app, deployed to Vercel. */
+/** page: one web page (the default). oneshot: a page plus its own saved, shared data backend (docs/one-shot.md). */
+export type BuildMode = "page" | "oneshot";
+
 export interface BuildState {
+  /** What kind of app this build makes; absent means "page". */
+  mode?: BuildMode;
+  /** One shot only: the data collections the app uses so far, with item counts, for "What it saves". */
+  data?: { collection: string; count: number }[];
   /** Which of the four steps is running (absent when idle). */
   stage?: BuildStage;
   /** Titles of the approved designs and decisions this build reads from, for "Reading your ideas". */

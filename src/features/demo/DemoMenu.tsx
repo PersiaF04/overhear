@@ -48,7 +48,7 @@ export function DemoMenu({ room, me }: PanelProps) {
           </button>
           <button role="menuitem" className={item} disabled={busy || !me}
             title={me ? undefined : "Join the room first"}
-            onClick={() => me && run(() => api.nudge(room.id, me.id), "Agents are looking now")}>
+            onClick={() => me && run(() => api.nudge(room.id, me.id), "Nudge sent (ignored while a replay plays)")}>
             Ask agents now
           </button>
           {status && (

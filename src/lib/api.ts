@@ -29,6 +29,7 @@ export const api = {
   mute: (roomId: string, participantId: string, targetId: string, muted: boolean) =>
     call<void>(API.mute(roomId), { participantId, targetId, muted }),
   build: (roomId: string, participantId: string) => call<void>(API.build(roomId), { participantId }),
+  saveRepo: (roomId: string, participantId: string) => call<void>(API.saveRepo(roomId), { participantId }),
 };
 
 export interface Identity { participantId: string; name: string }

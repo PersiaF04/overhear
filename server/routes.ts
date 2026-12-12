@@ -11,6 +11,8 @@ export interface RouteDeps {
   replay?: Replay;
   /** Injected by index.ts: builds and deploys a sample app; runs in the background. */
   build?: (roomId: string) => Promise<void>;
+  /** Injected by index.ts when gh is signed in: saves the live app to a new GitHub repo; runs in the background. */
+  saveRepo?: (roomId: string) => Promise<void>;
   heartbeatMs?: number;
 }
 
@@ -87,6 +89,15 @@ export function createRoutes(deps: RouteDeps) {
       deps.build(id).catch((e) => console.error("build failed:", e));
       send(res, 202);
     },
+    saveRepo: (id, b, res) => {
+      const room = rooms.get(id)!;
+      if (room.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can save to GitHub");
+      if (room.build.status !== "live") throw new RoomError(409, "build and deploy the app first");
+      if (room.build.repoSaving) throw new RoomError(409, "already saving to GitHub");
+      if (!deps.saveRepo) throw new RoomError(501, "GitHub saving not available");
+      deps.saveRepo(id).catch((e) => console.error("save to GitHub failed:", e));
+      send(res, 202);
+    },
     vote: (id, b, _res, proposalId) => {
       if (b.vote !== "approve" && b.vote !== "reject") throw new RoomError(400, "vote must be approve or reject");
       return rooms.vote(id, proposalId, str(b, "participantId"), b.vote);
@@ -125,14 +136,15 @@ export function createRoutes(deps: RouteDeps) {
         const title = typeof b.title === "string" ? b.title.slice(0, 80) : undefined;
         return send(res, 201, { roomId: rooms.createRoom(title).id });
       }
-      const m = /^\/api\/rooms\/([^/]+)(?:\/(\w+)(?:\/([^/]+)\/(vote))?)?$/.exec(path);
+      const m = /^\/api\/rooms\/([^/]+)(?:\/(\w+)(?:\/([^/]+)\/(vote)|\/(github))?)?$/.exec(path);
       if (!m) return send(res, 404, { error: "not found" });
-      const [, roomId, section, proposalId, voteSeg] = m;
+      const [, roomId, section, proposalId, voteSeg, ghSeg] = m;
       const state = rooms.get(roomId);
       if (!state) return send(res, 404, { error: "room not found" });
       if (req.method === "GET" && !section) return send(res, 200, state);
       if (req.method === "GET" && section === "events") return events(req, res, roomId, url.searchParams.get("participantId"));
-      const key = voteSeg ? (section === "proposals" ? "vote" : "") : section === "vote" ? "" : section;
+      const key = voteSeg ? (section === "proposals" ? "vote" : "") : ghSeg ? (section === "build" ? "saveRepo" : "")
+        : section === "vote" || section === "saveRepo" ? "" : section;
       const h = req.method === "POST" && key && Object.hasOwn(post, key) ? post[key] : undefined;
       if (!h) return send(res, 404, { error: "not found" });
       const out = await h(roomId, await readJson(req), res, proposalId ?? "");

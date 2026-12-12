@@ -108,3 +108,34 @@ test("routes: build is host only, 501 without a builder, 202 then 409 while runn
     assert.equal((await p2(`/api/rooms/${roomId}/build`, { participantId: host.id })).status, 501);
   } finally { stop(); }
 });
+
+test("routes: save to GitHub is host only, 409 unless live or while saving, 202, 501 without a saver", async () => {
+  const rooms = createRooms();
+  const saved: string[] = [];
+  const routes = createRoutes({ rooms, saveRepo: async (id) => { saved.push(id); rooms.setBuild(id, { repoSaving: true }); } });
+  const server = createServer((req, res) => void routes(req, res));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", body: JSON.stringify(body) });
+  try {
+    const { roomId } = await (await post("/api/rooms", {})).json();
+    const host = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
+    const guest = await (await post(`/api/rooms/${roomId}/join`, { name: "Ben" })).json();
+    const gh = `/api/rooms/${roomId}/build/github`;
+    assert.equal((await post(gh, { participantId: guest.id })).status, 403);
+    assert.equal((await post(gh, { participantId: host.id })).status, 409);
+    rooms.setBuild(roomId, { status: "live", url: "https://x" });
+    assert.equal((await post(gh, { participantId: host.id })).status, 202);
+    assert.deepEqual(saved, [roomId]);
+    assert.equal((await post(gh, { participantId: host.id })).status, 409);
+    assert.equal((await post(`/api/rooms/${roomId}/saveRepo`, { participantId: host.id })).status, 404);
+    assert.equal((await post(`/api/rooms/${roomId}/notes/github`, { participantId: host.id })).status, 404);
+  } finally { server.closeAllConnections(); server.close(); }
+  const { rooms: r2, post: p2, stop } = await start();
+  try {
+    const { roomId } = await (await p2("/api/rooms", {})).json();
+    const host = await (await p2(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
+    r2.setBuild(roomId, { status: "live" });
+    assert.equal((await p2(`/api/rooms/${roomId}/build/github`, { participantId: host.id })).status, 501);
+  } finally { stop(); }
+});

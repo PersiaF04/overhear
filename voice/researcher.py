@@ -1,7 +1,8 @@
 """Researcher: a side agent that browses with AutoCua when someone says "Helper, research ..." and posts findings.
 
 Run: voice/.venv/Scripts/python voice/researcher.py --room ABCDE [--server http://localhost:8787] [--engine claude|autocua]
---engine claude (default) researches with the signed-in Claude Code CLI (web search and fetch), no API key needed.
+--engine cloud (default when AUTOCUA_MCP_URL is in voice/.env) runs the team's hosted AutoCua browser over MCP and posts
+its live view link so everyone can watch. --engine claude (default otherwise) researches with the signed-in Claude Code CLI (web search and fetch), no API key needed.
 --engine autocua drives Chrome with an AutoCua browser agent and needs OPENROUTER_API_KEY in voice/.env.
 """
 import argparse
@@ -17,7 +18,8 @@ from collections import deque
 
 from overhear_voice import Overhear, load_env
 
-TRIGGER = re.compile(r"^\s*helper[,:]?\s+(research|find|look up|search|compare)\b", re.I)
+# "Helper," or "Researcher," in front is optional: a line that starts with one of these verbs is a research task.
+TRIGGER = re.compile(r"^\s*(?:(?:hey\s+)?(?:helper|researcher)[,:]?\s+)?(research|find|look up|search|compare)\b(?!\s*:)", re.I)
 HOW = " Report the 3 best results, each as: name - price if any - full URL. Keep it short."
 MAX_QUEUE = 3
 
@@ -116,11 +118,23 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--room", required=True)
     ap.add_argument("--server", default="http://localhost:8787")
-    ap.add_argument("--engine", choices=["claude", "autocua"], default="claude")
+    ap.add_argument("--engine", choices=["cloud", "claude", "autocua"],
+                    default="cloud" if os.environ.get("AUTOCUA_MCP_URL") else "claude")
     args = ap.parse_args()
     room = Overhear(args.server, args.room, name="Researcher")
     room.join()
-    bot = Researcher(room, runner=run_claude if args.engine == "claude" else run_task)
+    if args.engine == "cloud":
+        import autocua_cloud
+
+        def runner(task):
+            try:
+                return autocua_cloud.run(task, on_live=lambda url: room.say(f"Watch the browser live: {url}"))
+            except Exception as e:  # network or MCP failure: say so in the room instead of dying
+                return {"ok": False, "error": f"cloud browser failed: {e}"}
+    else:
+        runner = run_claude if args.engine == "claude" else run_task
+    print(f"engine: {args.engine}")
+    bot = Researcher(room, runner=runner)
     first = room.call("GET", "")
     bot.prime(first["data"] if first["ok"] else {})
     print(f"Researcher joined room {args.room}; say 'Helper, research ...'")

@@ -18,7 +18,7 @@ export function CanvasArea(props: PanelProps) {
       <SharedCanvas {...props} />
       {showHint && (
         <button type="button" onClick={dismiss} title="Got it"
-          className="absolute left-1/2 top-3 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full border border-line bg-panel px-3.5 py-1.5 text-sm text-muted shadow-sm">
+          className="absolute bottom-16 left-1/2 z-20 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-line bg-panel px-3.5 py-1.5 text-sm text-muted shadow-sm">
           Drag to move · scroll to zoom · approved drawings land here
           <span aria-hidden className="text-ink">×</span>
         </button>

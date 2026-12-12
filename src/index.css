@@ -47,3 +47,10 @@ body {
     @apply h-12 rounded-md border border-line bg-panel px-3 text-base outline-none focus:border-ink;
   }
 }
+
+/* Keep Excalidraw minimal: no main menu or library; the room owns those controls. */
+.excalidraw .main-menu-trigger,
+.excalidraw .dropdown-menu-button,
+.excalidraw .sidebar-trigger,
+.excalidraw .help-icon { display: none !important; }
+.excalidraw { --color-primary: #ff4a1c; --border-radius-lg: 6px; --border-radius-md: 6px; }

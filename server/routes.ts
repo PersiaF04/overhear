@@ -1,0 +1,131 @@
+// HTTP routes for every API entry in src/shared/contract.ts. JSON in, JSON out, SSE for state.
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { RoomState } from "../src/shared/contract.ts";
+import { RoomError, type Rooms } from "./room.ts";
+
+export type Replay = (roomId: string, script: string) => void | Promise<void>;
+
+export interface RouteDeps {
+  rooms: Rooms;
+  /** Injected by the replay lane; read at request time so it can be set after startup. */
+  replay?: Replay;
+  heartbeatMs?: number;
+}
+
+type Handler = (roomId: string, body: Record<string, unknown>, res: ServerResponse, extra: string) => unknown;
+
+function send(res: ServerResponse, status: number, data?: unknown): void {
+  if (data === undefined) { res.writeHead(status); res.end(); return; }
+  res.writeHead(status, { "content-type": "application/json" });
+  res.end(JSON.stringify(data));
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  req.setEncoding("utf8");
+  let raw = "";
+  for await (const chunk of req) {
+    raw += chunk;
+    if (raw.length > 1_000_000) throw new RoomError(413, "body too large");
+  }
+  if (!raw.trim()) return {};
+  let data: unknown;
+  try { data = JSON.parse(raw); } catch { throw new RoomError(400, "invalid JSON"); }
+  if (!data || typeof data !== "object" || Array.isArray(data)) throw new RoomError(400, "body must be an object");
+  return data as Record<string, unknown>;
+}
+
+function str(body: Record<string, unknown>, key: string, max = 2000): string {
+  const v = body[key];
+  if (typeof v !== "string" || !v.trim()) throw new RoomError(400, `${key} is required`);
+  return v.trim().slice(0, max);
+}
+
+export function createRoutes(deps: RouteDeps) {
+  const { rooms } = deps;
+  const heartbeatMs = deps.heartbeatMs ?? 15_000;
+
+  const post: Record<string, Handler> = {
+    join: (id, b) => rooms.join(id, str(b, "name", 40)),
+    listening: (id, b, res) => {
+      if (typeof b.listening !== "boolean") throw new RoomError(400, "listening must be a boolean");
+      rooms.setListening(id, str(b, "participantId"), b.listening);
+      send(res, 204);
+    },
+    utterances: (id, b) => {
+      const pid = str(b, "participantId");
+      const p = rooms.get(id)?.participants.find((x) => x.id === pid);
+      if (!p) throw new RoomError(400, "unknown participant");
+      return rooms.addUtterance(id, p.name, str(b, "text"), p.id);
+    },
+    settings: (id, b, res) => {
+      if (b.approvalMode !== "host" && b.approvalMode !== "everyone") throw new RoomError(400, "approvalMode must be host or everyone");
+      rooms.setApprovalMode(id, str(b, "participantId"), b.approvalMode);
+      send(res, 204);
+    },
+    nudge: (id, _b, res) => {
+      rooms.getCoordinator()?.nudge(id);
+      send(res, 202);
+    },
+    replay: async (id, b, res) => {
+      const script = str(b, "script");
+      if (!deps.replay) throw new RoomError(501, "replay not available");
+      await deps.replay(id, script);
+      send(res, 202);
+    },
+    vote: (id, b, _res, proposalId) => {
+      if (b.vote !== "approve" && b.vote !== "reject") throw new RoomError(400, "vote must be approve or reject");
+      return rooms.vote(id, proposalId, str(b, "participantId"), b.vote);
+    },
+  };
+
+  const streams = new Map<string, number>();
+
+  /** Optional ?participantId= ties the stream to a person: when their last stream closes they stop listening. */
+  function events(req: IncomingMessage, res: ServerResponse, roomId: string, pid: string | null): void {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    const push = (s: RoomState) => res.write(`event: state\ndata: ${JSON.stringify(s)}\n\n`);
+    push(rooms.get(roomId)!);
+    const unsubscribe = rooms.subscribe(roomId, push);
+    const beat = setInterval(() => res.write(": hb\n\n"), heartbeatMs);
+    const key = pid && rooms.get(roomId)?.participants.some((p) => p.id === pid) ? `${roomId}/${pid}` : "";
+    if (key) streams.set(key, (streams.get(key) ?? 0) + 1);
+    req.on("close", () => {
+      clearInterval(beat);
+      unsubscribe();
+      if (!key) return;
+      const left = streams.get(key)! - 1;
+      if (left > 0) return void streams.set(key, left);
+      streams.delete(key);
+      if (rooms.get(roomId)?.participants.find((p) => p.id === pid)?.listening) rooms.setListening(roomId, pid!, false);
+    });
+  }
+
+  return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", "http://x");
+    const path = url.pathname;
+    try {
+      if (path === "/api/rooms" && req.method === "POST") {
+        const b = await readJson(req);
+        const title = typeof b.title === "string" ? b.title.slice(0, 80) : undefined;
+        return send(res, 201, { roomId: rooms.createRoom(title).id });
+      }
+      const m = /^\/api\/rooms\/([^/]+)(?:\/(\w+)(?:\/([^/]+)\/(vote))?)?$/.exec(path);
+      if (!m) return send(res, 404, { error: "not found" });
+      const [, roomId, section, proposalId, voteSeg] = m;
+      const state = rooms.get(roomId);
+      if (!state) return send(res, 404, { error: "room not found" });
+      if (req.method === "GET" && !section) return send(res, 200, state);
+      if (req.method === "GET" && section === "events") return events(req, res, roomId, url.searchParams.get("participantId"));
+      const key = voteSeg ? (section === "proposals" ? "vote" : "") : section === "vote" ? "" : section;
+      const h = req.method === "POST" && key && Object.hasOwn(post, key) ? post[key] : undefined;
+      if (!h) return send(res, 404, { error: "not found" });
+      const out = await h(roomId, await readJson(req), res, proposalId ?? "");
+      if (!res.headersSent) send(res, 200, out);
+    } catch (err) {
+      if (res.headersSent) { res.end(); return; }
+      if (err instanceof RoomError) return send(res, err.status, { error: err.message });
+      console.error(err);
+      send(res, 500, { error: "internal error" });
+    }
+  };
+}

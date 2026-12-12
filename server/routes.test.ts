@@ -1,0 +1,72 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createRooms } from "./room.ts";
+import { createRoutes } from "./routes.ts";
+
+async function start() {
+  const rooms = createRooms();
+  const routes = createRoutes({ rooms });
+  const server = createServer((req, res) => void routes(req, res));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (path: string, body: unknown) =>
+    fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const stop = () => { server.closeAllConnections(); server.close(); };
+  return { rooms, base, post, stop };
+}
+
+test("routes: create, join, 400 on bad input, 404 on unknown room, 403 for non-host, 501 replay", async () => {
+  const { base, post, stop } = await start();
+  try {
+    const { roomId } = await (await post("/api/rooms", {})).json();
+    const host = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
+    const guest = await (await post(`/api/rooms/${roomId}/join`, { name: "Ben" })).json();
+    assert.equal((await post(`/api/rooms/${roomId}/join`, {})).status, 400);
+    assert.equal((await post(`/api/rooms/${roomId}/listening`, { participantId: host.id, listening: "yes" })).status, 400);
+    assert.equal((await post("/api/rooms/NOPE/join", { name: "x" })).status, 404);
+    assert.equal((await fetch(`${base}/api/rooms/NOPE`)).status, 404);
+    assert.equal((await post(`/api/rooms/${roomId}/settings`, { participantId: guest.id, approvalMode: "everyone" })).status, 403);
+    assert.equal((await post(`/api/rooms/${roomId}/settings`, { participantId: host.id, approvalMode: "everyone" })).status, 204);
+    const u = await (await post(`/api/rooms/${roomId}/utterances`, { participantId: host.id, text: "hey helper go" })).json();
+    assert.equal(u.directive, true);
+    assert.equal((await post(`/api/rooms/${roomId}/replay`, { script: "demo" })).status, 501);
+    assert.equal((await post(`/api/rooms/${roomId}/nudge`, { participantId: host.id })).status, 202);
+    const state = await (await fetch(`${base}/api/rooms/${roomId}`)).json();
+    assert.equal(state.approvalMode, "everyone");
+  } finally { stop(); }
+});
+
+test("SSE sends initial state and pushes changes", async () => {
+  const { rooms, base, stop } = await start();
+  const room = rooms.createRoom("t");
+  const ac = new AbortController();
+  try {
+    const res = await fetch(`${base}/api/rooms/${room.id}/events`, { signal: ac.signal });
+    assert.equal(res.headers.get("content-type"), "text/event-stream");
+    const reader = res.body!.getReader();
+    const dec = new TextDecoder();
+    const first = dec.decode((await reader.read()).value);
+    assert.match(first, /^event: state\ndata: /);
+    assert.equal(JSON.parse(first.split("data: ")[1]).id, room.id);
+    rooms.join(room.id, "Ana");
+    const next = dec.decode((await reader.read()).value);
+    assert.equal(JSON.parse(next.split("data: ")[1]).participants.length, 1);
+  } finally { ac.abort(); stop(); }
+});
+
+test("closing a participant's last SSE stream clears their listening flag", async () => {
+  const { rooms, base, stop } = await start();
+  const room = rooms.createRoom("t");
+  const ana = rooms.join(room.id, "Ana");
+  rooms.setListening(room.id, ana.id, true);
+  const ac = new AbortController();
+  try {
+    const res = await fetch(`${base}/api/rooms/${room.id}/events?participantId=${ana.id}`, { signal: ac.signal });
+    await res.body!.getReader().read();
+    ac.abort();
+    for (let i = 0; i < 50 && rooms.get(room.id)!.participants[0].listening; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(rooms.get(room.id)!.participants[0].listening, false);
+  } finally { stop(); }
+});

@@ -19,6 +19,11 @@ class GroupLinesTest(unittest.TestCase):
         self.assertEqual(group_lines(words), [("speaker_0", "Hi there"), ("speaker_1", "Hello back"),
                                               ("speaker_0", "Bye")])
 
+    def test_sentence_end_starts_a_new_line(self):
+        words = [w("Nice.", "speaker_0"), w(" ", "speaker_0", "spacing"), w("Helper,", "speaker_0"),
+                 w(" ", "speaker_0", "spacing"), w("go", "speaker_0")]
+        self.assertEqual(group_lines(words), [("speaker_0", "Nice."), ("speaker_0", "Helper, go")])
+
     def test_empty(self):
         self.assertEqual(group_lines([]), [])
 

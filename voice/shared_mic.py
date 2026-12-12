@@ -6,6 +6,8 @@ Batch mode: ~12 s chunks go to POST /v1/speech-to-text with diarize=true, so spe
 import argparse
 import json
 import os
+import queue
+import threading
 import urllib.error
 import urllib.request
 import uuid
@@ -21,7 +23,8 @@ def group_lines(words):
         if w.get("type") == "audio_event":
             continue
         spk = w.get("speaker_id") or "speaker_0"
-        if lines and lines[-1][0] == spk:
+        # Same speaker continues the line, unless it ended a sentence: "Helper, ..." must start an utterance.
+        if lines and lines[-1][0] == spk and not lines[-1][1].rstrip().endswith((".", "?", "!")):
             lines[-1][1] += w.get("text", "")
         elif w.get("type") == "word":
             lines.append([spk, w.get("text", "")])
@@ -94,20 +97,35 @@ def main():
 
     room = Room(args.server, args.room)
     frames = int(RATE * args.chunk)
+    chunks = queue.Queue()
+
+    def worker():  # transcribe off the capture thread so the mic is never left unread
+        while (audio := chunks.get()) is not None:
+            if np.abs(audio).max() < 300:  # near silence: skip the request
+                continue
+            try:
+                room.post_lines(group_lines(transcribe(audio.tobytes(), key)))
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                print(f"transcription failed: {e}")
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    buf = []
     print(f"Listening on the default mic for room {args.room}. Ctrl+C to stop.")
     try:
         with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as stream:
             while True:
-                audio, _ = stream.read(frames)
-                if np.abs(audio).max() < 300:  # near silence: skip the request
-                    continue
-                try:
-                    room.post_lines(group_lines(transcribe(audio.tobytes(), key)))
-                except (urllib.error.URLError, OSError, ValueError) as e:
-                    print(f"transcription failed: {e}")
+                buf.append(stream.read(RATE // 2)[0])
+                if sum(len(b) for b in buf) >= frames:
+                    chunks.put(np.concatenate(buf))
+                    buf = []
     except KeyboardInterrupt:
-        print("Stopped.")
-
+        print("Stopping: sending the last chunk...")
+    if sum(len(b) for b in buf) >= RATE // 5:  # ElevenLabs needs at least 100 ms
+        chunks.put(np.concatenate(buf))
+    chunks.put(None)
+    t.join()
+    print("Stopped.")
 
 if __name__ == "__main__":
     main()

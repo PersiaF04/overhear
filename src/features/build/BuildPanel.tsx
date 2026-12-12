@@ -28,6 +28,11 @@ export function BuildPanel({ room, me }: PanelProps) {
     setBusy(true); setError(null);
     try { await api.build(room.id, me.id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
+  async function saveRepo() {
+    if (!me || busy) return;
+    setBusy(true); setError(null);
+    try { await api.saveRepo(room.id, me.id); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
   const startButton = (label: string) => isHost
     ? <button type="button" className="btn btn-air h-10 w-full" disabled={busy} onClick={start}>{busy ? "Starting…" : label}</button>
     : <p className="text-sm text-muted">Host can build this.</p>;
@@ -54,6 +59,12 @@ export function BuildPanel({ room, me }: PanelProps) {
           </div>
         </div>
       )}
+      {build.status === "live" && build.url && (build.repo
+        ? <a href={build.repo} target="_blank" rel="noopener noreferrer" className="text-sm underline">Open repo ↗</a>
+        : build.repoSaving
+          ? <p className="text-sm text-muted" aria-live="polite">Saving to GitHub…</p>
+          : isHost && <button type="button" className="btn h-10 w-full" disabled={busy} onClick={saveRepo}>Save to GitHub</button>)}
+      {build.status === "live" && build.repoError && !build.repoSaving && <p role="alert" className="text-sm text-air">{build.repoError}</p>}
       {build.status === "failed" && (
         <>
           <p role="alert" className="text-sm text-air">{build.error ?? "The build failed."}</p>

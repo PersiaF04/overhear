@@ -10,6 +10,7 @@ import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
+import { createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
@@ -25,7 +26,8 @@ if (process.env.OVERHEAR_AGENTS !== "off") {
 }
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = new Map<string, string>();
-const build = createBuilder({ rooms, run, deploy: createDeploy(process.env, { apps }) });
+const built = new Map<string, string>();
+const build = createBuilder({ rooms, run, built, deploy: createDeploy(process.env, { apps }) });
 export const deps: RouteDeps = {
   rooms,
   build,
@@ -34,6 +36,10 @@ export const deps: RouteDeps = {
     try { replay(roomId, script); } catch { throw new RoomError(400, "unknown script"); }
   },
 };
+// "Save to GitHub" uses the signed-in gh CLI: on with OVERHEAR_GITHUB=1, off with 0, else on if `gh auth status` passes.
+void githubEnabled(process.env).then((on) => {
+  if (on) deps.saveRepo = createRepoSave(rooms, built, createGithubSaver());
+});
 const routes = createRoutes(deps);
 const serveUi = createStatic();
 

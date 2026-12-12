@@ -17,6 +17,12 @@ export interface RouteDeps {
   speak?: (text: string) => Promise<Buffer | null>;
   /** The half-written (or finished) page per room, for GET /api/rooms/:id/build/preview. */
   previews?: Map<string, string>;
+  /** Injected by index.ts: "Change something…" and Undo for the build (docs/build-steering.md). */
+  steer?: {
+    change(roomId: string, participantId: string, text: string): unknown;
+    decide(roomId: string, changeId: string, participantId: string, decision: "apply" | "reject"): void;
+    undo(roomId: string, participantId: string): void;
+  };
   heartbeatMs?: number;
 }
 
@@ -159,6 +165,21 @@ export function createRoutes(deps: RouteDeps) {
         // The page is model-written: sandbox it even if someone opens the URL directly.
         res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "sandbox allow-scripts", "cache-control": "no-store" });
         return void res.end(html);
+      }
+      const sm = /^\/api\/rooms\/([^/]+)\/build\/(change|undo)(?:\/([^/]+))?$/.exec(path);
+      if (sm && req.method === "POST") {
+        const [, sid, what, changeId] = sm;
+        if (!rooms.get(sid)) return send(res, 404, { error: "room not found" });
+        if (!deps.steer) return send(res, 501, { error: "steering not available" });
+        const b = await readJson(req);
+        if (what === "undo" && !changeId) { deps.steer.undo(sid, str(b, "participantId")); return send(res, 202); }
+        if (what === "change" && !changeId) return send(res, 201, deps.steer.change(sid, str(b, "participantId"), str(b, "text", 300)));
+        if (what === "change" && changeId) {
+          if (b.decision !== "apply" && b.decision !== "reject") throw new RoomError(400, "decision must be apply or reject");
+          deps.steer.decide(sid, changeId, str(b, "participantId"), b.decision);
+          return send(res, 202);
+        }
+        return send(res, 404, { error: "not found" });
       }
       const m = /^\/api\/rooms\/([^/]+)(?:\/(\w+)(?:\/([^/]+)\/(vote)|\/(github))?)?$/.exec(path);
       if (!m) return send(res, 404, { error: "not found" });

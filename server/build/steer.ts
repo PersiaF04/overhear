@@ -9,6 +9,11 @@ import { RoomError } from "../room.ts";
 export const EDIT_SYSTEM = "You change an existing single-file web app. Output ONLY the complete updated index.html " +
   "(inline CSS and JS). Apply the requested change and keep everything else the same.";
 
+/** "Helper, make it dark" → "make it dark": a spoken change once a build exists. */
+export function voiceChange(text: string): string | undefined {
+  return /^\s*(?:hey\s+)?helper[,:]?\s+((?:change|make|add|remove|move|put|use|turn|swap|show|hide)\b.{2,})$/i.exec(text)?.[1].trim();
+}
+
 export interface SteerDeps {
   rooms: { get(roomId: string): RoomState | undefined; setBuild(roomId: string, patch: Partial<BuildState>): void };
   run: RunModel;
@@ -82,6 +87,27 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, n
       rooms.setBuild(roomId, { changes: [...r.build.changes ?? [], c] });
       if (c.status === "queued") apply(roomId, c);
       return c;
+    },
+    /** Puts the previous version back online as a new version, so nothing is lost. */
+    undo(roomId: string, participantId: string): void {
+      const r = room(roomId); host(r, participantId);
+      const pages = history.get(roomId) ?? [];
+      const versions = r.build.versions ?? [];
+      if (r.build.status !== "live" || versions.length < 2 || pages.length < 2) throw new RoomError(409, "nothing to undo yet");
+      const back = pages[pages.length - 2]; const to = versions[versions.length - 2].n;
+      const job = (jobs.get(roomId) ?? Promise.resolve()).catch(() => {}).then(async () => {
+        rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: `Going back to version ${to}` });
+        try {
+          const url = await deploy(roomId, back);
+          built.set(roomId, back);
+          history.set(roomId, [...history.get(roomId) ?? [], back]);
+          const vs = room(roomId).build.versions ?? [];
+          rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url, versions: [...vs, { n: vs.length + 1, url, at: now(), change: `Back to version ${to}` }] });
+        } catch (e) {
+          rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", error: `Couldn't go back: ${String((e as Error)?.message ?? e).slice(0, 150)}` });
+        }
+      });
+      jobs.set(roomId, job);
     },
     decide(roomId: string, changeId: string, participantId: string, decision: "apply" | "reject"): void {
       const r = room(roomId); host(r, participantId);

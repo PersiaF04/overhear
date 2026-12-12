@@ -8,6 +8,7 @@ import { ApprovalsPanel } from "./features/approvals/ApprovalsPanel.tsx";
 import { NotesPanel } from "./features/notes/NotesPanel.tsx";
 import { BuildPanel } from "./features/build/BuildPanel.tsx";
 import { SpokenToggle } from "./features/voice/SpokenToggle.tsx";
+import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 import { ResearchPopup } from "./features/research/ResearchPopup.tsx";
 import { LiveApp } from "./features/app/LiveApp.tsx";
 
@@ -91,7 +92,12 @@ function PhoneRoom(props: Parameters<typeof TopBar>[0]) {
     <div className="flex h-full flex-col overflow-hidden">
       <div className="relative z-40 h-14 shrink-0 [&>header]:h-full [&>header]:gap-2 [&>header]:px-3"><TopBar {...props} /></div>
       <div className="relative min-h-0 flex-1 overflow-y-auto bg-panel">
-        {tab === "talk" && <TranscriptRail {...props} />}
+        {tab === "talk" && (
+          <>
+            <div className="sticky top-0 z-30 border-b border-line bg-panel px-3 py-1.5"><AgentsStrip {...props} /></div>
+            <TranscriptRail {...props} />
+          </>
+        )}
         {tab === "canvas" && <div className="relative h-full"><CanvasArea {...props} /><SpokenToggle {...props} /></div>}
         {tab === "approve" && <><div className="border-b border-line"><BuildPanel {...props} /></div><ApprovalsPanel {...props} /></>}
         {tab === "notes" && <NotesPanel {...props} />}

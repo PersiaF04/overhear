@@ -10,12 +10,14 @@ import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
 
 const port = Number(process.env.PORT ?? 8787);
+/** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
+const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_CLAUDE)) || 1);
 
 export const rooms = createRooms();
 const replay = createReplay(rooms);
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
-  rooms.setCoordinator(gateCoordinator(createCoordinator(rooms, limitConcurrency(runClaude, Number(process.env.OVERHEAR_MAX_CLAUDE ?? 1))), replay.isReplaying));
+  rooms.setCoordinator(gateCoordinator(createCoordinator(rooms, limitConcurrency(runClaude, maxClaude())), replay.isReplaying));
 }
 export const deps: RouteDeps = {
   rooms,
@@ -33,8 +35,12 @@ export const server = createServer((req, res) => {
   void routes(req, res);
 });
 
-// A demo must not die on one bad request or agent turn: log it and keep serving.
-process.on("uncaughtException", (e) => console.error("uncaught:", e));
-process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e));
-
-if (import.meta.main) server.listen(port, () => console.log(`overhear server on :${port}`));
+if (import.meta.main) {
+  server.on("error", (e) => { console.error("server failed to start:", e); process.exit(1); });
+  server.listen(port, () => {
+    // Once serving, a demo must not die on one bad request or agent turn: log it and keep going.
+    process.on("uncaughtException", (e) => console.error("uncaught:", e));
+    process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e));
+    console.log(`overhear server on :${port}`);
+  });
+}

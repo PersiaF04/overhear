@@ -24,6 +24,9 @@ export function JoinQr({ roomId }: { roomId: string }) {
           <Qr url={`${location.origin}/r/${roomId}`} size={220} label={`QR code to join room ${roomId}`} />
           <p className="text-sm font-medium">Scan to join this room</p>
           <p className="font-mono text-sm tracking-[0.2em] text-muted">{roomId}</p>
+          {/^(localhost|127\.|\[::1\])/.test(location.hostname) && (
+            <p className="max-w-[220px] text-center text-xs text-air">This is a localhost link; phones need the network or public address.</p>
+          )}
         </div>
       )}
     </div>

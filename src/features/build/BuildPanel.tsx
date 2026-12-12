@@ -4,6 +4,8 @@ import { api } from "../../lib/api.ts";
 import type { PanelProps } from "../types.ts";
 import { Qr } from "../share/Qr.tsx";
 import { BuildSteps } from "./BuildSteps.tsx";
+import { BuildPreview } from "./BuildPreview.tsx";
+import { BuildChanges } from "./BuildChanges.tsx";
 
 function useElapsed(since: number | undefined, running: boolean): number {
   const [now, setNow] = useState(() => Date.now());
@@ -45,6 +47,8 @@ export function BuildPanel({ room, me }: PanelProps) {
         <>
           <BuildSteps build={build} />
           {running && <p className="text-right font-mono text-sm text-muted">{elapsed}s</p>}
+          <BuildPreview roomId={room.id} rev={build.previewRev} />
+          <BuildChanges room={room} me={me} />
         </>
       )}
       {build.status === "live" && build.url && (

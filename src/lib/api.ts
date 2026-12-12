@@ -26,6 +26,7 @@ export const api = {
     call<void>(API.settings(roomId), { participantId, approvalMode }),
   nudge: (roomId: string, participantId: string) => call<void>(API.nudge(roomId), { participantId }),
   replay: (roomId: string, script = "demo") => call<void>(API.replay(roomId), { script }),
+  build: (roomId: string, participantId: string) => call<void>(API.build(roomId), { participantId }),
 };
 
 export interface Identity { participantId: string; name: string }

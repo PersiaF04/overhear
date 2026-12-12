@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { PanelProps } from "./features/types.ts";
 import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 import { DemoMenu } from "./features/demo/DemoMenu.tsx";
+import { JoinQr } from "./features/share/JoinQr.tsx";
 
 export function TopBar({ room, me }: PanelProps) {
   const [copied, setCopied] = useState<string | null>(null);
@@ -19,6 +20,7 @@ export function TopBar({ room, me }: PanelProps) {
         <span className="font-mono text-xl font-semibold tracking-[0.2em]">{room.id}</span>
         <span className="text-sm text-muted">{copied ?? "Copy link"}</span>
       </button>
+      <JoinQr roomId={room.id} />
       <div id="agents-slot" className="min-w-0 flex-1"><AgentsStrip room={room} me={me} /></div>
       <ul className="flex items-center gap-2" aria-label="Participants">
         {room.participants.map((p) => (

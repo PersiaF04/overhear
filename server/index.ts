@@ -11,6 +11,9 @@ import { createStatic } from "./static.ts";
 import { createTts } from "./tts.ts";
 import { createSteer, voiceChange } from "./build/steer.ts";
 import type { Coordinator } from "./ports.ts";
+import { createFileStore } from "./backends/store.ts";
+import { createDataRoutes } from "./backends/routes.ts";
+import { injectKit } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
@@ -30,7 +33,14 @@ const previews = new Map<string, string>();
 const running = new Map<string, AbortController>();
 const jobs = new Map<string, Promise<void>>();
 const history = new Map<string, string[]>();
-const deploy = createDeploy(process.env, { apps });
+// One shot: every built app can have its own saved, shared data (docs/one-shot.md). Built-in provider: JSON files in data/apps-db.
+const store = createFileStore("data/apps-db", (app) => { if (rooms.get(app)) rooms.setBuild(app, { data: store.summary(app) }); });
+const dataRoutes = createDataRoutes(store, (app) => apps.has(app) || rooms.get(app)?.build.mode === "oneshot");
+const kitBase = (roomId: string) => `${process.env.PUBLIC_URL ?? ""}/apps/${roomId}/`;
+const deployPage = createDeploy(process.env, { apps });
+/** One-shot pages get the kit at deploy time, so edits and Undo always start from the app's own code. */
+const deploy: typeof deployPage = (roomId, html) =>
+  deployPage(roomId, rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, kitBase(roomId)) : html);
 const build = createBuilder({ rooms, run, built, previews, running, jobs, history, deploy });
 const steer = createSteer({ rooms, run, deploy, build, built, jobs, history });
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
@@ -66,12 +76,16 @@ void githubEnabled(process.env).then((on) => {
 const routes = createRoutes(deps);
 const serveUi = createStatic();
 
+/** Sandboxed apps may only call their own one-shot data routes (and nothing at all if they are plain pages). */
+const connectSrc = (roomId: string) => rooms.get(roomId)?.build.mode !== "oneshot" ? "'none'"
+  : ["'self'", process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL).origin : ""].filter(Boolean).join(" ");
 export const server = createServer((req, res) => {
   if (req.url === "/api/health") return health(req, res);
+  if (/^\/apps\/[^/]+\/db\//.test(req.url ?? "")) return void dataRoutes(req, res);
   const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/?(?:\?.*)?$/.exec(req.url ?? "") : null;
   if (app && apps.has(app[1])) {
     // Sandboxed: generated code runs in an opaque origin and cannot fetch or post to the room API.
-    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": "sandbox allow-scripts allow-forms allow-modals allow-popups; connect-src 'none'; form-action 'none'" });
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `sandbox allow-scripts allow-forms allow-modals allow-popups; connect-src ${connectSrc(app[1])}; form-action 'none'` });
     return void res.end(apps.get(app[1]));
   }
   if (!req.url?.startsWith("/api/") && req.method === "GET" && serveUi(req, res)) return;

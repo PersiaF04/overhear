@@ -1,0 +1,145 @@
+// The contract between the room server (server/) and the web UI (src/).
+// Both sides import from here; change it only in its own PR, before any code that uses the change.
+
+export type ParticipantId = string;
+
+/** Someone in the room. Each person's browser transcribes their own mic, so speaker = participant. */
+export interface Participant {
+  id: ParticipantId;
+  name: string;
+  /** CSS colour used for their transcript lines and cursor. */
+  color: string;
+  listening: boolean;
+  joinedAt: number;
+}
+
+/** One finished line of speech (interim results stay in the browser). */
+export interface Utterance {
+  id: string;
+  speakerId: ParticipantId;
+  speakerName: string;
+  text: string;
+  at: number;
+  /** True when the line steers the agents ("helper, ..." / "hey helper ..."). */
+  directive: boolean;
+}
+
+export type NoteKind = "idea" | "decision" | "question" | "todo";
+
+/** A Granola-style note the agents keep from the conversation. */
+export interface Note {
+  id: string;
+  kind: NoteKind;
+  text: string;
+  /** Name of the person the point came from, when known. */
+  by?: string;
+  at: number;
+}
+
+/**
+ * An Excalidraw element skeleton (the input of convertToExcalidrawElements).
+ * Kept loose on purpose: the UI passes it straight to Excalidraw.
+ */
+export interface SkeletonElement {
+  type: "rectangle" | "ellipse" | "diamond" | "text" | "arrow" | "line";
+  id?: string;
+  x: number;
+  y: number;
+  width?: number;
+  height?: number;
+  text?: string;
+  label?: { text: string };
+  start?: { id: string };
+  end?: { id: string };
+  strokeColor?: string;
+  backgroundColor?: string;
+  fontSize?: number;
+  [extra: string]: unknown;
+}
+
+export type ProposalKind = "mockup" | "architecture" | "flow" | "notes";
+export type ProposalStatus = "pending" | "approved" | "rejected" | "superseded";
+export type Vote = "approve" | "reject";
+
+/** A change an agent wants to make. Nothing lands on the shared canvas until it is approved. */
+export interface Proposal {
+  id: string;
+  agentId: string;
+  kind: ProposalKind;
+  title: string;
+  /** One or two plain sentences for the approval card. */
+  summary: string;
+  /** Elements to add to the shared canvas, in canvas coordinates. */
+  elements: SkeletonElement[];
+  /** Notes to add when approved. */
+  notes: Note[];
+  /** The transcript lines this proposal is based on, for the "what was said" context on the card. */
+  basedOn: string[];
+  status: ProposalStatus;
+  votes: Record<ParticipantId, Vote>;
+  createdAt: number;
+}
+
+export type AgentState = "idle" | "listening" | "thinking" | "drawing" | "waiting" | "interrupted";
+
+/** One agent in the swarm, shown in the agents strip. */
+export interface AgentStatus {
+  id: string;
+  name: string;
+  role: string;
+  state: AgentState;
+  /** What it is doing now, in a few words. */
+  task?: string;
+  updatedAt: number;
+}
+
+/** host: only the host's vote decides. everyone: every listening participant must approve. */
+export type ApprovalMode = "host" | "everyone";
+
+/** The whole room, sent to every browser on every change. */
+export interface RoomState {
+  id: string;
+  title: string;
+  hostId: ParticipantId | null;
+  approvalMode: ApprovalMode;
+  participants: Participant[];
+  transcript: Utterance[];
+  notes: Note[];
+  /** Approved elements: the shared canvas. */
+  canvas: SkeletonElement[];
+  proposals: Proposal[];
+  agents: AgentStatus[];
+  /** Increments on every change. */
+  version: number;
+}
+
+// HTTP API. All bodies are JSON. Errors: { error: string } with a 4xx status.
+export const API = {
+  /** POST {title?} -> { roomId } */
+  createRoom: "/api/rooms",
+  /** GET -> RoomState */
+  room: (roomId: string) => `/api/rooms/${roomId}`,
+  /** POST { name } -> Participant. The first to join is the host. */
+  join: (roomId: string) => `/api/rooms/${roomId}/join`,
+  /** POST { participantId, listening } -> 204 */
+  listening: (roomId: string) => `/api/rooms/${roomId}/listening`,
+  /** POST { participantId, text } -> Utterance */
+  utterance: (roomId: string) => `/api/rooms/${roomId}/utterances`,
+  /** POST { participantId, vote } -> Proposal */
+  vote: (roomId: string, proposalId: string) => `/api/rooms/${roomId}/proposals/${proposalId}/vote`,
+  /** POST { participantId, approvalMode } -> 204 (host only) */
+  settings: (roomId: string) => `/api/rooms/${roomId}/settings`,
+  /** POST { participantId } -> 202: ask the agents to look at the conversation now. */
+  nudge: (roomId: string) => `/api/rooms/${roomId}/nudge`,
+  /** POST { script: "demo" } -> 202: play a recorded conversation into the room (demo fallback). */
+  replay: (roomId: string) => `/api/rooms/${roomId}/replay`,
+  /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change. */
+  events: (roomId: string) => `/api/rooms/${roomId}/events`,
+} as const;
+
+/** Lines that start with these words steer the agents. */
+export const DIRECTIVE_PREFIX = /^\s*(hey\s+)?helper\b[\s,:-]*/i;
+
+export function isDirective(text: string): boolean {
+  return DIRECTIVE_PREFIX.test(text);
+}

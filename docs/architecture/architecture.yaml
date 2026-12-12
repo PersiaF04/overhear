@@ -1,0 +1,52 @@
+name: overhear
+description: Always-listening hackathon helper. Teammates talk; agents keep notes and draw mockups on a shared Excalidraw canvas after approval.
+people:
+  - id: teammate
+    name: Teammate
+    description: Talks through the idea, approves or steers the agents
+  - id: host
+    name: Host
+    description: Started the room; approves agent changes in host mode
+externalSystems:
+  - id: webspeech
+    name: Browser speech recognition
+    description: Web Speech API in Chrome, one mic per laptop
+  - id: claude
+    name: Claude (claude -p)
+    description: Headless Claude Code runs each agent turn
+containers:
+  - id: ui
+    name: Room UI
+    technology: React 19, Vite, Tailwind v4, Excalidraw
+    description: Transcript, notes, approvals, agents strip and the shared canvas
+  - id: server
+    name: Room server
+    technology: Node 22 (TypeScript), node:http, Server-Sent Events
+    description: Rooms in memory, transcript, votes, broadcasts state
+  - id: coordinator
+    name: Agent coordinator
+    technology: Node 22
+    description: Runs Scribe, Sketcher and Architect; handles directives and interrupts
+  - id: replay
+    name: Replay script
+    technology: JSON fixtures
+    description: Recorded conversation and agent outputs for the offline demo
+relations:
+  - { from: teammate, to: ui, description: Talks and approves, technology: browser }
+  - { from: ui, to: webspeech, description: Transcribes own mic, technology: Web Speech API }
+  - { from: ui, to: server, description: Sends lines and votes; receives room state, technology: HTTPS JSON + SSE }
+  - { from: server, to: coordinator, description: New lines and directives }
+  - { from: coordinator, to: claude, description: One prompt per agent turn, technology: claude -p JSON }
+  - { from: coordinator, to: server, description: Notes and proposals }
+  - { from: replay, to: server, description: Plays the demo conversation }
+flows:
+  - name: Talk to drawing
+    steps:
+      - A teammate speaks; their browser sends the finished line to the server.
+      - The coordinator runs the Scribe and the Sketcher on the new lines.
+      - A proposal card appears for everyone with what was said and a preview.
+      - The host (or everyone) approves; the elements land on every canvas.
+  - name: Steer
+    steps:
+      - Someone says "helper, ..."; the line is marked as a directive.
+      - The coordinator interrupts the matching agent and re-runs it with the instruction first.

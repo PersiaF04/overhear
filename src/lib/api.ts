@@ -30,6 +30,18 @@ export const api = {
     call<void>(API.mute(roomId), { participantId, targetId, muted }),
   build: (roomId: string, participantId: string) => call<void>(API.build(roomId), { participantId }),
   saveRepo: (roomId: string, participantId: string) => call<void>(API.saveRepo(roomId), { participantId }),
+  // docs/build-steering.md: steer a running or live build.
+  buildChange: (roomId: string, participantId: string, text: string) =>
+    call<void>(`/api/rooms/${roomId}/build/change`, { participantId, text }),
+  buildChangeDecision: (roomId: string, participantId: string, changeId: string, decision: "apply" | "reject") =>
+    call<void>(`/api/rooms/${roomId}/build/change/${changeId}`, { participantId, decision }),
+  buildUndo: (roomId: string, participantId: string) =>
+    call<void>(`/api/rooms/${roomId}/build/undo`, { participantId }),
+  /** Latest app preview, or null when there is nothing yet (204). */
+  buildPreview: async (roomId: string) => {
+    const res = await fetch(`/api/rooms/${roomId}/build/preview`);
+    return res.ok ? res.text() : null;
+  },
 };
 
 export interface Identity { participantId: string; name: string }

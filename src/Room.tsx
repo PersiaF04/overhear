@@ -9,6 +9,7 @@ import { NotesPanel } from "./features/notes/NotesPanel.tsx";
 import { BuildPanel } from "./features/build/BuildPanel.tsx";
 import { SpokenToggle } from "./features/voice/SpokenToggle.tsx";
 import { ResearchPopup } from "./features/research/ResearchPopup.tsx";
+import { LiveApp } from "./features/app/LiveApp.tsx";
 
 export function Room({ roomId }: { roomId: string }) {
   const [pid, setPid] = useState(() => loadIdentity(roomId)?.participantId ?? null);
@@ -23,10 +24,11 @@ export function Room({ roomId }: { roomId: string }) {
   if (!pid) return <JoinPrompt roomId={roomId} onJoined={setPid} />;
 
   const props = { room, me };
-  if (phone) return <><PhoneRoom {...props} /><ResearchPopup {...props} /></>;
+  if (phone) return <><PhoneRoom {...props} /><ResearchPopup {...props} /><LiveApp {...props} /></>;
   return (
     <>
     <ResearchPopup {...props} />
+    <LiveApp {...props} />
     <div className="grid h-full grid-cols-[320px_1fr_360px] grid-rows-[56px_1fr] overflow-hidden">
       <TopBar {...props} />
       <aside className="min-h-0 overflow-y-auto border-r border-line bg-panel"><TranscriptRail {...props} /></aside>

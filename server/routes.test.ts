@@ -55,3 +55,18 @@ test("SSE sends initial state and pushes changes", async () => {
     assert.equal(JSON.parse(next.split("data: ")[1]).participants.length, 1);
   } finally { ac.abort(); stop(); }
 });
+
+test("closing a participant's last SSE stream clears their listening flag", async () => {
+  const { rooms, base, stop } = await start();
+  const room = rooms.createRoom("t");
+  const ana = rooms.join(room.id, "Ana");
+  rooms.setListening(room.id, ana.id, true);
+  const ac = new AbortController();
+  try {
+    const res = await fetch(`${base}/api/rooms/${room.id}/events?participantId=${ana.id}`, { signal: ac.signal });
+    await res.body!.getReader().read();
+    ac.abort();
+    for (let i = 0; i < 50 && rooms.get(room.id)!.participants[0].listening; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(rooms.get(room.id)!.participants[0].listening, false);
+  } finally { stop(); }
+});

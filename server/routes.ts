@@ -21,6 +21,7 @@ function send(res: ServerResponse, status: number, data?: unknown): void {
 }
 
 async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  req.setEncoding("utf8");
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;
@@ -77,17 +78,31 @@ export function createRoutes(deps: RouteDeps) {
     },
   };
 
-  function events(req: IncomingMessage, res: ServerResponse, roomId: string): void {
+  const streams = new Map<string, number>();
+
+  /** Optional ?participantId= ties the stream to a person: when their last stream closes they stop listening. */
+  function events(req: IncomingMessage, res: ServerResponse, roomId: string, pid: string | null): void {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     const push = (s: RoomState) => res.write(`event: state\ndata: ${JSON.stringify(s)}\n\n`);
     push(rooms.get(roomId)!);
     const unsubscribe = rooms.subscribe(roomId, push);
     const beat = setInterval(() => res.write(": hb\n\n"), heartbeatMs);
-    req.on("close", () => { clearInterval(beat); unsubscribe(); });
+    const key = pid && rooms.get(roomId)?.participants.some((p) => p.id === pid) ? `${roomId}/${pid}` : "";
+    if (key) streams.set(key, (streams.get(key) ?? 0) + 1);
+    req.on("close", () => {
+      clearInterval(beat);
+      unsubscribe();
+      if (!key) return;
+      const left = streams.get(key)! - 1;
+      if (left > 0) return void streams.set(key, left);
+      streams.delete(key);
+      if (rooms.get(roomId)?.participants.find((p) => p.id === pid)?.listening) rooms.setListening(roomId, pid!, false);
+    });
   }
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    const path = (req.url ?? "/").split("?")[0];
+    const url = new URL(req.url ?? "/", "http://x");
+    const path = url.pathname;
     try {
       if (path === "/api/rooms" && req.method === "POST") {
         const b = await readJson(req);
@@ -100,7 +115,7 @@ export function createRoutes(deps: RouteDeps) {
       const state = rooms.get(roomId);
       if (!state) return send(res, 404, { error: "room not found" });
       if (req.method === "GET" && !section) return send(res, 200, state);
-      if (req.method === "GET" && section === "events") return events(req, res, roomId);
+      if (req.method === "GET" && section === "events") return events(req, res, roomId, url.searchParams.get("participantId"));
       const key = voteSeg ? (section === "proposals" ? "vote" : "") : section === "vote" ? "" : section;
       const h = req.method === "POST" && key && Object.hasOwn(post, key) ? post[key] : undefined;
       if (!h) return send(res, 404, { error: "not found" });

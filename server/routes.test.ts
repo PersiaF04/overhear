@@ -140,3 +140,20 @@ test("routes: save to GitHub is host only, 409 unless live or while saving, 202,
     assert.equal((await p2(`/api/rooms/${roomId}/build/github`, { participantId: host.id })).status, 501);
   } finally { stop(); }
 });
+
+test("POST /tts: members only, 501 without a voice, mp3 with one", async () => {
+  const rooms = createRooms(); const r = rooms.createRoom("V"); const me = rooms.join(r.id, "Ana");
+  let speak: ((t: string) => Promise<Buffer | null>) | undefined = async () => null;
+  const srv = createServer(createRoutes({ rooms, get speak() { return speak; } }));
+  await new Promise<void>((ok) => srv.listen(0, ok));
+  const post = (body: unknown) => fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/rooms/${r.id}/tts`,
+    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  try {
+    assert.equal((await post({ participantId: "nobody", text: "hi" })).status, 403);
+    assert.equal((await post({ participantId: me.id, text: "hi" })).status, 501);
+    speak = async () => Buffer.from([9]);
+    const res = await post({ participantId: me.id, text: "hi" });
+    assert.equal(res.headers.get("content-type"), "audio/mpeg");
+    assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [9]);
+  } finally { srv.close(); }
+});

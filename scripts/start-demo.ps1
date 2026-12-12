@@ -11,6 +11,13 @@ if (-not $env:VERCEL_TOKEN) {
   $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
   if ($plain) { $env:VERCEL_TOKEN = $plain }
 }
+# The helper's voice (ElevenLabs). Skipped if voice/.env already has ELEVENLABS_API_KEY=.
+$hasVoiceKey = (Test-Path "$root\voice\.env") -and (Select-String -Path "$root\voice\.env" -Pattern '^ELEVENLABS_API_KEY=.+' -Quiet)
+if (-not $env:ELEVENLABS_API_KEY -and -not $hasVoiceKey) {
+  $secure = Read-Host "ElevenLabs API key for the helper's voice (input hidden; Enter to skip = silent)" -AsSecureString
+  $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure))
+  if ($plain) { $env:ELEVENLABS_API_KEY = $plain }
+}
 
 # Stop an earlier Overhear server on 8787 (only node running server/index.ts).
 Get-NetTCPConnection -LocalPort 8787 -State Listen -ErrorAction SilentlyContinue | ForEach-Object {
@@ -23,13 +30,20 @@ Write-Host "Building the UI..."
 npm run build | Out-Null
 
 # Public tunnel first, so generated apps (local fallback) get a public link too.
+# Reuse a running tunnel: its URL is what the Vercel site points at, so restarting the server needs no redeploy.
 $tunnelLog = "$root\data\tunnel.log"
-Remove-Item $tunnelLog -ErrorAction SilentlyContinue
-$tunnel = Start-Process -FilePath cloudflared -ArgumentList "tunnel --url http://localhost:8787" -RedirectStandardError $tunnelLog -WindowStyle Hidden -PassThru
 $url = $null
-for ($i = 0; $i -lt 30 -and -not $url; $i++) {
-  Start-Sleep 1
-  if (Test-Path $tunnelLog) { $url = (Select-String -Path $tunnelLog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -First 1).Matches.Value }
+$tunnel = Get-Process cloudflared -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($tunnel -and (Test-Path $tunnelLog)) {
+  $url = (Select-String -Path $tunnelLog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -First 1).Matches.Value
+}
+if (-not $url) {
+  Remove-Item $tunnelLog -ErrorAction SilentlyContinue
+  $tunnel = Start-Process -FilePath cloudflared -ArgumentList "tunnel --url http://localhost:8787" -RedirectStandardError $tunnelLog -WindowStyle Hidden -PassThru
+  for ($i = 0; $i -lt 30 -and -not $url; $i++) {
+    Start-Sleep 1
+    if (Test-Path $tunnelLog) { $url = (Select-String -Path $tunnelLog -Pattern 'https://[a-z0-9-]+\.trycloudflare\.com' | Select-Object -First 1).Matches.Value }
+  }
 }
 if ($url) { $env:PUBLIC_URL = $url }
 
@@ -39,6 +53,7 @@ Start-Sleep 3
 
 Write-Host ""
 Write-Host "Overhear server pid $($server.Id), tunnel pid $($tunnel.Id)"
+Write-Host ("Helper voice: " + $(if ($env:ELEVENLABS_API_KEY -or $hasVoiceKey) { "ElevenLabs" } else { "off (no key)" }))
 Write-Host ("Vercel deploys: " + $(if ($env:VERCEL_TOKEN) { "ON" } else { "off (apps hosted by this server)" }))
 if ($url) { Write-Host "Open this on the projector so the QR codes work on phones:  $url" -ForegroundColor Green }
 else { Write-Host "Tunnel did not start; local only: http://localhost:8787" -ForegroundColor Yellow }

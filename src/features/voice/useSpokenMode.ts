@@ -1,7 +1,7 @@
 // Spoken mode: the helper says short lines out loud when the room changes.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Participant, RoomState } from "../../shared/contract.ts";
-import { hush, say } from "./speaker.ts";
+import { hush, say, setVoiceTarget } from "./speaker.ts";
 
 const KEY = "overhear:voice";
 
@@ -35,6 +35,7 @@ export function useSpokenMode(room: RoomState, me: Participant | null) {
   // Default on only for the host, so one laptop in the room speaks.
   const on = stored ?? (!!me && room.hostId === me.id);
   const prev = useRef<RoomState | null>(null);
+  useEffect(() => setVoiceTarget(room.id, me?.id), [room.id, me?.id]);
 
   useEffect(() => {
     const before = prev.current;

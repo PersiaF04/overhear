@@ -58,7 +58,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     const t = now();
     const agent = (aid: string, name: string, role: string): AgentStatus => ({ id: aid, name, role, state: "idle", updatedAt: t });
     const room: RoomState = {
-      id: roomId, title: title?.trim() || "Hackathon room", hostId: null, approvalMode: "host",
+      id: roomId, title: title?.trim() || "Hackathon room", hostId: null, approvalMode: "host", build: { status: "idle" },
       participants: [], transcript: [], notes: [], canvas: [], proposals: [],
       agents: [agent("scribe", "Scribe", "notes"), agent("sketcher", "Sketcher", "mockups"), agent("architect", "Architect", "architecture")],
       version: 0,

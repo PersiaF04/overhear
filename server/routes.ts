@@ -97,7 +97,8 @@ export function createRoutes(deps: RouteDeps) {
 
   /** Optional ?participantId= ties the stream to a person: when their last stream closes they stop listening. */
   function events(req: IncomingMessage, res: ServerResponse, roomId: string, pid: string | null): void {
-    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+    // no-transform + x-accel-buffering ask proxies not to compress or buffer; the UI also polls if the stream stalls.
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", connection: "keep-alive" });
     const push = (s: RoomState) => res.write(`event: state\ndata: ${JSON.stringify(s)}\n\n`);
     push(rooms.get(roomId)!);
     const unsubscribe = rooms.subscribe(roomId, push);

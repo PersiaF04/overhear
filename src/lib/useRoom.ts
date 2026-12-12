@@ -1,6 +1,6 @@
 // Live room state over SSE, with polling as a fallback. `me` is this browser's participant, once joined.
-// Some tunnels and proxies (e.g. Cloudflare quick tunnels) hold back event streams, so if no state has
-// arrived over SSE within a few seconds the room is also fetched every 1.5 s. Newer versions always win.
+// Some tunnels and proxies (e.g. Cloudflare quick tunnels) hold back event streams, sometimes after letting the
+// first snapshot through, so the room is also fetched every 1.5 s after a short grace. Newer versions always win.
 import { useEffect, useState } from "react";
 import { API, type Participant, type RoomState } from "../shared/contract.ts";
 
@@ -13,7 +13,6 @@ export function useRoom(roomId: string, participantId: string | null) {
 
   useEffect(() => {
     let alive = true;
-    let streamed = false;
     let poll: ReturnType<typeof setInterval> | undefined;
     const accept = (next: RoomState) => {
       if (!alive) return;
@@ -24,7 +23,6 @@ export function useRoom(roomId: string, participantId: string | null) {
     const q = participantId ? `?participantId=${encodeURIComponent(participantId)}` : "";
     const es = new EventSource(API.events(roomId) + q);
     es.addEventListener("state", (e) => {
-      streamed = true; // once polling has started it keeps going: a buffering proxy may release one burst then stall
       accept(JSON.parse((e as MessageEvent).data));
     });
     es.onerror = () => { if (es.readyState === EventSource.CLOSED && !poll) setError("Room not found"); };
@@ -37,7 +35,6 @@ export function useRoom(roomId: string, participantId: string | null) {
       } catch { /* network blip: try again next tick */ }
     };
     const grace = setTimeout(() => {
-      if (streamed) return;
       void fetchOnce();
       poll = setInterval(fetchOnce, POLL_MS);
     }, SSE_GRACE_MS);

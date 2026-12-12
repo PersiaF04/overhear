@@ -60,11 +60,8 @@ class Overhear:
         if not r["ok"]:
             raise RuntimeError(f"could not join room {self.room}: {r.get('error')}")
         self.pid = r["data"]["id"]
-        self.listening(True)  # in everyone mode only listening participants' votes count
+        # Not registered as listening: in everyone mode that would make every proposal wait for the voice's vote.
         return r["data"]
-
-    def listening(self, on):
-        return self.call("POST", "/listening", {"participantId": self.pid, "listening": on})
 
     def say(self, text):
         r = self.call("POST", "/utterances", {"participantId": self.pid, "text": text})
@@ -165,7 +162,7 @@ def make_tools(room, tasks, convo_ref):
         if not v["ok"]:
             return v
         return {"ok": True, "title": match["title"], "status": v["data"].get("status"),
-                "note": "votes as the host" if room.host_id else "only the host's vote counts unless the room is in everyone mode"}
+                "note": "voted as the host" if room.host_id else "the voice agent's own vote does not decide proposals; pass --host-id to vote for the host"}
 
     def build_and_deploy(confirmed=False):
         if confirmed is not True:
@@ -230,6 +227,7 @@ def load_env():
 
 
 def main():
+    load_env()  # before argparse so OVERHEAR_HOST_ID in voice/.env is picked up
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--room")
     ap.add_argument("--server", default="http://localhost:8787")
@@ -239,7 +237,6 @@ def main():
     ap.add_argument("--task", help=argparse.SUPPRESS)
     ap.add_argument("--result", help=argparse.SUPPRESS)
     a = ap.parse_args()
-    load_env()
     if a.agent:
         return agent_process(a.task, a.result)
     if not a.room:
@@ -268,7 +265,6 @@ def main():
         asyncio.run(run())
     finally:
         tasks.stop()
-        room.listening(False)
 
 
 if __name__ == "__main__":

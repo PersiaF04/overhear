@@ -104,6 +104,14 @@ export function createRooms(opts: RoomsOptions = {}) {
     return listeners.every((x) => p.votes[x.id] === "approve") ? "approved" : "pending";
   }
 
+  /** Once its proposal is decided, a waiting agent goes back to listening. */
+  function release(room: RoomState, p: Proposal): void {
+    const a = room.agents.find((x) => x.id === p.agentId);
+    if (!a || a.state !== "waiting") return;
+    const verdict = p.status === "approved" ? "Approved" : "Rejected";
+    Object.assign(a, { state: "listening", task: `${verdict}: ${p.title}`, updatedAt: now() });
+  }
+
   /** Re-decides every pending proposal; approved ones land on the canvas and notes once. */
   function settle(room: RoomState): void {
     for (const p of room.proposals) {
@@ -113,6 +121,7 @@ export function createRooms(opts: RoomsOptions = {}) {
         room.canvas.push(...p.elements);
         room.notes.push(...p.notes);
       }
+      if (p.status !== "pending") release(room, p);
     }
   }
 

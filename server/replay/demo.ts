@@ -154,11 +154,12 @@ export const DEMO: DemoScript = {
   agents: AGENTS,
   events: [
     {
-      at: 26000, agentId: "scribe", task: "Writing up the idea",
+      at: 31500, agentId: "scribe", task: "Writing up the idea",
       notes: [
-        { kind: "idea", text: "Agent-native story editor, like Premiere Pro: \"Cursor for storytelling\"", by: "Persia" },
+        { kind: "idea", text: "Agent-native story editor, like Premiere Pro", by: "Persia" },
         { kind: "idea", text: "Opens with \"What story are you thinking about?\" and you talk it through", by: "Persia" },
         { kind: "idea", text: "Agent team (writer, storyboarder, editor) builds a rough playable stick-figure storyboard", by: "Sam" },
+        { kind: "idea", text: "\"Cursor for storytelling\": you steer, the agents do the grunt work", by: "Sam" },
       ],
     },
     {
@@ -173,7 +174,7 @@ export const DEMO: DemoScript = {
     {
       at: 61000, agentId: "scribe", task: "Noting the panels",
       notes: [
-        { kind: "decision", text: "Panels: media bin, preview monitor, timeline, agents panel, approvals panel", by: "Sam" },
+        { kind: "decision", text: "Panels: media bin, preview monitor, timeline, agents panel, approvals panel" },
         { kind: "idea", text: "Approve changes in context: play 10 s either side of the edit, then accept or reject", by: "Persia" },
       ],
     },

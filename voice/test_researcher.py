@@ -49,6 +49,8 @@ class ResearcherTest(unittest.TestCase):
         self.assertEqual(rs.task_of("Helper, research vector DBs"), "research vector DBs")
         self.assertEqual(rs.task_of("  helper: find a mic on Amazon"), "find a mic on Amazon")
         self.assertEqual(rs.task_of("Helper look up Vercel pricing"), "look up Vercel pricing")
+        self.assertEqual(rs.task_of("find a standing desk on Amazon"), "find a standing desk on Amazon")
+        self.assertEqual(rs.task_of("Researcher, compare Deepgram and ElevenLabs"), "compare Deepgram and ElevenLabs")
         for text in ["Helper, draw a login screen", "please research this", "Helper, researching", "Research: x"]:
             self.assertIsNone(rs.task_of(text), text)
 
@@ -91,3 +93,28 @@ class ClaudeEngineTest(unittest.TestCase):
         self.assertIn("-p", argv)
         self.assertEqual(argv[argv.index("--tools") + 1], "WebSearch,WebFetch")
         self.assertIn("--strict-mcp-config", argv)
+
+
+class CloudClientTest(unittest.TestCase):
+    def test_start_then_poll_until_done(self):
+        import io
+        import autocua_cloud as ac
+        replies = iter([
+            {"structuredContent": {"id": "t1", "state": "queued", "live_url": "http://x/live"}},
+            {"structuredContent": {"id": "t1", "state": "running"}},
+            {"structuredContent": {"id": "t1", "state": "succeeded", "answer": "3 desks"}},
+        ])
+
+        class Resp(io.BytesIO):
+            headers = {}
+            def __enter__(self): return self
+            def __exit__(self, *a): pass
+
+        def opener(req, timeout):
+            body = json.loads(req.data)
+            return Resp(("data: " + json.dumps({"jsonrpc": "2.0", "id": body["id"], "result": next(replies)})).encode())
+
+        live = []
+        out = ac.run("find desks", on_live=live.append, poll=0, cloud=ac.Cloud("http://mcp", "tok", opener))
+        self.assertEqual(out, {"ok": True, "result": "3 desks"})
+        self.assertEqual(live, ["http://x/live"])

@@ -1,0 +1,26 @@
+/* Agent state dots: readable from across a table, CSS-only motion. */
+.agent-chip { transition: background-color 300ms ease, border-color 300ms ease; }
+.agent-dot { transition: background-color 300ms ease, transform 300ms ease; }
+.agent-chip[data-state="listening"] .agent-dot { background: #8a9a8c; animation: agent-pulse 2.4s ease-in-out infinite; }
+.agent-chip[data-state="thinking"] .agent-dot { background: var(--color-air); animation: agent-pulse 0.9s ease-in-out infinite; }
+.agent-chip[data-state="drawing"] { border-color: var(--color-air); }
+.agent-chip[data-state="drawing"] .agent-dot { background: var(--color-air); transform: scale(1.25); }
+.agent-chip[data-state="waiting"] .agent-dot { background: #e0a100; }
+.agent-chip[data-state="interrupted"] { animation: agent-flash 1s ease-out 1; }
+.agent-chip[data-state="interrupted"] .agent-dot { background: var(--color-air); }
+.agent-chip[data-state="interrupted"] .text-muted { color: inherit; }
+.agent-chip[data-state="idle"] .agent-dot { background: #b8bab6; }
+
+@keyframes agent-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.7); }
+}
+@keyframes agent-flash {
+  0%, 40% { background-color: var(--color-air); color: #fff; }
+  100% { background-color: var(--color-panel); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-chip, .agent-dot { transition: none; animation: none !important; }
+  .agent-chip[data-state="interrupted"] { background: #ffe9e2; }
+}

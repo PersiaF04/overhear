@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { PanelProps } from "./features/types.ts";
 import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
+import { DemoMenu } from "./features/demo/DemoMenu.tsx";
 
 export function TopBar({ room, me }: PanelProps) {
   const [copied, setCopied] = useState<string | null>(null);
@@ -30,6 +31,7 @@ export function TopBar({ room, me }: PanelProps) {
           </li>
         ))}
       </ul>
+      <DemoMenu room={room} me={me} />
     </header>
   );
 }

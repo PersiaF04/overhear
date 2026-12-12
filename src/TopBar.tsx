@@ -1,5 +1,5 @@
 import { api } from "./lib/api.ts";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PanelProps } from "./features/types.ts";
 import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 import { DemoMenu } from "./features/demo/DemoMenu.tsx";
@@ -13,35 +13,66 @@ export function TopBar({ room, me }: PanelProps) {
     setTimeout(() => setCopied(null), 1500);
   }
   return (
-    <header className="col-span-3 flex items-center gap-6 border-b border-line bg-panel px-4">
+    <header className="col-span-3 flex items-center gap-4 border-b border-line bg-panel px-4">
       <a href="/" className="flex items-center gap-2 text-xl font-semibold tracking-tight">
-        <span className="size-2.5 rounded-full bg-air" aria-hidden />Overhear
+        <span className="size-2.5 rounded-full bg-air" aria-hidden /><span className="max-[900px]:sr-only">Overhear</span>
       </a>
       <button onClick={copy} title="Copy room link" className="flex items-center gap-2 rounded-md border border-line px-3 py-1 hover:bg-ground">
-        <span className="font-mono text-xl font-semibold tracking-[0.2em]">{room.id}</span>
-        <span className="text-sm text-muted">{copied ?? "Copy link"}</span>
+        <span className="font-mono text-xl font-semibold tracking-[0.2em] max-[900px]:text-base max-[900px]:tracking-[0.1em]">{room.id}</span>
+        <span className="text-sm text-muted max-[900px]:hidden">{copied ?? "Copy link"}</span>
       </button>
       <JoinQr roomId={room.id} />
-      <div id="agents-slot" className="min-w-0 flex-1"><AgentsStrip room={room} me={me} /></div>
-      <ul className="flex items-center gap-2" aria-label="Participants">
-        {room.participants.map((p) => (
-          <li key={p.id} className="flex items-center gap-2 rounded-md border border-line px-2 py-1 text-sm">
-            <span className="size-2.5 rounded-full" style={{ background: p.color }} aria-hidden />
-            <span className="font-medium">{p.name}{p.id === me?.id && " (you)"}</span>
-            {room.hostId === p.id && <span className="text-muted">host</span>}
-            <span title={p.listening ? "Mic on" : "Mic off"}
-              className={`size-2 rounded-full ${p.listening ? "bg-air" : "bg-line"}`} />
-            {me && (me.id === p.id || room.hostId === me.id) && (
-              <button className={`rounded px-1.5 text-xs ${p.muted ? "bg-ink text-white" : "text-muted hover:text-ink"}`}
-                title={p.muted ? "Agents ignore this voice. Click to unmute." : "Mute: agents ignore this voice"}
-                aria-pressed={p.muted} onClick={() => api.mute(room.id, me.id, p.id, !p.muted).catch(() => {})}>
-                {p.muted ? "muted" : "mute"}
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-      <DemoMenu room={room} me={me} />
+      <div id="agents-slot" className="min-w-0 flex-1 max-[900px]:hidden"><AgentsStrip room={room} me={me} /></div>
+      <People room={room} me={me} />
+      <div className="max-[900px]:hidden"><DemoMenu room={room} me={me} /></div>
     </header>
+  );
+}
+
+/** Everyone in the room behind one button, so the top bar stays calm however many people and agents join. */
+function People({ room, me }: PanelProps) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  const people = room.participants;
+  const live = people.filter((p) => p.listening).length;
+  return (
+    <div ref={box} className="relative shrink-0 max-[900px]:ml-auto">
+      <button onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="true"
+        className="flex items-center gap-2 rounded-md border border-line px-3 py-1 text-sm hover:bg-ground">
+        <span className="flex -space-x-1" aria-hidden>
+          {people.slice(0, 4).map((p) => <span key={p.id} className="size-2.5 rounded-full ring-2 ring-panel" style={{ background: p.color }} />)}
+        </span>
+        <span className="font-medium">{people.length} {people.length === 1 ? "person" : "people"}</span>
+        {live > 0 && <span className="text-muted">· {live} listening</span>}
+        <span className="text-muted" aria-hidden>{open ? "▴" : "▾"}</span>
+      </button>
+      {open && (
+        <ul aria-label="Participants" className="absolute right-0 top-full z-50 mt-2 w-72 rounded-md border border-line bg-panel p-1 shadow-lg">
+          {people.map((p) => (
+            <li key={p.id} className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-ground">
+              <span className="size-2.5 shrink-0 rounded-full" style={{ background: p.color }} aria-hidden />
+              <span className="min-w-0 flex-1 truncate font-medium">{p.name}{p.id === me?.id && " (you)"}</span>
+              {room.hostId === p.id && <span className="text-muted">host</span>}
+              <span title={p.listening ? "Mic on" : "Mic off"} className={`size-2 rounded-full ${p.listening ? "bg-air" : "bg-line"}`} />
+              {me && (me.id === p.id || room.hostId === me.id) && (
+                <button className={`rounded px-1.5 text-xs ${p.muted ? "bg-ink text-white" : "text-muted hover:text-ink"}`}
+                  title={p.muted ? "Agents ignore this voice. Click to unmute." : "Mute: agents ignore this voice"}
+                  aria-pressed={p.muted} onClick={() => api.mute(room.id, me.id, p.id, !p.muted).catch(() => {})}>
+                  {p.muted ? "muted" : "mute"}
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }

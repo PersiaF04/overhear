@@ -10,7 +10,8 @@ export interface WaitlistOptions {
   file: string;
   /** OVERHEAR_ADMIN_TOKEN: DELETE /api/waitlist?email= needs it in the x-overhear-admin-token header. */
   adminToken?: string;
-  /** OVERHEAR_TRUST_PROXY=1: take the client IP from x-forwarded-for (only behind a proxy that sets it). */
+  /** OVERHEAR_TRUST_PROXY=1: take the client IP from x-forwarded-for. Always done for loopback connections
+   * (the cloudflared tunnel in docs/demo.md), or every visitor would share the tunnel's one quota. */
   trustProxy?: boolean;
   perHour?: number;
   now?: () => number;
@@ -51,6 +52,12 @@ export function createWaitlist(o: WaitlistOptions): (req: IncomingMessage, res: 
     writeFileSync(tmp, JSON.stringify({ entries: [...byEmail.values()] }, null, 1));
     renameSync(tmp, o.file);
   }
+  /** Changes the list and saves; if the save fails the change is undone, so a retry writes again. */
+  function commit(email: string, next: WaitlistEntry | undefined): void {
+    const prev = byEmail.get(email);
+    if (next) byEmail.set(email, next); else byEmail.delete(email);
+    try { save(); } catch (e) { if (prev) byEmail.set(email, prev); else byEmail.delete(email); throw e; }
+  }
 
   /** In memory only: the last hour's sign-up times per IP. */
   function allow(ip: string): boolean {
@@ -69,12 +76,16 @@ export function createWaitlist(o: WaitlistOptions): (req: IncomingMessage, res: 
       const got = req.headers["x-overhear-admin-token"];
       if (typeof got !== "string" || !timingSafeEqual(digest(got), digest(o.adminToken))) return send(res, 403, "Only this server's owner can remove people.");
       const email = new URL(req.url ?? "/", "http://x").searchParams.get("email")?.trim().toLowerCase() ?? "";
-      if (byEmail.delete(email)) save();
+      if (!EMAIL.test(email)) return send(res, 400, "Give the email to remove as ?email=, URL-encoded (see docs/privacy.md).");
+      if (byEmail.has(email)) commit(email, undefined);
       return send(res, 204);
     }
     if (req.method !== "POST") return send(res, 405, "Use POST.", { allow: "POST, DELETE" });
-    const fwd = req.headers["x-forwarded-for"];
-    const ip = (o.trustProxy && typeof fwd === "string" ? fwd.split(",")[0].trim() : "") || req.socket?.remoteAddress || "?";
+    // JSON only: a cross-site page can't send it without a CORS preflight this server never grants, so it can't spend a visitor's quota.
+    if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return send(res, 415, "Send your email as JSON, like {\"email\": \"you@example.com\"}.");
+    const fwd = req.headers["x-forwarded-for"], sock = req.socket?.remoteAddress ?? "";
+    const proxied = o.trustProxy || /^(127\.|::1$|::ffff:127\.)/.test(sock);
+    const ip = (proxied && typeof fwd === "string" ? fwd.split(",")[0].trim() : "") || sock || "?";
     if (!allow(ip)) return send(res, 429, "Too many sign-ups from here. Try again in an hour.", { "retry-after": "3600" });
     const b = await readBody(req);
     if (!b) return send(res, 400, "Send your email as JSON, like {\"email\": \"you@example.com\"}.");
@@ -84,7 +95,7 @@ export function createWaitlist(o: WaitlistOptions): (req: IncomingMessage, res: 
     const note = (b.note as string | undefined)?.trim();
     if (note && note.length > 280) return send(res, 400, "Keep the note to 280 characters.");
     // Already on the list: same answer, so the reply never tells anyone who has signed up.
-    if (!byEmail.has(email)) { byEmail.set(email, { email, ...(note ? { note } : {}), at: now() }); save(); }
+    if (!byEmail.has(email)) commit(email, { email, ...(note ? { note } : {}), at: now() });
     send(res, 204);
   };
 }

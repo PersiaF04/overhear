@@ -58,5 +58,6 @@ and is never logged. To stop sign-up floods the server remembers which IP addres
 memory only.
 
 To be removed, ask the server's owner. They run
-`curl -X DELETE -H "x-overhear-admin-token: $OVERHEAR_ADMIN_TOKEN" "https://<server>/api/waitlist?email=you@example.com"`
+`curl --get -X DELETE --data-urlencode "email=you+tag@example.com" -H "x-overhear-admin-token: $OVERHEAR_ADMIN_TOKEN" https://<server>/api/waitlist`
+(`--data-urlencode` keeps a `+` in the address from turning into a space)
 (on when `OVERHEAR_ADMIN_TOKEN` is set), or delete your entry from `data/waitlist.json` by hand and restart the server.

@@ -29,6 +29,8 @@ import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from
 import { createJsonRoomStore } from "./persist/rooms.ts";
 import { appPages, loadAppFiles } from "./persist/apps.ts";
 import { startRetention, sweepOrphanData } from "./privacy.ts";
+import { createMemorySync } from "./memory/sync.ts";
+import { createInMemoryGraph } from "./memory/inMemory.ts";
 import { authFromEnv, createAuthRoutes, isAuthPath, signedIn } from "./auth/routes.ts";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -37,8 +39,14 @@ const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_C
 
 // Rooms and built apps survive a restart (#94): data/rooms and data/apps. OVERHEAR_PERSIST=0 keeps everything in memory (as tests do).
 const persist = process.env.OVERHEAR_PERSIST !== "0" && !process.env.NODE_TEST_CONTEXT;
-// #119: a deleted room (by its host, or by the retention sweep) takes its built app and saved data with it.
-export const rooms = createRooms({ ...(persist ? { store: createJsonRoomStore("data/rooms") } : {}), beforeRemove: (roomId) => forget(roomId) });
+// Team memory (#95, docs/team-memory.md): rooms write their notes, drawings and repo map through to the team's graph.
+// Only on a server that is one team's (OVERHEAR_TEAM set): every room on it shares what it decided with the others.
+const team = process.env.OVERHEAR_TEAM;
+const memory = team ? createMemorySync({ store: createInMemoryGraph(), team }) : undefined;
+export const rooms = createRooms({ ...persist && { store: createJsonRoomStore("data/rooms") }, onChange: memory?.onChange,
+  // #119: a deleted room (by its host, or by the retention sweep) takes its built app and saved data with it.
+  beforeRemove: (roomId) => forget(roomId) });
+for (const id of rooms.ids()) memory?.onChange(rooms.get(id)!);
 const saved = persist ? loadAppFiles("data/apps") : undefined;
 // Failed builds, agent errors and crashes: scrubbed JSON log lines plus GET /api/health/errors (docs/errors.md).
 const errors = createErrorLog();
@@ -114,7 +122,7 @@ const steerByVoice = (inner: Coordinator): Coordinator => ({
 });
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
-  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run))), replay.isReplaying)));
+  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run), { memory: memory?.context })), replay.isReplaying)));
 }
 export const deps: RouteDeps = {
   rooms,
@@ -154,6 +162,7 @@ function forget(roomId: string): void {
   for (const m of [apps, built, previews, running, jobs, history]) m.delete(roomId);
   for (const kind of KINDS) vault.disconnect(roomId, kind);
   for (const k of vault.view(roomId).appKeys) vault.removeAppKey(roomId, k.name);
+  void memory?.forget(roomId); // its notes and drawings leave the team memory too (#95)
 }
 // Optional sign-in (#94, docs/accounts-signin.md): off unless OVERHEAR_SESSION_SECRET and a provider are set.
 const auth = authFromEnv(process.env);

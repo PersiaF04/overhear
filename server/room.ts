@@ -33,6 +33,8 @@ export interface RoomsOptions {
   /** #119: called just before a room is deleted, to remove what else it has (built apps, saved files).
    * If it throws, the room stays so the delete can be tried again. */
   beforeRemove?: (roomId: string) => void;
+  /** #95: told after every change (team memory writes through from here). */
+  onChange?: (room: RoomState) => void;
 }
 
 export type Rooms = ReturnType<typeof createRooms>;
@@ -78,6 +80,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     if (activity) room.lastActivityAt = now();
     for (const fn of subs.get(room.id) ?? []) fn(room);
     saver?.schedule(room);
+    opts.onChange?.(room);
   }
 
   function createRoom(title?: string): RoomState {
@@ -135,6 +138,12 @@ export function createRooms(opts: RoomsOptions = {}) {
     return !!want && !!key && timingSafeEqual(want, sha(key));
   }
 
+  /** A person has a few devices; the oldest entry goes past this, so made-up ids can't grow memory (#189 review). */
+  const MAX_DEVICES = 8;
+  /** Stops one device only if it is listening: a stream closing for an id nobody reported changes nothing. */
+  function dropDevice(roomId: string, participantId: string, deviceId: string): void {
+    if (devices.get(`${roomId}/${participantId}`)?.has(deviceId)) setListening(roomId, participantId, false, deviceId);
+  }
   /** #189: one signed-in person on two devices is one participant, so listening is tracked per device (memory only). */
   const devices = new Map<string, Set<string>>();
   /** With a deviceId, only that device starts or stops, and the person listens while any device does.
@@ -145,7 +154,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     const key = `${roomId}/${participantId}`;
     const set = devices.get(key) ?? new Set<string>();
     if (deviceId === undefined) set.clear();
-    else if (listening) set.add(deviceId);
+    else if (listening) { set.delete(deviceId); set.add(deviceId); if (set.size > MAX_DEVICES) set.delete(set.values().next().value!); }
     else set.delete(deviceId);
     if (set.size) devices.set(key, set); else devices.delete(key);
     p.listening = deviceId === undefined ? listening : set.size > 0;
@@ -412,7 +421,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   return {
     ...ops,
     update, removeRoom, saveNow, setVoiceMatching, list: () => [...rooms.values()],
-    createRoom, join, claimSpeaker, keyOf, keyFor, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
+    createRoom, join, claimSpeaker, keyOf, keyFor, keyMatches, setListening, dropDevice, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */

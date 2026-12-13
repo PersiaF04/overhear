@@ -195,3 +195,15 @@ test("#93: a revision proposed against an outdated version is rejected on arriva
   const p = rooms.addProposal(room.id, { agentId: "sketcher", kind: "mockup", title: "H2", summary: "", basedOn: [], notes: [], revises: "d1", before: [], elements: [{ type: "rectangle", id: "k", x: 0, y: 0 }] });
   assert.deepEqual([p.status, p.summary, room.canvas.map((e) => e.id)], ["rejected", "Overtaken by a newer version", ["h"]]);
 });
+
+test("#189 review: a participant keeps at most 8 listening devices, dropping the oldest", () => {
+  const rooms = createRooms();
+  const room = rooms.createRoom("t");
+  const ana = rooms.join(room.id, "Ana");
+  for (let i = 0; i < 9; i++) rooms.setListening(room.id, ana.id, true, `d${i}`);
+  rooms.setListening(room.id, ana.id, false, "d0");
+  for (let i = 1; i < 8; i++) rooms.setListening(room.id, ana.id, false, `d${i}`);
+  assert.equal(rooms.get(room.id)!.participants[0].listening, true, "d8 still listening");
+  rooms.dropDevice(room.id, ana.id, "d8");
+  assert.equal(rooms.get(room.id)!.participants[0].listening, false);
+});

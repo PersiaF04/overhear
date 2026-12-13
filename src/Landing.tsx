@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { api, joinRoom, lastName, loadIdentity } from "./lib/api.ts";
 import { navigate } from "./lib/nav.ts";
+import { SignInMenu } from "./features/auth/SignInMenu.tsx";
 
 const STEPS = [
   "Say the idea — notes and decisions write themselves.",
@@ -39,7 +40,8 @@ export function Landing() {
   };
 
   return (
-    <main className="grid h-full place-items-center overflow-y-auto px-6">
+    <main className="relative grid h-full place-items-center overflow-y-auto px-6">
+      <div className="absolute right-4 top-4 z-10"><SignInMenu /></div>
       <div className="w-full min-w-0 max-w-md py-10 motion-safe:animate-[enter_.45s_ease-out_both]">
         <h1 className="flex items-center gap-3 text-3xl font-semibold tracking-tight">
           <span className="size-3 rounded-full bg-air" aria-hidden />Overhear

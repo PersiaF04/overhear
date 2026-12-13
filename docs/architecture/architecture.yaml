@@ -14,6 +14,9 @@ externalSystems:
   - id: claude
     name: Claude (claude -p)
     description: Headless Claude Code runs each agent turn
+  - id: github
+    name: GitHub
+    description: An existing repo a room brings in (#92), read over the REST API and raw files
 containers:
   - id: ui
     name: Room UI
@@ -39,6 +42,7 @@ relations:
   - { from: coordinator, to: claude, description: One prompt per agent turn, technology: claude -p JSON }
   - { from: coordinator, to: server, description: Notes and proposals }
   - { from: replay, to: server, description: Plays the demo conversation }
+  - { from: server, to: github, description: Reads a repo's tree and key files to map it, technology: HTTPS REST }
 flows:
   - name: Talk to drawing
     steps:

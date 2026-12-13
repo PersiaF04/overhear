@@ -28,6 +28,8 @@ export interface RouteDeps {
     decide(roomId: string, changeId: string, participantId: string, decision: "apply" | "reject"): void;
     undo(roomId: string, participantId: string): void;
   };
+  /** #92: reads and maps an existing GitHub repo for the room (server/repo/reader.ts). */
+  repo?: { add(roomId: string, url: string): Promise<void>; remove(roomId: string): void };
   heartbeatMs?: number;
 }
 
@@ -149,6 +151,13 @@ export function createRoutes(deps: RouteDeps) {
       if (b.remove === true) { deps.vault.removeAppKey(id, name); return send(res, 204); }
       return deps.vault.addAppKey(id, { name, host: str(b, "host", Infinity),
         header: typeof b.header === "string" ? b.header : undefined, value: str(b, "value", Infinity) });
+    },
+    repo: (id, b, res) => {
+      if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can add a repo");
+      if (!deps.repo) throw new RoomError(501, "adding a repo isn't available");
+      if (b.remove === true) { deps.repo.remove(id); return send(res, 204); }
+      deps.repo.add(id, str(b, "url", 300)).catch((e) => console.error("repo read failed:", e));
+      send(res, 202);
     },
     vote: (id, b, _res, proposalId) => {
       if (b.vote !== "approve" && b.vote !== "reject") throw new RoomError(400, "vote must be approve or reject");

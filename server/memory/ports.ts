@@ -12,8 +12,8 @@ export type Scalar = string | number | boolean;
 export type Props = Record<string, Scalar>;
 
 /**
- * Node ids are unique within a team: "room:ABCDE", "note:<id>", "drawing:<room>:d1", "repo:owner/name",
- * "component:owner/name:<map node id>", "person:<user id>" (an Overhear user id only: never a name or an email).
+ * Node ids are unique within a team: "room:ABCDE", "note:<room>:<id>", "drawing:<room>:d1", "repo:owner/name",
+ * "component:owner/name:<label, lower case>", "person:<user id>" (an Overhear user id only: never a name or an email).
  * Nodes made from one room carry props.room = its id, so deleting the room deletes them (removeRoom).
  */
 export interface GraphNode { team: string; id: string; kind: NodeKind; props: Props }

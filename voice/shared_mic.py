@@ -119,6 +119,7 @@ def transcribe(pcm, key):
 
 def stream(connect, key, room, read, wait=3.0):
     """Realtime path (#104): sends the mic as it comes (read() -> PCM bytes) and posts each finished segment's lines.
+    Returns True when stopped with Ctrl+C, False if ElevenLabs closed the connection (its error is printed).
     Realtime speaker ids already hold for the whole session, so the voice bank (batch only) isn't used: it would hand
     a short reply from a new voice to someone already in the room."""
     seg, lock = Segments(RATE), threading.Lock()
@@ -136,7 +137,7 @@ def stream(connect, key, room, read, wait=3.0):
         t = threading.Thread(target=receive, daemon=True)
         t.start()
         try:
-            while True:
+            while t.is_alive():
                 pcm = read()
                 with lock:
                     seg.add_audio(pcm)
@@ -145,6 +146,10 @@ def stream(connect, key, room, read, wait=3.0):
             print("Stopping: finishing the last line...")
             ws.send(json.dumps({"message_type": "input_audio_chunk", "audio_base_64": "", "commit": True, "sample_rate": RATE}))
             t.join(wait)
+            return True
+        except Exception as e:  # noqa: BLE001 - the socket closed under us (websockets.ConnectionClosed)
+            print(f"realtime speech-to-text stopped: {e}")
+    return False
 
 
 def main():
@@ -170,10 +175,16 @@ def main():
             print("Realtime needs the websockets package (pip install -r voice/requirements.txt); using ~12 s chunks.")
         else:
             print(f"Listening on the default mic for room {args.room} (realtime). Ctrl+C to stop.")
-            with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
-                stream(connect, key, room, lambda: mic.read(RATE // 4)[0].tobytes())
-            print("Stopped.")
-            return
+            try:
+                with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
+                    stopped = stream(connect, key, room, lambda: mic.read(RATE // 4)[0].tobytes())
+            except Exception as e:  # noqa: BLE001 - e.g. a refused key or no network: the batch path still works
+                print(f"could not open realtime speech-to-text: {e}")
+                stopped = False
+            if stopped:
+                print("Stopped.")
+                return
+            print("Realtime is unavailable; using ~12 s chunks.")
     bank = load_bank()
     frames = int(RATE * args.chunk)
     chunks = queue.Queue()

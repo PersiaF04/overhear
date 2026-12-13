@@ -66,9 +66,24 @@ class ResearcherTest(unittest.TestCase):
         bot.prime({"transcript": [line("1", "Helper, research old stuff")]})
         bot.new_tasks({"transcript": [line("1", "Helper, research old stuff"), line("2", "Helper, find muted", ignored=True),
                                       line("3", "Helper, find mine", speaker="res"), line("4", "Helper, compare A and B")]})
-        self.assertEqual(list(bot.queue), ["compare A and B"])
+        self.assertEqual([t for t, _ in bot.queue], ["compare A and B"])
         bot.new_tasks({"transcript": [line("4", "Helper, compare A and B")]})
         self.assertEqual(len(bot.queue), 1)
+
+    def test_drops_tasks_when_the_speaker_is_muted_later(self):
+        ran = []
+        bot = rs.Researcher(self.room, runner=lambda t: ran.append(t) or {})
+        bot.new_tasks({"transcript": [line("1", "Helper, research cats"), line("2", "Helper, research dogs")]})
+        bot.drop_muted({"transcript": [line("1", "Helper, research cats", ignored=True), line("2", "Helper, research dogs")]})
+        self.assertEqual([t for t, _ in bot.queue], ["research dogs"])
+
+    def test_muted_slots_free_up_in_the_same_poll(self):
+        bot = rs.Researcher(self.room, runner=lambda t: {})
+        old = [line(str(i), f"Helper, research old{i}") for i in range(rs.MAX_QUEUE)]
+        bot.poll({"transcript": old})
+        muted = [dict(u, ignored=True) for u in old[:2]]
+        bot.poll({"transcript": muted + old[2:] + [line("n1", "Helper, research new1"), line("n2", "Helper, research new2")]})
+        self.assertEqual([t for t, _ in bot.queue], [f"research old{rs.MAX_QUEUE - 1}", "research new1", "research new2"])
 
     def test_posts_report_lines(self):
         tasks = []

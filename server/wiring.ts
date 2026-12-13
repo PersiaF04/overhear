@@ -4,7 +4,7 @@ import type { Coordinator, RunModel } from "./ports.ts";
 export function gateCoordinator(inner: Coordinator, paused: (roomId: string) => boolean): Coordinator {
   return {
     onUtterance: (roomId, u) => { if (!paused(roomId) && !u.ignored) inner.onUtterance(roomId, u); },
-    nudge: (roomId) => { if (!paused(roomId)) inner.nudge(roomId); },
+    nudge: (roomId) => { if (paused(roomId)) return false; inner.nudge(roomId); return true; },
   };
 }
 

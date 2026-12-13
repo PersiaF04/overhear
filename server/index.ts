@@ -18,6 +18,7 @@ import { injectKit, MEMORY_KIT } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault } from "./accounts.ts";
+import { createRecapper } from "./recap/recap.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -89,6 +90,7 @@ export const deps: RouteDeps = {
   steer,
   speak: createTts(),
   previews,
+  recap: createRecapper((id) => rooms.get(id), run),
   previewPage: (roomId, html) => rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, "", MEMORY_KIT) : html,
   replay: (roomId, script) => {
     if (!rooms.get(roomId)) throw new RoomError(404, "room not found");

@@ -13,6 +13,8 @@ test("scrub hides model output, quoted text and credentials, keeps one short lin
   assert.equal(scrub(`Unexpected token in "${SAID}"`), 'Unexpected token in "…"');
   for (const s of [KEY, `Bearer ${KEY}`, "token=abc123", "ghp_abcdefghijklmnopqrstuvwxyz12"]) assert.doesNotMatch(scrub(`failed with ${s}`), /abc|sk-ant|ghp_/);
   assert.equal(scrub("first\nsecond"), "first");
+  assert.equal(scrub(`claude exited 1: \r${SAID}`), "claude exited 1: [details hidden]");
+  assert.equal(scrub(`oops\r${SAID}`), "oops");
   assert.equal(scrub("x".repeat(500), 10).length, 10);
 });
 
@@ -27,7 +29,7 @@ test("captures builds and agent errors into the ring buffer and log lines, never
   const failing = log.watchAgents(async () => { throw new Error(`claude error: ${SAID}`); });
   await assert.rejects(failing({ system: "", prompt: SAID, timeoutMs: 1, purpose: "agent" }));
   log.capture("server", new TypeError(`Cannot read "${SAID}" with key=${KEY}`));
-  assert.deepEqual(log.list().map((e) => e.source), ["server", "agent"]); // newest first; size 2 drops the oldest
+  assert.deepEqual(log.list().map((e) => e.source), ["server", "agent", "build"]); // newest first
   assert.match(log.list()[0].stack?.[0] ?? "", /^at .*errors\.test\.ts/); // crashes keep their code location
   assert.equal(lines.length, 3);
   for (const text of [...lines, JSON.stringify(log.list())]) {
@@ -70,4 +72,12 @@ test("POST /api/client-errors records a scrubbed report; caps size and rate", as
     assert.equal((await fetch(url)).status, 405);
     assert.doesNotMatch(lines.join("\n"), /lunch voting|sk-ant|secret/);
   } finally { server.closeAllConnections(); server.close(); }
+});
+
+test("each source keeps its own last N, and back-to-back repeats are counted, not added", () => {
+  const log = createErrorLog({ size: 2, log: () => {} });
+  log.capture("build", "build broke");
+  for (let i = 0; i < 5; i++) log.capture("server", `bad request ${i}`);
+  log.capture("server", "bad request 4");
+  assert.deepEqual(log.list().map((e) => [e.message, e.count]), [["bad request 4", 2], ["bad request 3", undefined], ["build broke", undefined]]);
 });

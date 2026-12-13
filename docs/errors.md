@@ -3,7 +3,7 @@
 No third-party account needed. The server records **failed builds and changes**, **listening-agent errors** and **uncaught crashes** (`server/ops/errors.ts`):
 
 - one JSON line per error on stderr, e.g. `{"level":"error","at":"2026-12-13T10:00:00.000Z","source":"build","message":"claude exited 1: [details hidden]"}`, so any host's log viewer (Docker, Fly, Render, journald) can search it;
-- the last 50 in memory, newest first, at `GET /api/health/errors` with the header `x-admin-token: $OVERHEAR_ADMIN_TOKEN`. Without `OVERHEAR_ADMIN_TOKEN` the route answers 404.
+- the last 50 of each kind (server, build, agent, client) in memory, newest first, a back-to-back repeat counted rather than added, at `GET /api/health/errors` with the header `x-admin-token: $OVERHEAR_ADMIN_TOKEN`. Without `OVERHEAR_ADMIN_TOKEN` the route answers 404.
 
 The browser reports its own crashes (`window` `error` and `unhandledrejection`, `src/lib/reportErrors.ts`) to `POST /api/client-errors`, recorded with source `client`: the message and the script's path and line only, at most 5 different reports per page load. The server takes bodies up to 2 KB, 10 reports a minute per address and 60 in all, and scrubs them like its own. Built apps run in a sandboxed frame and are not reported.
 

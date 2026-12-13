@@ -4,6 +4,8 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRooms } from "./room.ts";
 import { createRoutes } from "./routes.ts";
+import { json, type Joined } from "./testing.ts";
+import type { Note, RoomState, Utterance } from "../src/shared/contract.ts";
 
 /** Sends the key a participant got at join, as the browser does (#54). */
 function keyed(rooms: ReturnType<typeof createRooms>, body: unknown): Record<string, string> {
@@ -26,20 +28,20 @@ async function start() {
 test("routes: create, join, 400 on bad input, 404 on unknown room, 403 for non-host, 501 replay", async () => {
   const { base, post, stop } = await start();
   try {
-    const { roomId } = await (await post("/api/rooms", {})).json();
-    const host = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
-    const guest = await (await post(`/api/rooms/${roomId}/join`, { name: "Ben" })).json();
+    const { roomId } = await json<{ roomId: string }>(await post("/api/rooms", {}));
+    const host = await json<Joined>(await post(`/api/rooms/${roomId}/join`, { name: "Ana" }));
+    const guest = await json<Joined>(await post(`/api/rooms/${roomId}/join`, { name: "Ben" }));
     assert.equal((await post(`/api/rooms/${roomId}/join`, {})).status, 400);
     assert.equal((await post(`/api/rooms/${roomId}/listening`, { participantId: host.id, listening: "yes" })).status, 400);
     assert.equal((await post("/api/rooms/NOPE/join", { name: "x" })).status, 404);
     assert.equal((await fetch(`${base}/api/rooms/NOPE`)).status, 404);
     assert.equal((await post(`/api/rooms/${roomId}/settings`, { participantId: guest.id, approvalMode: "everyone" })).status, 403);
     assert.equal((await post(`/api/rooms/${roomId}/settings`, { participantId: host.id, approvalMode: "everyone" })).status, 204);
-    const u = await (await post(`/api/rooms/${roomId}/utterances`, { participantId: host.id, text: "hey helper go" })).json();
+    const u = await json<Utterance>(await post(`/api/rooms/${roomId}/utterances`, { participantId: host.id, text: "hey helper go" }));
     assert.equal(u.directive, true);
     assert.equal((await post(`/api/rooms/${roomId}/replay`, { script: "demo" })).status, 501);
     assert.equal((await post(`/api/rooms/${roomId}/nudge`, { participantId: host.id })).status, 503);
-    const state = await (await fetch(`${base}/api/rooms/${roomId}`)).json();
+    const state = await json<RoomState>(await fetch(`${base}/api/rooms/${roomId}`));
     assert.equal(state.approvalMode, "everyone");
   } finally { stop(); }
 });
@@ -99,9 +101,9 @@ test("routes: build is host only, 501 without a builder, 202 then 409 while runn
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: keyed(rooms, body), body: JSON.stringify(body) });
   try {
-    const { roomId } = await (await post("/api/rooms", {})).json();
-    const host = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
-    const guest = await (await post(`/api/rooms/${roomId}/join`, { name: "Ben" })).json();
+    const { roomId } = await json<{ roomId: string }>(await post("/api/rooms", {}));
+    const host = await json<Joined>(await post(`/api/rooms/${roomId}/join`, { name: "Ana" }));
+    const guest = await json<Joined>(await post(`/api/rooms/${roomId}/join`, { name: "Ben" }));
     assert.equal((await post(`/api/rooms/${roomId}/build`, { participantId: guest.id })).status, 403);
     assert.equal((await post(`/api/rooms/${roomId}/build`, { participantId: host.id })).status, 202);
     assert.deepEqual(started, [roomId]);
@@ -109,8 +111,8 @@ test("routes: build is host only, 501 without a builder, 202 then 409 while runn
   } finally { server.closeAllConnections(); server.close(); }
   const { post: p2, stop } = await start();
   try {
-    const { roomId } = await (await p2("/api/rooms", {})).json();
-    const host = await (await p2(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
+    const { roomId } = await json<{ roomId: string }>(await p2("/api/rooms", {}));
+    const host = await json<Joined>(await p2(`/api/rooms/${roomId}/join`, { name: "Ana" }));
     assert.equal((await p2(`/api/rooms/${roomId}/build`, { participantId: host.id })).status, 501);
   } finally { stop(); }
 });
@@ -124,9 +126,9 @@ test("routes: save to GitHub is host only, 409 unless live or while saving, 202,
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: keyed(rooms, body), body: JSON.stringify(body) });
   try {
-    const { roomId } = await (await post("/api/rooms", {})).json();
-    const host = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
-    const guest = await (await post(`/api/rooms/${roomId}/join`, { name: "Ben" })).json();
+    const { roomId } = await json<{ roomId: string }>(await post("/api/rooms", {}));
+    const host = await json<Joined>(await post(`/api/rooms/${roomId}/join`, { name: "Ana" }));
+    const guest = await json<Joined>(await post(`/api/rooms/${roomId}/join`, { name: "Ben" }));
     const gh = `/api/rooms/${roomId}/build/github`;
     assert.equal((await post(gh, { participantId: guest.id })).status, 403);
     assert.equal((await post(gh, { participantId: host.id })).status, 409);
@@ -140,8 +142,8 @@ test("routes: save to GitHub is host only, 409 unless live or while saving, 202,
   } finally { server.closeAllConnections(); server.close(); }
   const { rooms: r2, post: p2, stop } = await start();
   try {
-    const { roomId } = await (await p2("/api/rooms", {})).json();
-    const host = await (await p2(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
+    const { roomId } = await json<{ roomId: string }>(await p2("/api/rooms", {}));
+    const host = await json<Joined>(await p2(`/api/rooms/${roomId}/join`, { name: "Ana" }));
     r2.setBuild(roomId, { status: "live" });
     assert.equal((await p2(`/api/rooms/${roomId}/build/github`, { participantId: host.id })).status, 501);
   } finally { stop(); }
@@ -203,7 +205,7 @@ test("POST /notes/:id edits and removes notes, validating kind and priority", as
   const post = (body: unknown) => fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/rooms/${r.id}/notes/n1`,
     { method: "POST", headers: keyed(rooms, body), body: JSON.stringify(body) });
   try {
-    assert.equal((await (await post({ participantId: me.id, priority: "high" })).json()).priority, "high");
+    assert.equal((await json<Note>(await post({ participantId: me.id, priority: "high" }))).priority, "high");
     assert.equal((await post({ participantId: me.id, priority: "urgent" })).status, 400);
     assert.equal((await post({ participantId: me.id, kind: "nope" })).status, 400);
     assert.equal((await post({ participantId: me.id, remove: true })).status, 204);
@@ -216,13 +218,13 @@ test("#23: nudge says 409 while a replay plays, 202 otherwise", async () => {
   try {
     let replaying = true; const nudged: string[] = [];
     rooms.setCoordinator({ onUtterance: () => {}, nudge: (r) => { if (replaying) return false; nudged.push(r); } });
-    const { roomId } = await (await post("/api/rooms", {})).json();
-    const me = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
+    const { roomId } = await json<{ roomId: string }>(await post("/api/rooms", {}));
+    const me = await json<Joined>(await post(`/api/rooms/${roomId}/join`, { name: "Ana" }));
     assert.equal((await post(`/api/rooms/${roomId}/nudge`, {})).status, 400);
     assert.equal((await post(`/api/rooms/${roomId}/nudge`, { participantId: "stranger" })).status, 403);
     const res = await post(`/api/rooms/${roomId}/nudge`, { participantId: me.id });
     assert.equal(res.status, 409);
-    assert.match((await res.json()).error, /replay/);
+    assert.match((await json<{ error: string }>(res)).error, /replay/);
     replaying = false;
     assert.equal((await post(`/api/rooms/${roomId}/nudge`, { participantId: me.id })).status, 202);
     assert.deepEqual(nudged, [roomId]);
@@ -232,10 +234,10 @@ test("#23: nudge says 409 while a replay plays, 202 otherwise", async () => {
 test("#54: acting as someone needs their join key; the public id alone is refused", async () => {
   const { base, post, stop } = await start();
   try {
-    const { roomId } = await (await post("/api/rooms", {})).json();
-    const host = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
+    const { roomId } = await json<{ roomId: string }>(await post("/api/rooms", {}));
+    const host = await json<Joined>(await post(`/api/rooms/${roomId}/join`, { name: "Ana" }));
     assert.equal(typeof host.key, "string");
-    const state = await (await fetch(`${base}/api/rooms/${roomId}`)).json();
+    const state = await json<RoomState>(await fetch(`${base}/api/rooms/${roomId}`));
     assert.equal(state.hostId, host.id);
     assert.doesNotMatch(JSON.stringify(state), new RegExp(host.key));
     const spoof = (headers: Record<string, string>) => fetch(`${base}/api/rooms/${roomId}/settings`,

@@ -50,4 +50,7 @@ test("proposeCurrent: the Architect proposes 'Current architecture' as a pending
   assert.equal(p.title, "Current architecture"); assert.equal(p.agentId, "architect");
   assert.equal(p.kind, "architecture"); assert.equal(p.status, "pending");
   assert.equal(p.elements.filter((e) => e.type !== "arrow").length, 3);
+  proposeCurrent(rooms)(r.id, repo);
+  const ids = rooms.get(r.id)!.proposals.flatMap((x) => x.elements.map((e) => e.id));
+  assert.equal(new Set(ids).size, ids.length, "a second map never reuses the first one's element ids");
 });

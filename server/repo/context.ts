@@ -1,4 +1,5 @@
 // #92: the existing repo as context (agent prompts and the build brief) and as the Architect's "Current architecture".
+import { randomUUID } from "node:crypto";
 import type { RepoMap, RoomRepo, RoomState, SkeletonElement } from "../../src/shared/contract.ts";
 import type { RoomOps } from "../ports.ts";
 import { chooseOrigin } from "../agents/layout.ts";
@@ -21,13 +22,13 @@ const ROWS: RepoMap["nodes"][number]["kind"][] = ["screen", "service", "module",
 const W = 170, H = 60, GAP = 40, ROW = 130, PER_ROW = 5;
 
 /** The map drawn as layers (screens, services, modules, externals, data stores) of labelled boxes joined by arrows. */
-export function drawMap(repo: RoomRepo, origin: { x: number; y: number }): SkeletonElement[] {
+export function drawMap(repo: RoomRepo, origin: { x: number; y: number }, prefix = `repo-${randomUUID().slice(0, 8)}`): SkeletonElement[] {
   const els: SkeletonElement[] = []; const ids = new Map<string, string>(); let row = 0;
   for (const kind of ROWS) {
     const nodes = repo.map!.nodes.filter((n) => n.kind === kind);
     for (let i = 0; i < nodes.length; i++) {
       if (i && i % PER_ROW === 0) row++;
-      const id = `repo-${els.length}`; ids.set(nodes[i].id, id);
+      const id = `${prefix}-${els.length}`; ids.set(nodes[i].id, id);
       els.push({ type: kind === "datastore" ? "ellipse" : "rectangle", id, x: origin.x + (i % PER_ROW) * (W + GAP), y: origin.y + row * ROW,
         width: W, height: H, label: { text: nodes[i].label } });
     }
@@ -37,7 +38,7 @@ export function drawMap(repo: RoomRepo, origin: { x: number; y: number }): Skele
     const a = els.find((x) => x.id === ids.get(e.from)), b = els.find((x) => x.id === ids.get(e.to));
     if (!a || !b) continue;
     const [sx, sy, ex, ey] = [a.x + W / 2, a.y + H, b.x + W / 2, b.y];
-    els.push({ type: "arrow", id: `repo-${els.length}`, x: sx, y: sy, points: [[0, 0], [ex - sx, ey - sy]], start: { id: a.id! }, end: { id: b.id! },
+    els.push({ type: "arrow", id: `${prefix}-${els.length}`, x: sx, y: sy, points: [[0, 0], [ex - sx, ey - sy]], start: { id: a.id! }, end: { id: b.id! },
       ...(e.label ? { label: { text: e.label } } : {}) });
   }
   return els;

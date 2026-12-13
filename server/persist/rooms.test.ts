@@ -42,7 +42,7 @@ test("running things are reset on load: nobody listens, agents idle, a build in 
   const { room } = seeded(dir);
   const back = createRooms({ store: createJsonRoomStore(dir, quiet), now: () => 5 }).get(room.id)!;
   assert.equal(back.participants[0].listening, false);
-  assert.equal(back.hostId, null);
+  assert.equal(back.hostId, back.participants[0].id);
   assert.deepEqual(back.agents.map((a) => [a.state, a.task]), back.agents.map(() => ["idle", undefined]));
   assert.equal(back.build.status, "failed");
   assert.equal(back.build.error, "the server restarted");
@@ -51,29 +51,48 @@ test("running things are reset on load: nobody listens, agents idle, a build in 
   assert.equal(back.accounts, undefined);
 });
 
-test("join keys are never written to disk", () => {
+test("join keys are never written to disk, only their hashes", () => {
   const dir = fresh();
   const { rooms, ana } = seeded(dir);
   const key = rooms.keyOf(ana.id)!;
   for (const f of readdirSync(dir)) assert.ok(!readFileSync(join(dir, f), "utf8").includes(key), f);
+  const hashes = JSON.parse(readFileSync(join(dir, readdirSync(dir).find((f) => f.endsWith(".keys.json"))!), "utf8"));
+  assert.deepEqual(Object.keys(hashes), [ana.id]);
+  assert.match(hashes[ana.id], /^[0-9a-f]{64}$/);
+});
+
+test("after a restart the host's key still works (host-only actions too); a wrong key doesn't", () => {
+  const dir = fresh();
+  const { rooms, room, ana } = seeded(dir);
+  const key = rooms.keyOf(ana.id)!;
+  const again = createRooms({ store: createJsonRoomStore(dir, quiet) });
+  assert.equal(again.keyMatches(ana.id, key), true);
+  assert.equal(again.keyMatches(ana.id, key.slice(1) + "x"), false);
+  assert.equal(again.keyMatches(ana.id, undefined), false);
+  assert.equal(again.keyOf(ana.id), undefined);
+  again.setApprovalMode(room.id, ana.id, "everyone");
+  assert.equal(again.get(room.id)!.approvalMode, "everyone");
+  const ben = again.join(room.id, "Ben");
+  assert.equal(again.get(room.id)!.hostId, ana.id);
+  assert.equal(again.keyMatches(ben.id, again.keyOf(ben.id)), true);
 });
 
 test("many changes inside the delay make one write; flush writes it now", () => {
   const saves: string[] = [];
-  const store: RoomStore = { loadAll: () => [], save: (r) => void saves.push(`${r.id}@${r.version}`), remove: () => {} };
+  const store: RoomStore = { loadAll: () => [], save: (r, k) => void saves.push(`${r.id}@${r.version}:${Object.keys(k).length}`), remove: () => {} };
   const rooms = createRooms({ store, saveDelayMs: 10_000 });
   const room = rooms.createRoom();
   for (let i = 0; i < 5; i++) rooms.addNotes(room.id, []);
   assert.deepEqual(saves, []);
   rooms.flush();
-  assert.deepEqual(saves, [`${room.id}@5`]);
+  assert.deepEqual(saves, [`${room.id}@5:0`]);
   rooms.flush();
   assert.equal(saves.length, 1);
 });
 
 test("the debounced save fires on its own after the delay", async () => {
   const saves: RoomState[] = [];
-  const s = debouncedSaver({ loadAll: () => [], save: (r) => void saves.push(r), remove: () => {} }, 5);
+  const s = debouncedSaver({ loadAll: () => [], save: (r) => void saves.push(r), remove: () => {} }, () => ({}), 5);
   s.schedule({ id: "A" } as RoomState);
   s.schedule({ id: "A" } as RoomState);
   await new Promise((r) => setTimeout(r, 30));
@@ -94,7 +113,7 @@ test("a corrupt file is skipped with one log line; the rest load", () => {
 test("remove deletes the room's file; no temp files are left behind", () => {
   const dir = fresh();
   const { room } = seeded(dir);
-  assert.deepEqual(readdirSync(dir), [`${room.id}.json`]);
+  assert.deepEqual(readdirSync(dir).sort(), [`${room.id}.json`, `${room.id}.keys.json`]);
   createJsonRoomStore(dir).remove(room.id);
   assert.deepEqual(readdirSync(dir), []);
 });

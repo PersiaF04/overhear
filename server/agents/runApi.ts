@@ -2,6 +2,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { RunModel } from "../ports.ts";
 import { runClaude } from "./runClaude.ts";
+import { runFake } from "./fakeModel.ts";
 
 type Params = Parameters<Anthropic["beta"]["messages"]["stream"]>[0];
 /** The slice of the SDK's MessageStream this runner uses, so tests can pass a fake. */
@@ -85,7 +86,8 @@ export function createRunApi(env: NodeJS.ProcessEnv = process.env, open: OpenStr
   };
 }
 
-/** OVERHEAR_MODEL=api runs on the Anthropic API (hosted); anything else keeps the local claude CLI. */
+/** OVERHEAR_MODEL=api runs on the Anthropic API (hosted); =fake is for end-to-end tests; anything else keeps the local claude CLI. */
 export function pickRunModel(env: NodeJS.ProcessEnv = process.env): RunModel {
+  if (env.OVERHEAR_MODEL === "fake") return runFake;
   return env.OVERHEAR_MODEL === "api" ? createRunApi(env) : runClaude;
 }

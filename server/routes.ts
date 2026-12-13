@@ -31,6 +31,8 @@ export interface RouteDeps {
   };
   /** #120: per-room caps; absent = POST /limits answers 501. */
   usage?: { setLimits(roomId: string, want: { runs?: number; builds?: number }): unknown };
+  /** #92: reads and maps an existing GitHub repo for the room (server/repo/reader.ts). */
+  repo?: { add(roomId: string, url: string): Promise<void>; remove(roomId: string): void };
   heartbeatMs?: number;
   /** #121: the room's recap (server/recap/recap.ts). */
   recap?: (roomId: string) => Promise<Recap | undefined>;
@@ -168,6 +170,13 @@ export function createRoutes(deps: RouteDeps) {
       if (!deps.usage) throw new RoomError(501, "limits not available");
       const n = (k: string) => b[k] === undefined ? undefined : typeof b[k] === "number" ? b[k] : NaN;
       return deps.usage.setLimits(id, { runs: n("runs"), builds: n("builds") });
+    },
+    repo: (id, b, res) => {
+      if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can add a repo");
+      if (!deps.repo) throw new RoomError(501, "adding a repo isn't available");
+      if (b.remove === true) { deps.repo.remove(id); return send(res, 204); }
+      deps.repo.add(id, str(b, "url", 300)).catch((e) => console.error("repo read failed:", e));
+      send(res, 202);
     },
     vote: (id, b, _res, proposalId) => {
       if (b.vote !== "approve" && b.vote !== "reject") throw new RoomError(400, "vote must be approve or reject");

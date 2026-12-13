@@ -23,6 +23,8 @@ work with that context, and the Architect draws the current architecture for the
 
 `RoomState.repo`: `url`, `fullName` ("owner/name"), `branch`, `status` (`reading` → `ready` | `failed`), `error`,
 `summary`, `map` and `at`. **Never a token and never file contents**: those stay on the server for the one read.
+For a private repo, the host chooses to share its summary and map (labels, folder paths) with everyone in the room
+by adding it; nothing else from its files is shown. Replacing or removing a repo cancels its model call.
 
 `RepoMap`: `nodes` (`service`, `module`, `datastore`, `external`, `screen`, each with a label and maybe a path),
 `edges` (`from` → `to`, maybe labelled), `languages` and `entryPoints`.

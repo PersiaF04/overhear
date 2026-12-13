@@ -56,3 +56,7 @@ All three run a long-lived Node server with SSE and a disk. Prices are rough mon
 | Render | $7 Starter + about $0.25 for the disk | Docker web service with a persistent disk. The free tier sleeps and has no disk, so it doesn't fit. |
 
 The choice is Persia's. Whichever it is: set `PUBLIC_URL` to its https address, add the keys as secrets, and attach the volume before the first real room.
+
+## Errors
+
+The server keeps recent errors and logs one scrubbed JSON line for each; no transcript text or keys are logged. Set `OVERHEAR_ADMIN_TOKEN` to read them at `GET /api/health/errors`. To add a hosted service such as Sentry later, see [docs/errors.md](errors.md).

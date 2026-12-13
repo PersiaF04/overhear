@@ -19,14 +19,14 @@ import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault, KINDS } from "./accounts.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
-import { startRetention } from "./privacy.ts";
+import { startRetention, sweepOrphanData } from "./privacy.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
 const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_CLAUDE)) || 1);
 
 // #119: a deleted room (by its host, or by the retention sweep) takes its built app and saved data with it.
-export const rooms = createRooms({ onRemoved: (roomId) => forget(roomId) });
+export const rooms = createRooms({ beforeRemove: (roomId) => forget(roomId) });
 const replay = createReplay(rooms);
 // One shared limiter: a build waits for agent turns instead of spawning another claude process.
 // A room that connected an Anthropic key runs on it (#52); the server's own claude login otherwise.
@@ -107,9 +107,9 @@ deps.saveRepo = createRepoSave(rooms, built, (app) => {
 void githubEnabled(process.env).then((on) => { githubDefault = on; });
 const routes = createRoutes(deps);
 function forget(roomId: string): void {
+  store.drop(roomId); // first: if the disk refuses, nothing else is gone and the delete can be retried
   running.get(roomId)?.abort();
   for (const m of [apps, built, previews, running, jobs, history]) m.delete(roomId);
-  store.drop(roomId);
   for (const kind of KINDS) vault.disconnect(roomId, kind);
   for (const k of vault.view(roomId).appKeys) vault.removeAppKey(roomId, k.name);
 }
@@ -141,7 +141,7 @@ export const server = createServer((req, res) => {
 
 if (import.meta.main) {
   server.on("error", (e) => { console.error("server failed to start:", e); process.exit(1); });
-  startRetention(rooms); // hourly: deletes rooms quiet for longer than their retentionDays (docs/privacy.md)
+  startRetention(rooms, { also: () => sweepOrphanData(store, rooms) }); // hourly: deletes rooms quiet for longer than their retentionDays (docs/privacy.md)
   server.listen(port, () => {
     // Once serving, a demo must not die on one bad request or agent turn: log it and keep going.
     process.on("uncaughtException", (e) => console.error("uncaught:", e));

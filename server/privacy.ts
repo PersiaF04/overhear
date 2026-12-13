@@ -76,9 +76,18 @@ export function sweepExpired(rooms: Rooms, now: () => number = Date.now): string
 }
 
 /** Runs the sweep every hour (unref'd, so it never keeps the process alive); returns stop. */
-export function startRetention(rooms: Rooms, opts: { everyMs?: number; now?: () => number } = {}): () => void {
+/** One shot data whose room is gone (a restart, or a delete that failed half-way) goes once it is older than the server's retention. */
+export function sweepOrphanData(store: { apps(): { app: string; savedAt: number }[]; drop(app: string): void }, rooms: Rooms, now: () => number = Date.now): string[] {
+  const cutoff = now() - serverRetentionDays() * DAY;
+  const gone = store.apps().filter((a) => !rooms.get(a.app) && a.savedAt < cutoff).map((a) => a.app);
+  for (const app of gone) store.drop(app);
+  return gone;
+}
+
+/** `also` runs after each sweep (index.ts: sweepOrphanData). */
+export function startRetention(rooms: Rooms, opts: { everyMs?: number; now?: () => number; also?: () => void } = {}): () => void {
   const timer = setInterval(() => {
-    try { sweepExpired(rooms, opts.now); } catch (e) { console.error("retention sweep failed:", e); }
+    try { sweepExpired(rooms, opts.now); opts.also?.(); } catch (e) { console.error("retention sweep failed:", e); }
   }, opts.everyMs ?? 3_600_000);
   timer.unref();
   return () => clearInterval(timer);

@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRooms } from "./room.ts";
 import { createRoutes } from "./routes.ts";
-import { serverRetentionDays, startRetention, sweepExpired } from "./privacy.ts";
+import { serverRetentionDays, startRetention, sweepExpired, sweepOrphanData } from "./privacy.ts";
 import { json, type Joined } from "./testing.ts";
 import type { RoomState } from "../src/shared/contract.ts";
 
@@ -148,4 +148,14 @@ test("startRetention sweeps on its timer and stops", async () => {
   for (let i = 0; i < 50 && rooms.get(room.id); i++) await new Promise((r) => setTimeout(r, 10));
   stop();
   assert.equal(rooms.get(room.id), undefined);
+});
+
+test("saved app data with no room goes once it is older than the server's retention", () => {
+  const rooms = createRooms();
+  const live = rooms.createRoom();
+  const day = 86_400_000, t = 100 * day, old = t - (serverRetentionDays() + 1) * day;
+  const dropped: string[] = [];
+  const store = { apps: () => [{ app: live.id, savedAt: old }, { app: "GONE1", savedAt: old }, { app: "GONE2", savedAt: t - day }], drop: (a: string) => void dropped.push(a) };
+  assert.deepEqual(sweepOrphanData(store, rooms, () => t), ["GONE1"]);
+  assert.deepEqual(dropped, ["GONE1"]);
 });

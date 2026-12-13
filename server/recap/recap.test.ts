@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRooms } from "../room.ts";
 import { createRoutes } from "../routes.ts";
-import { createRecapper, toMarkdown } from "./recap.ts";
+import { createRecapper, esc, toMarkdown, withOrigin } from "./recap.ts";
 import type { Recap } from "../../src/shared/contract.ts";
 
 function room() {
@@ -62,4 +62,20 @@ test("recap route: members only, json and markdown", async () => {
     assert.match(md.headers.get("content-type") ?? "", /text\/markdown/);
     assert.ok((await md.text()).startsWith("# Launch sync"));
   } finally { server.closeAllConnections(); server.close(); }
+});
+
+test("recap: literal text in Markdown, full app links, one summary at a time per room", async () => {
+  assert.equal(esc("Support List<T> & *bold*"), "Support List&lt;T&gt; &amp; \\*bold\\*");
+  const { rooms, id } = room();
+  rooms.setBuild(id, { url: "/apps/x/", versions: [{ n: 1, url: "/apps/x/v/1/", at: 1 }] });
+  let release!: (s: string) => void, calls = 0;
+  const recap = createRecapper((x) => rooms.get(x), () => { calls++; return new Promise((r) => { release = r; }); });
+  const first = recap(id);
+  rooms.setBuild(id, { step: "a" });
+  const second = recap(id);
+  assert.equal(calls, 1, "a newer version waits for the running summary");
+  release("Done.");
+  const r = withOrigin((await second)!, "https://o.test/");
+  assert.equal((await first)!.summary, "Done.");
+  assert.deepEqual([r.app?.url, r.app?.versions[0].url], ["https://o.test/apps/x/", "https://o.test/apps/x/v/1/"]);
 });

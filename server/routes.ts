@@ -1,9 +1,9 @@
 // HTTP routes for every API entry in src/shared/contract.ts. JSON in, JSON out, SSE for state.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AccountKind, Participant, Recap, RoomState } from "../src/shared/contract.ts";
+import type { AccountKind, ExportedIssue, Participant, Recap, RoomState } from "../src/shared/contract.ts";
 import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
-import { toMarkdown } from "./recap/recap.ts";
+import { toMarkdown, withOrigin } from "./recap/recap.ts";
 
 export type Replay = (roomId: string, script: string) => void | Promise<void>;
 
@@ -32,6 +32,8 @@ export interface RouteDeps {
   heartbeatMs?: number;
   /** #121: the room's recap (server/recap/recap.ts). */
   recap?: (roomId: string) => Promise<Recap | undefined>;
+  /** #121: todos to GitHub issues (server/recap/issues.ts). */
+  exportIssues?: (roomId: string, repo: string, todoIds?: string[]) => Promise<ExportedIssue[]>;
 }
 
 type Handler = (roomId: string, body: Record<string, unknown>, res: ServerResponse, extra: string) => unknown;
@@ -246,11 +248,22 @@ export function createRoutes(deps: RouteDeps) {
         if (!rooms.get(rm[1])!.participants.some((p) => p.id === pid) || !rooms.keyMatches(pid, typeof key === "string" ? key : undefined)) {
           return send(res, 403, { error: "join the room first" });
         }
-        const recap = await deps.recap?.(rm[1]);
+        const made = await deps.recap?.(rm[1]);
+        const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+        const recap = made && withOrigin(made, process.env.PUBLIC_URL || `${proto}://${req.headers.host ?? "localhost"}`);
         if (!recap) return send(res, 501, { error: "recap not available" });
         if (url.searchParams.get("format") !== "md") return send(res, 200, recap);
         res.writeHead(200, { "content-type": "text/markdown; charset=utf-8", "cache-control": "no-store" });
         return void res.end(toMarkdown(recap));
+      }
+      const xm = /^\/api\/rooms\/([^/]+)\/export\/github-issues$/.exec(path);
+      if (xm && req.method === "POST") {
+        if (!rooms.get(xm[1])) return send(res, 404, { error: "room not found" });
+        const b = await readAs(req, xm[1]);
+        if (rooms.get(xm[1])!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can export");
+        if (b.todoIds !== undefined && !(Array.isArray(b.todoIds) && b.todoIds.every((x) => typeof x === "string"))) throw new RoomError(400, "todoIds must be a list of note ids");
+        if (!deps.exportIssues) return send(res, 501, { error: "export not available" });
+        return send(res, 200, { issues: await deps.exportIssues(xm[1], str(b, "repo", 200), b.todoIds as string[] | undefined) });
       }
       const sm = /^\/api\/rooms\/([^/]+)\/build\/(change|undo)(?:\/([^/]+))?$/.exec(path);
       if (sm && req.method === "POST") {

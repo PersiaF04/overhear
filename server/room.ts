@@ -255,6 +255,12 @@ export function createRooms(opts: RoomsOptions = {}) {
     return p;
   }
 
+  /** #121: remembers where a note was exported, so it is never exported twice. */
+  function setNoteExport(roomId: string, noteId: string, exported: NonNullable<Note["exported"]>): void {
+    const room = must(roomId), n = room.notes.find((x) => x.id === noteId);
+    if (n) { n.exported = { ...n.exported, ...exported }; changed(room); }
+  }
+
   function subscribe(roomId: string, fn: (s: RoomState) => void): () => void {
     let set = subs.get(roomId);
     if (!set) subs.set(roomId, (set = new Set()));
@@ -313,7 +319,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, editNote,
+    createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */

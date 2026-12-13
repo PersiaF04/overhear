@@ -271,8 +271,16 @@ export function createRoutes(deps: RouteDeps) {
         if (!rooms.get(cm[1])) return send(res, 404, { error: "room not found" });
         const b = await readAs(req, cm[1]);
         const remove = b.remove === true;
-        const speaker = rooms.claimSpeaker(cm[1], str(b, "participantId"), cm[2], remove);
+        const speaker = rooms.claimSpeaker(cm[1], str(b, "participantId"), cm[2], remove, b.voiceConsent === true);
         return remove ? send(res, 204) : send(res, 200, speaker);
+      }
+      const vm = /^\/api\/rooms\/([^/]+)\/voice-matching$/.exec(path);
+      if (vm && req.method === "POST") { // #163: the host's voice matching switch
+        if (!rooms.get(vm[1])) return send(res, 404, { error: "room not found" });
+        const b = await readAs(req, vm[1]);
+        if (typeof b.on !== "boolean") throw new RoomError(400, "on must be true or false");
+        rooms.setVoiceMatching(vm[1], str(b, "participantId"), b.on);
+        return send(res, 204);
       }
       const rm = /^\/api\/rooms\/([^/]+)\/recap$/.exec(path);
       if (rm && req.method === "GET") {

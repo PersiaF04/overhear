@@ -82,3 +82,14 @@ test("recap: literal text in Markdown, full app links, one summary at a time per
   assert.equal((await first)!.summary, "Done.");
   assert.deepEqual([r.app?.url, r.app?.versions[0].url], ["https://o.test/apps/x/", "https://o.test/apps/x/v/1/"]);
 });
+
+test("recap: a summary the daily cap refused is asked again later, same room version (#118)", async () => {
+  const rooms = createRooms(); const id = rooms.createRoom("R").id;
+  let refuse = true, calls = 0;
+  const recap = createRecapper((x) => rooms.get(x), async () => { calls++; if (refuse) throw Object.assign(new Error("cap"), { unrun: true }); return "Later."; });
+  assert.equal((await recap(id))!.summary, undefined);
+  refuse = false; // the UTC day turned over
+  assert.equal((await recap(id))!.summary, "Later.");
+  assert.equal((await recap(id))!.summary, "Later.");
+  assert.equal(calls, 2);
+});

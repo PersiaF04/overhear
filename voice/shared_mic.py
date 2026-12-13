@@ -121,7 +121,8 @@ def stream(connect, key, room, read, wait=3.0):
     """Realtime path (#104): sends the mic as it comes (read() -> PCM bytes) and posts each finished segment's lines.
     Returns True when stopped with Ctrl+C, False if ElevenLabs closed the connection (its error is printed).
     Realtime speaker ids already hold for the whole session, so the voice bank (batch only) isn't used: it would hand
-    a short reply from a new voice to someone already in the room."""
+    a short reply from a new voice to someone already in the room. Its ids get an "rt:" prefix so a later fallback to
+    batch, whose speaker_N restart every chunk, never lands on a realtime voice's participant."""
     seg, lock = Segments(RATE), threading.Lock()
     with connect(realtime_url(RATE), additional_headers={"xi-api-key": key}) as ws:
         def receive():
@@ -130,9 +131,9 @@ def stream(connect, key, room, read, wait=3.0):
                 with lock:
                     got = seg.handle(msg)
                 if msg.get("message_type") == "speakers_merged":
-                    room.alias(msg.get("from_speaker_id"), seg.speaker(msg.get("to_speaker_id")))
+                    room.alias(f"rt:{msg.get('from_speaker_id')}", f"rt:{seg.speaker(msg.get('to_speaker_id'))}")
                 if got and got[0]:
-                    room.post_lines(group_lines(got[0]))
+                    room.post_lines([(f"rt:{s}", text) for s, text in group_lines(got[0])])
 
         t = threading.Thread(target=receive, daemon=True)
         t.start()
@@ -144,8 +145,11 @@ def stream(connect, key, room, read, wait=3.0):
                 ws.send(audio_message(pcm, RATE))
         except KeyboardInterrupt:
             print("Stopping: finishing the last line...")
-            ws.send(json.dumps({"message_type": "input_audio_chunk", "audio_base_64": "", "commit": True, "sample_rate": RATE}))
-            t.join(wait)
+            try:
+                ws.send(json.dumps({"message_type": "input_audio_chunk", "audio_base_64": "", "commit": True, "sample_rate": RATE}))
+                t.join(wait)
+            except Exception:  # noqa: BLE001 - already closed: nothing left to finish, but still a stop, not a fallback
+                pass
             return True
         except Exception as e:  # noqa: BLE001 - the socket closed under us (websockets.ConnectionClosed)
             print(f"realtime speech-to-text stopped: {e}")

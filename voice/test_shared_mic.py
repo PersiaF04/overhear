@@ -124,7 +124,7 @@ class StreamTest(unittest.TestCase):
         self.assertEqual(ws.headers, {"xi-api-key": "secret"})
         self.assertIn("scribe_v3_live", ws.url)
         self.assertEqual([m["commit"] for m in ws.sent], [False, False, True])
-        self.assertEqual(posted, [("alias", "speaker_1", "speaker_0"), [("speaker_0", "Hi")]])
+        self.assertEqual(posted, [("alias", "rt:speaker_1", "rt:speaker_0"), [("rt:speaker_0", "Hi")]])
 
     def test_closed_socket_returns_false_for_the_batch_fallback(self):
         ws = FakeSocket([{"message_type": "invalid_request", "error": "bad model"}], stay_open=False)
@@ -134,6 +134,23 @@ class StreamTest(unittest.TestCase):
             return b"\x00\x00"
 
         self.assertFalse(stream(ws.connect, "k", None, read, wait=1))
+
+    def test_ctrl_c_on_a_closed_socket_is_still_a_stop(self):  # Devin Review #154: it reopened the mic for batch
+        ws = FakeSocket([])
+        sends = ws.send
+
+        def send(data):
+            if json.loads(data)["commit"]:
+                raise OSError("socket closed")
+            sends(data)
+
+        ws.send = send
+
+        def read():
+            raise KeyboardInterrupt
+
+        self.assertTrue(stream(ws.connect, "k", None, read, wait=1))
+        ws.closed.set()
 
     def test_main_does_not_shadow_stream(self):  # Devin Review #146: a local named stream broke the realtime call
         self.assertNotIn("stream", shared_mic.main.__code__.co_varnames)

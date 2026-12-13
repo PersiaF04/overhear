@@ -5,6 +5,7 @@ import { createRooms, RoomError } from "./room.ts";
 import { createRoutes, type RouteDeps } from "./routes.ts";
 import { createCoordinator } from "./agents/coordinator.ts";
 import { runClaude } from "./agents/runClaude.ts";
+import { runFake } from "./agents/fakeModel.ts";
 import { createReplay } from "./replay/player.ts";
 import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
@@ -30,6 +31,8 @@ const replay = createReplay(rooms);
 // A room that connected an Anthropic key runs on it (#52); the server's own claude login otherwise.
 const run = limitConcurrency((input) => {
   const key = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
+  // OVERHEAR_MODEL=fake (end-to-end tests only): fixed answers, no claude calls.
+  if (process.env.OVERHEAR_MODEL === "fake") return runFake(input);
   return runClaude(key ? { ...input, env: { ANTHROPIC_API_KEY: key } } : input);
 }, maxClaude());
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.

@@ -29,3 +29,7 @@ data/
 voice/.venv/
 voice/.env
 __pycache__/
+
+# Playwright
+test-results/
+playwright-report/

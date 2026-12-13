@@ -54,6 +54,10 @@ When several people share one laptop mic, run this on that laptop instead of pre
 
 Each voice joins the room as Speaker 1, Speaker 2, ... with its own mute button (the agents ignore muted speakers). Audio goes to ElevenLabs speech-to-text with `diarize=true` in ~12 s chunks. ElevenLabs renumbers speakers in every chunk, so for stable speakers also install `voice/requirements-speakers.txt` (SpeechBrain's ECAPA voice model, CPU only, ~80 MB on first run): each chunk's voices are then matched to the session's known voices by cosine similarity (`OVERHEAR_SPEAKER_THRESHOLD`, default 0.75). Without it, speaker numbers may shift between chunks. Echo guard: a heard line that closely matches something Overhear or another participant said in the last minute (the spoken-mode lines, Researcher posts) is dropped, so the helper's voice doesn't come back as a speaker. It matches text, not audio: a person repeating a recent line word for word is dropped too. None of the hackathon partners offer diarization, so this uses ElevenLabs. Anyone in the room can tap a speaker and say "That's me" to take that voice's lines as their own ([docs/shared-mic.md](docs/shared-mic.md)).
 
+### End-to-end tests
+
+`npm run build && npx playwright test` starts the real server (`e2e/server.ts`) on a free port with `OVERHEAR_AGENTS=off` and `OVERHEAR_MODEL=fake`, then runs `e2e/smoke.spec.ts` on desktop and iPhone 13 viewports: start a room, type a line, build, open the app, and a guest joins and sees the transcript. `OVERHEAR_MODEL=fake` is for tests only: builds return a fixed small page and agents a fixed "nothing to add". CI runs it in the `e2e` job.
+
 ## Architecture (C4)
 
 <details><summary>Context and containers</summary>

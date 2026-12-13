@@ -1,0 +1,13 @@
+node_modules
+dist
+data
+.claude
+.git
+.github
+voice/.env
+voice/.venv
+.env
+.env.*
+*.log
+test-results
+playwright-report

@@ -49,3 +49,14 @@ The host, from the room (`POST /api/rooms/:id/delete`):
 
 Anyone in the room can download it as JSON (`GET /api/rooms/:id/export`), with their own join key. The export is what
 the room shows on screen; it has no keys or tokens.
+
+## Waitlist
+
+The landing page's waitlist (`POST /api/waitlist`, #122) keeps your email (lowercased) and the optional note you wrote,
+with the time you signed up, in `data/waitlist.json` on the server. It is used only to tell you when Overhear opens up,
+and is never logged. To stop sign-up floods the server remembers which IP addresses signed up in the last hour, in
+memory only.
+
+To be removed, ask the server's owner. They run
+`curl -X DELETE -H "x-overhear-admin-token: $OVERHEAR_ADMIN_TOKEN" "https://<server>/api/waitlist?email=you@example.com"`
+(on when `OVERHEAR_ADMIN_TOKEN` is set), or delete your entry from `data/waitlist.json` by hand and restart the server.

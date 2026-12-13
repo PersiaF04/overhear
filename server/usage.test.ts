@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRooms, RoomError } from "./room.ts";
-import { createUsage } from "./usage.ts";
+import { createDailyCap, createUsage } from "./usage.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRoutes } from "./routes.ts";
@@ -102,4 +102,18 @@ test("usage: partial limit edits keep the other cap; a build cap stops agents an
   const queued = u2.wrap(async (i) => { await gate; return u2.recheck(async () => "billed")(i); })({ system: "", prompt: "b", timeoutMs: 1, roomId: r2 });
   own = false; release();
   await assert.rejects(queued, { status: 429 });
+});
+
+test("daily cap: off when unset; refuses past OVERHEAR_MAX_RUNS_PER_DAY with a 429, and a new UTC day starts again", () => {
+  assert.equal(Array.from({ length: 1000 }, createDailyCap({})).filter(Boolean).length, 0);
+  let t = Date.UTC(2026, 11, 13, 23, 0);
+  const take = createDailyCap({ OVERHEAR_MAX_RUNS_PER_DAY: "2" }, () => t);
+  assert.equal(take(), undefined);
+  assert.equal(take(), undefined);
+  const err = take();
+  assert.ok(err instanceof RoomError);
+  assert.equal(err.status, 429);
+  assert.match(err.message, /2 AI runs for today/);
+  t += 2 * 3600_000;
+  assert.equal(take(), undefined);
 });

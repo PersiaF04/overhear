@@ -22,6 +22,31 @@ export interface Participant {
   consentedAt?: number;
   /** #163: when they agreed to have their voice matched ("That's me"), separate from consentedAt. Set by their first claim. */
   voiceConsentAt?: number;
+  /** #94: set when they joined while signed in (User.id). Absent = a guest, who is just as welcome. */
+  userId?: string;
+}
+
+/** #94: someone signed in with GitHub or Google (docs/accounts-signin.md). Optional: guests join by link without one. */
+export interface User {
+  /** Overhear's own opaque id, not the provider's. */
+  id: string;
+  name: string;
+  email?: string;
+  avatarUrl?: string;
+}
+
+/** #94: the sign-in providers this server can offer (only those configured from env). */
+export type AuthProvider = "github" | "google";
+
+/** #94: one entry of GET /api/me/rooms: a room you hosted or joined while signed in. */
+export interface MyRoom {
+  roomId: string;
+  title: string;
+  participantId: ParticipantId;
+  /** You are its host now. */
+  host: boolean;
+  joinedAt: number;
+  lastActivityAt?: number;
 }
 
 /** One finished line of speech (interim results stay in the browser). */
@@ -338,7 +363,9 @@ export const API = {
   createRoom: "/api/rooms",
   /** GET -> RoomState */
   room: (roomId: string) => `/api/rooms/${roomId}`,
-  /** POST { name, kind? } -> Participant. The first to join is the host. kind: see Participant.kind (#104). */
+  /** POST { name, kind? } -> Participant. The first to join is the host. kind: see Participant.kind (#104).
+   * #94: signed in (session cookie), the participant gets userId; if you already joined this room signed in,
+   * you get that same participant and key back instead of a second you. */
   join: (roomId: string) => `/api/rooms/${roomId}/join`,
   /** POST { participantId, listening } -> 204 */
   listening: (roomId: string) => `/api/rooms/${roomId}/listening`,
@@ -398,6 +425,26 @@ export const API = {
   /** #119 GET ?participantId=...&key=... (or the x-overhear-key header) -> RoomState as a JSON download (members only, 403 otherwise).
    * Never includes join keys or account tokens. */
   exportData: (roomId: string) => `/api/rooms/${roomId}/export`,
+  /** #94 GET -> { providers: AuthProvider[] }. Empty = sign-in is off on this server: hide every sign-in control. */
+  authProviders: "/api/auth/providers",
+  /** #94 GET ?returnTo=/r/abcde -> 302 to the provider (a full-page navigation, not fetch). returnTo: a path on this site, default "/". */
+  authStart: (provider: AuthProvider) => `/api/auth/${provider}/start`,
+  /** #94 GET: the provider sends the browser here. Sets the session cookie and 302s back to returnTo;
+   * on any failure (refused, state mismatch, provider down) 302s to returnTo with ?signin=failed and no cookie. */
+  authCallback: (provider: AuthProvider) => `/api/auth/${provider}/callback`,
+  /** #94 POST -> 204: signs out this browser (clears the session cookie). */
+  logout: "/api/auth/logout",
+  /** #94 GET -> 200 User, or 401 when not signed in. POST { delete: true } -> 204 deletes the account and signs out
+   * (rooms keep the person, unlinked). The session is an httpOnly cookie, so fetch needs credentials: "same-origin". */
+  me: "/api/me",
+  /** #94 GET -> { rooms: MyRoom[] } (newest first), 401 when not signed in. */
+  myRooms: "/api/me/rooms",
+  /** #94 POST -> { participantId, key }: your join key for a room you joined while signed in, on any device;
+   * store it like a join reply. 401 when not signed in, 404 if you haven't joined that room signed in. */
+  myKey: (roomId: string) => `/api/me/rooms/${roomId}/key`,
+  /** #122 POST { email, note? } -> 204 (also 204 if already on the list). email max 254 chars, note max 280.
+   * 400 { error } in plain words for a bad email or note; 429 { error } after 5 sign-ups an hour from one IP. */
+  waitlist: "/api/waitlist",
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change;
    * event "deleted" (#119) just before the server closes the stream because the room was deleted. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,

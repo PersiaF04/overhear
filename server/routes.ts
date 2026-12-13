@@ -28,6 +28,8 @@ export interface RouteDeps {
     decide(roomId: string, changeId: string, participantId: string, decision: "apply" | "reject"): void;
     undo(roomId: string, participantId: string): void;
   };
+  /** #120: per-room caps; absent = POST /limits answers 501. */
+  usage?: { setLimits(roomId: string, want: { runs?: number; builds?: number }): unknown };
   heartbeatMs?: number;
 }
 
@@ -151,6 +153,12 @@ export function createRoutes(deps: RouteDeps) {
       if (b.remove === true) { deps.vault.removeAppKey(id, name); return send(res, 204); }
       return deps.vault.addAppKey(id, { name, host: str(b, "host", Infinity),
         header: typeof b.header === "string" ? b.header : undefined, value: str(b, "value", Infinity) });
+    },
+    limits: (id, b) => {
+      if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can change the limits");
+      if (!deps.usage) throw new RoomError(501, "limits not available");
+      const n = (k: string) => b[k] === undefined ? undefined : typeof b[k] === "number" ? b[k] : NaN;
+      return deps.usage.setLimits(id, { runs: n("runs"), builds: n("builds") });
     },
     vote: (id, b, _res, proposalId) => {
       if (b.vote !== "approve" && b.vote !== "reject") throw new RoomError(400, "vote must be approve or reject");

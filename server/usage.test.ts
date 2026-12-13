@@ -1,0 +1,84 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createRooms, RoomError } from "./room.ts";
+import { createUsage } from "./usage.ts";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createRoutes } from "./routes.ts";
+
+function setup(env: Record<string, string> = { OVERHEAR_MAX_RUNS_PER_ROOM: "3", OVERHEAR_MAX_BUILDS_PER_ROOM: "2" }) {
+  const rooms = createRooms(); const r = rooms.createRoom("U"); let own = false;
+  const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: () => own, env });
+  const calls: string[] = [];
+  const run = usage.wrap(async (i) => { calls.push(i.prompt); return "four"; });
+  return { rooms, id: r.id, usage, run, calls, useOwnKey: () => { own = true; usage.refresh(r.id); } };
+}
+const status = (fn: () => unknown) => { try { fn(); } catch (e) { return e instanceof RoomError ? [e.status, e.message] : e; } };
+
+test("usage: counts runs and chars per room, then refuses once out of runs", async () => {
+  const { rooms, id, run, calls } = setup();
+  await run({ system: "ab", prompt: "cde", timeoutMs: 1, roomId: id });
+  assert.deepEqual(rooms.get(id)!.usage, { runs: 1, builds: 0, changes: 0, inputChars: 5, outputChars: 4, limits: { runs: 3, builds: 2 } });
+  await run({ system: "", prompt: "x", timeoutMs: 1, roomId: id }); await run({ system: "", prompt: "y", timeoutMs: 1, roomId: id });
+  assert.equal(rooms.get(id)!.usage!.capped, "runs");
+  await assert.rejects(run({ system: "", prompt: "z", timeoutMs: 1, roomId: id }), { status: 429 });
+  assert.equal(calls.length, 3);
+  await run({ system: "", prompt: "no room", timeoutMs: 1 }); // calls without a room are not counted
+});
+
+test("usage: builds cap with a plain-words message; own key raises it", () => {
+  const { rooms, id, usage, useOwnKey } = setup();
+  usage.startBuild(id); usage.startBuild(id);
+  assert.equal(rooms.get(id)!.usage!.capped, "builds");
+  assert.deepEqual(status(() => usage.startBuild(id)),
+    [429, "This room has used its 2 builds. The host can connect their own Anthropic key in Accounts to keep going."]);
+  useOwnKey();
+  assert.deepEqual(rooms.get(id)!.usage!.limits, { runs: 30, builds: 20 });
+  assert.equal(rooms.get(id)!.usage!.capped, undefined);
+  usage.startBuild(id);
+  assert.equal(rooms.get(id)!.usage!.builds, 3);
+});
+
+test("usage: the host may lower caps, never above the max", () => {
+  const { rooms, id, usage, useOwnKey } = setup();
+  assert.deepEqual(usage.setLimits(id, { builds: 1 }).limits, { runs: 3, builds: 1 });
+  usage.startBuild(id);
+  assert.deepEqual(status(() => usage.startBuild(id)), [429, "This room has used its 1 builds. The host can raise the room's limit to keep going."]);
+  assert.equal((status(() => usage.setLimits(id, { runs: 4 })) as unknown[])[0], 400);
+  assert.equal((status(() => usage.setLimits(id, { runs: 0 })) as unknown[])[0], 400);
+  useOwnKey();
+  assert.deepEqual(usage.setLimits(id, { runs: 25 }).limits, { runs: 25, builds: 1 });
+  assert.equal(rooms.get(id)!.usage!.limits.runs, 25);
+});
+
+test("usage: changes count when they apply; capped agents stop quietly", async () => {
+  const { rooms, id, usage, run } = setup();
+  const steer = usage.guardSteer({
+    change: (_r: string, p: string, _t: string) => ({ status: p === "host" ? "queued" : "suggested" }),
+    decide: (_r: string, _c: string, _p: string, _d: "apply" | "reject") => {},
+  });
+  steer.change(id, "guest", "x"); assert.equal(usage.view(id).changes, 0);
+  steer.change(id, "host", "x"); steer.decide(id, "c", "host", "apply");
+  assert.equal(usage.view(id).changes, 2);
+  let heard = 0;
+  const agents = usage.guardAgents({ onUtterance: () => { heard++; }, nudge: () => { heard++; } });
+  for (const p of ["a", "b", "c"]) await run({ system: "", prompt: p, timeoutMs: 1, roomId: id });
+  agents.onUtterance(id, rooms.addUtterance(id, "Ana", "hello")); assert.equal(agents.nudge(id), true);
+  assert.equal(heard, 0);
+  assert.equal((status(() => steer.change(id, "host", "y")) as unknown[])[0], 429);
+});
+
+test("POST /limits: host only, plain-words 400 above the max", async () => {
+  const { rooms, id, usage } = setup();
+  const host = rooms.join(id, "Ana"); const guest = rooms.join(id, "Bo");
+  const srv = createServer(createRoutes({ rooms, usage }));
+  await new Promise<void>((ok) => srv.listen(0, ok));
+  const post = (p: { id: string }, body: object) => fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/rooms/${id}/limits`,
+    { method: "POST", headers: { "x-overhear-key": rooms.keyOf(p.id)! }, body: JSON.stringify({ participantId: p.id, ...body }) });
+  try {
+    assert.equal((await post(guest, { runs: 1 })).status, 403);
+    assert.equal((await post(host, { runs: "2" })).status, 400);
+    assert.match(((await (await post(host, { runs: 9 })).json()) as { error: string }).error, /at most 3 AI runs per room/);
+    assert.deepEqual(((await (await post(host, { runs: 2 })).json()) as { limits: unknown }).limits, { runs: 2, builds: 2 });
+  } finally { srv.close(); }
+});

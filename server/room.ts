@@ -227,6 +227,13 @@ export function createRooms(opts: RoomsOptions = {}) {
     changed(room);
   }
 
+  /** #120: the room's usage counters and caps (server/usage.ts works them out). */
+  function setUsage(roomId: string, usage: RoomState["usage"]): void {
+    const room = must(roomId);
+    room.usage = usage;
+    changed(room);
+  }
+
   /** Anyone in the room can edit, re-file, prioritise or remove a note. */
   function editNote(roomId: string, noteId: string, participantId: string, patch: { text?: string; kind?: Note["kind"]; priority?: Note["priority"]; remove?: boolean }): Note | null {
     const room = must(roomId);
@@ -298,7 +305,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    createRoom, join, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, editNote,
+    createRoom, join, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, editNote,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */

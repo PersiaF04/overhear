@@ -4,7 +4,7 @@ import { isDirective } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
 import { debouncedSaver, restored, type RoomStore } from "./persist/rooms.ts";
-import { claim, owner } from "./speakers.ts";
+import { claim, owner, silenced } from "./speakers.ts";
 
 export const PALETTE = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
 const TRANSCRIPT_LIMIT = 300;
@@ -126,7 +126,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     member(room, participantId);
     if (participantId !== targetId && room.hostId !== participantId) throw new RoomError(403, "only the host can mute others");
     member(room, targetId).muted = muted;
-    for (const u of room.transcript) if (u.speakerId === targetId) u.ignored = muted;
+    for (const u of room.transcript) if (u.speakerId === targetId || u.voiceId === targetId) u.ignored = silenced(room, u);
     changed(room);
   }
 
@@ -262,6 +262,12 @@ export function createRooms(opts: RoomsOptions = {}) {
     return p;
   }
 
+  /** #121: remembers where a note was exported, so it is never exported twice. */
+  function setNoteExport(roomId: string, noteId: string, exported: NonNullable<Note["exported"]>): void {
+    const room = must(roomId), n = room.notes.find((x) => x.id === noteId);
+    if (n) { n.exported = { ...n.exported, ...exported }; changed(room); }
+  }
+
   function subscribe(roomId: string, fn: (s: RoomState) => void): () => void {
     let set = subs.get(roomId);
     if (!set) subs.set(roomId, (set = new Set()));
@@ -277,7 +283,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       const who = owner(room, said); // a claimed shared-mic voice speaks as the person who claimed it (#104)
       const u: Utterance = {
         id: id("item"), speakerId: who?.id ?? speakerId ?? "replay", speakerName: who?.name ?? speakerName, text, at: now(),
-        directive: isDirective(text), ignored: !!who?.muted, ...who !== said && { voiceId: said!.id },
+        directive: isDirective(text), ignored: !!who?.muted || !!said?.muted, ...who !== said && { voiceId: said!.id },
       };
       room.transcript.push(u);
       if (room.transcript.length > TRANSCRIPT_LIMIT) room.transcript.splice(0, room.transcript.length - TRANSCRIPT_LIMIT);
@@ -320,7 +326,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setRepo, editNote,
+    createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */

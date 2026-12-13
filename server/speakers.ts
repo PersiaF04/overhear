@@ -10,11 +10,17 @@ export function owner(room: RoomState, speaker: Participant | undefined): Partic
   return by || speaker;
 }
 
+/** A line is ignored while the person or the voice it came from is muted (muting "Speaker 1" still works once claimed). */
+export function silenced(room: RoomState, u: Utterance): boolean {
+  return room.participants.some((p) => p.muted && (p.id === u.speakerId || p.id === u.voiceId));
+}
+
 /** Moves a line to `to`; voiceId remembers the shared-mic speaker it came from, so an unclaim can give it back. */
-function move(u: Utterance, to: Participant, voiceId: string | undefined): void {
-  Object.assign(u, { speakerId: to.id, speakerName: to.name, ignored: to.muted });
+function move(room: RoomState, u: Utterance, to: Participant, voiceId: string | undefined): void {
+  Object.assign(u, { speakerId: to.id, speakerName: to.name });
   if (voiceId) u.voiceId = voiceId;
   else delete u.voiceId;
+  u.ignored = silenced(room, u);
 }
 
 /** Applies a claim (or, with remove, an unclaim) to the room. Returns the speaker. */
@@ -24,12 +30,12 @@ export function claim(room: RoomState, who: Participant, speaker: Participant, r
     if (!speaker.claimedBy) return speaker;
     if (who.id !== speaker.claimedBy && who.id !== room.hostId) throw new RoomError(403, "only whoever claimed it or the host can undo that");
     delete speaker.claimedBy;
-    for (const u of room.transcript) if (u.voiceId === speaker.id) move(u, speaker, undefined);
+    for (const u of room.transcript) if (u.voiceId === speaker.id) move(room, u, speaker, undefined);
     return speaker;
   }
   if (isSpeaker(who)) throw new RoomError(400, "a shared-mic speaker can't claim another");
   if (speaker.claimedBy && speaker.claimedBy !== who.id) throw new RoomError(409, "someone else has claimed this voice");
   speaker.claimedBy = who.id;
-  for (const u of room.transcript) if (u.speakerId === speaker.id) move(u, who, speaker.id);
+  for (const u of room.transcript) if (u.speakerId === speaker.id) move(room, u, who, speaker.id);
   return speaker;
 }

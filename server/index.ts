@@ -19,6 +19,8 @@ import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault } from "./accounts.ts";
 import { createRepoReader } from "./repo/reader.ts";
+import { createRecapper } from "./recap/recap.ts";
+import { createIssueExporter } from "./recap/issues.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -74,7 +76,8 @@ const steerByVoice = (inner: Coordinator): Coordinator => ({
   onUtterance(roomId, u) {
     const text = voiceChange(u.text); const room = rooms.get(roomId);
     if (text && !u.ignored && room && room.build.status !== "idle" && room.participants.some((p) => p.id === u.speakerId)) {
-      try { steer.change(roomId, u.speakerId, text); return; } catch { /* not steerable now: let the agents hear it */ }
+      // A claimed shared-mic voice steers as that voice, not as its claimer: a mic can't prove who spoke (#104).
+      try { steer.change(roomId, u.voiceId ?? u.speakerId, text); return; } catch { /* not steerable now: let the agents hear it */ }
     }
     inner.onUtterance(roomId, u);
   },
@@ -90,6 +93,8 @@ export const deps: RouteDeps = {
   steer,
   speak: createTts(),
   previews,
+  recap: createRecapper((id) => rooms.get(id), run),
+  exportIssues: createIssueExporter({ get: rooms.get, token: (id) => vault.token(id, "github"), setNoteExport: rooms.setNoteExport }),
   previewPage: (roomId, html) => rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, "", MEMORY_KIT) : html,
   replay: (roomId, script) => {
     if (!rooms.get(roomId)) throw new RoomError(404, "room not found");

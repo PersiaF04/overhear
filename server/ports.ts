@@ -29,6 +29,6 @@ export type RunModel = (input: RunInput) => Promise<string>;
 export interface Coordinator {
   /** Called by room.ts for every new utterance (directive or not). */
   onUtterance(roomId: string, utterance: Utterance): void;
-  /** Run every agent now on what has been said so far. */
-  nudge(roomId: string): void;
+  /** Run every agent now on what has been said so far. Returns false when the nudge was dropped (a replay is playing). */
+  nudge(roomId: string): boolean | void;
 }

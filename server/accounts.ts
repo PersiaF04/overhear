@@ -12,7 +12,7 @@ export type Fetcher = (url: string, init: { headers: Record<string, string> }) =
 
 /** Asks the service who the token belongs to; throws a plain-words 400 if it doesn't work. Never echoes the token. */
 export async function checkToken(kind: AccountKind, token: string, fetcher: Fetcher = fetch as unknown as Fetcher): Promise<string> {
-  const req = {
+  const req: { url: string; headers: Record<string, string> } = {
     vercel: { url: "https://api.vercel.com/v2/user", headers: { authorization: `Bearer ${token}` } },
     github: { url: "https://api.github.com/user", headers: { authorization: `Bearer ${token}`, "user-agent": "overhear", accept: "application/vnd.github+json" } },
     anthropic: { url: "https://api.anthropic.com/v1/models?limit=1", headers: { "x-api-key": token, "anthropic-version": "2023-06-01" } },

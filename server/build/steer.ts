@@ -63,7 +63,7 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, p
     };
     try {
       const text = await run({ system: room(roomId).build.mode === "oneshot" ? `${EDIT_SYSTEM}\n\n${ONESHOT_RULES}` : EDIT_SYSTEM, timeoutMs: BUILD_TIMEOUT_MS,
-        prompt: `Changes requested:\n${texts.map((t) => `- ${t}`).join("\n")}\n\nCurrent index.html:\n${html}`, onText, signal: ac.signal });
+        prompt: `Changes requested:\n${texts.map((t) => `- ${t}`).join("\n")}\n\nCurrent index.html:\n${html}`, onText, signal: ac.signal, roomId });
       if (ac.signal.aborted) return;
       editing.delete(roomId);
       const out = extractHtml(text);
@@ -78,7 +78,8 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, p
     } catch (e) {
       if (ac.signal.aborted) return; // a newer change took over and includes this one
       editing.delete(roomId);
-      rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", error: `That change didn't work: ${String((e as Error)?.message ?? e).slice(0, 150)}` });
+      previews.set(roomId, html); // the live page is unchanged, so the preview goes back to it (no half-written edit)
+      rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", previewRev: ++rev, error: `That change didn't work: ${String((e as Error)?.message ?? e).slice(0, 150)}` });
       throw e;
     }
   }

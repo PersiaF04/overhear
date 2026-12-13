@@ -15,13 +15,19 @@ export interface RoomOps {
   setAgent(roomId: string, status: AgentStatus): void;
 }
 
-/** Runs one model call and returns its raw text. Real: `claude -p`. Tests: a fake. */
+/** Runs one model call and returns its raw text. Real: `claude -p` or the Anthropic API (agents/runApi.ts). Tests: a fake. */
 export interface RunInput {
   system: string; prompt: string; timeoutMs: number;
   /** When given, the text is streamed: called with everything written so far. */
   onText?: (soFar: string) => void;
   /** Aborting stops the call; it rejects with "aborted". */
   signal?: AbortSignal;
+  /** The room this call works for, so it can use that room's own AI account (#52). */
+  roomId?: string;
+  /** The room's own Anthropic key (#52), used instead of the server's. Never logged. */
+  apiKey?: string;
+  /** "agent" for short listening-agent turns (the API runner picks a faster model); builds leave it unset. */
+  purpose?: "agent" | "build";
 }
 export type RunModel = (input: RunInput) => Promise<string>;
 

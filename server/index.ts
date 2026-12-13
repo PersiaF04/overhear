@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { health } from "./health.ts";
 import { createRooms, RoomError } from "./room.ts";
 import { createRoutes, type RouteDeps } from "./routes.ts";
+import { createWaitlist } from "./waitlist.ts";
 import { createCoordinator } from "./agents/coordinator.ts";
 import { pickRunModel } from "./agents/runApi.ts";
 import { createReplay } from "./replay/player.ts";
@@ -117,6 +118,7 @@ export const deps: RouteDeps = {
   steer,
   usage,
   createToken: process.env.OVERHEAR_CREATE_TOKEN || undefined,
+  waitlist: createWaitlist({ file: "data/waitlist.json", adminToken: process.env.OVERHEAR_ADMIN_TOKEN || undefined, trustProxy: process.env.OVERHEAR_TRUST_PROXY === "1" }),
   speak: createTts(),
   previews,
   recap: createRecapper((id) => rooms.get(id), run),

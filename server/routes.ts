@@ -1,6 +1,7 @@
 // HTTP routes for every API entry in src/shared/contract.ts. JSON in, JSON out, SSE for state.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { RoomState } from "../src/shared/contract.ts";
+import type { AccountKind, RoomState } from "../src/shared/contract.ts";
+import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
 
 export type Replay = (roomId: string, script: string) => void | Promise<void>;
@@ -15,6 +16,8 @@ export interface RouteDeps {
   saveRepo?: (roomId: string) => Promise<void>;
   /** Injected by index.ts: speaks a line with ElevenLabs (null when no key). */
   speak?: (text: string) => Promise<Buffer | null>;
+  /** Per-room accounts (#52); absent = the routes answer 501. */
+  vault?: Vault;
   /** The half-written (or finished) page per room, for GET /api/rooms/:id/build/preview. */
   previews?: Map<string, string>;
   /** Adjusts a preview before it is served (one shot: adds the in-memory kit). */
@@ -58,6 +61,10 @@ function str(body: Record<string, unknown>, key: string, max = 2000): string {
 
 export function createRoutes(deps: RouteDeps) {
   const { rooms } = deps;
+  /** Host-only routes (the key check in readAs already proved who is asking). */
+  const host = (id: string, b: Record<string, unknown>) => {
+    if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can connect accounts");
+  };
   const heartbeatMs = deps.heartbeatMs ?? 15_000;
 
   const post: Record<string, Handler> = {
@@ -122,6 +129,21 @@ export function createRoutes(deps: RouteDeps) {
       res.writeHead(200, { "content-type": "audio/mpeg", "content-length": audio.length, "cache-control": "no-store" });
       res.end(audio);
     },
+    accounts: async (id, b, res) => {
+      host(id, b);
+      if (!deps.vault) throw new RoomError(501, "accounts not available");
+      const kind = b.kind as AccountKind;
+      if (!KINDS.includes(kind)) throw new RoomError(400, "kind must be vercel, github or anthropic");
+      if (b.remove === true) { deps.vault.disconnect(id, kind); return send(res, 204); }
+      return deps.vault.connect(id, kind, str(b, "token", 600));
+    },
+    appkeys: (id, b, res) => {
+      host(id, b);
+      if (!deps.vault) throw new RoomError(501, "accounts not available");
+      if (b.remove === true) { deps.vault.removeAppKey(id, str(b, "name", 64)); return send(res, 204); }
+      return deps.vault.addAppKey(id, { name: str(b, "name", 64), host: str(b, "host", 300),
+        header: typeof b.header === "string" ? b.header : undefined, value: str(b, "value", 2000) });
+    },
     vote: (id, b, _res, proposalId) => {
       if (b.vote !== "approve" && b.vote !== "reject") throw new RoomError(400, "vote must be approve or reject");
       return rooms.vote(id, proposalId, str(b, "participantId"), b.vote);
@@ -170,7 +192,9 @@ export function createRoutes(deps: RouteDeps) {
       if (path === "/api/rooms" && req.method === "POST") {
         const b = await readJson(req);
         const title = typeof b.title === "string" ? b.title.slice(0, 80) : undefined;
-        return send(res, 201, { roomId: rooms.createRoom(title).id });
+        const created = rooms.createRoom(title);
+        if (deps.vault) rooms.setAccounts(created.id, deps.vault.view(created.id));
+        return send(res, 201, { roomId: created.id });
       }
       const pm = /^\/api\/rooms\/([^/]+)\/build\/preview$/.exec(path);
       if (pm && req.method === "GET") {

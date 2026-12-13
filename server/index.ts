@@ -16,6 +16,7 @@ import { createDataRoutes } from "./backends/routes.ts";
 import { injectKit, MEMORY_KIT } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
+import { createVault } from "./accounts.ts";
 import { createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -60,8 +61,15 @@ const steerByVoice = (inner: Coordinator): Coordinator => ({
 if (process.env.OVERHEAR_AGENTS !== "off") {
   rooms.setCoordinator(steerByVoice(gateCoordinator(createCoordinator(rooms, run), replay.isReplaying)));
 }
+// Bring your own accounts (#52): the room's tokens are used instead of the server owner's when connected.
+let githubDefault = false;
+const vault = createVault({
+  publish: (roomId, a) => { if (rooms.get(roomId)) rooms.setAccounts(roomId, a); },
+  defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: process.env.OVERHEAR_AGENTS !== "off" }),
+});
 export const deps: RouteDeps = {
   rooms,
+  vault,
   build,
   steer,
   speak: createTts(),
@@ -74,6 +82,7 @@ export const deps: RouteDeps = {
 };
 // "Save to GitHub" uses the signed-in gh CLI: on with OVERHEAR_GITHUB=1, off with 0, else on if `gh auth status` passes.
 void githubEnabled(process.env).then((on) => {
+  githubDefault = on;
   if (on) deps.saveRepo = createRepoSave(rooms, built, createGithubSaver());
 });
 const routes = createRoutes(deps);

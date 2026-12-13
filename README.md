@@ -2,7 +2,7 @@
 <p align="center"><b>The hackathon helper that listens.</b> Talk through your idea; agents take the notes and draw the mockup while you speak.</p>
 <p align="center">
   <a href="https://github.com/PersiaF04/overhear/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/PersiaF04/overhear/actions/workflows/ci.yml/badge.svg"></a>
-  <img alt="kind: hack" src="https://img.shields.io/badge/kind-hack-orange">
+  <img alt="kind: product" src="https://img.shields.io/badge/kind-product-blue">
   <a href="https://orchestra.stacksquare.ai"><img alt="event: Orchestra" src="https://img.shields.io/badge/event-Orchestra%20London%202026-blue"></a>
   <img alt="React 19" src="https://img.shields.io/badge/React-19-61dafb">
   <img alt="Node 22" src="https://img.shields.io/badge/Node-22-339933">
@@ -70,4 +70,4 @@ flowchart LR
 ```
 </details>
 
-Built for the [Orchestra hackathon](https://orchestra.stacksquare.ai) by Stacksquare. See [BRIEF.md](BRIEF.md) and [docs/decisions.md](docs/decisions.md).
+Started at the [Orchestra hackathon](https://orchestra.stacksquare.ai) by Stacksquare (12 Dec 2026); now a product. See [BRIEF.md](BRIEF.md) and [docs/decisions.md](docs/decisions.md).

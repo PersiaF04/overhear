@@ -67,3 +67,16 @@ test("deleting the account unlinks you: you stay in the room as a guest with you
   assert.equal(again.userId, undefined, "a deleted account's cookie counts as a guest");
   assert.notEqual(again.id, me.id);
 });
+
+test("after a new session secret, rejoining or my key registers the new key, so it acts as you again", async (t) => {
+  const { rooms, ana, cookie, roomId, post } = await serve(t);
+  const me = await json<Joined>(await post(`/api/rooms/${roomId}/join`, { name: "Ana" }, { cookie }));
+  const rotated = createSessions("z".repeat(32));
+  const again = rooms.join(roomId, "Ana", undefined, { id: ana.id, key: (pid) => rotated.joinKey(roomId, pid, ana.id) });
+  assert.equal(again.id, me.id);
+  const k = rooms.keyOf(me.id)!;
+  assert.notEqual(k, me.key);
+  assert.ok(rooms.keyMatches(me.id, k));
+  assert.deepEqual(rooms.keyFor(roomId, ana.id, (pid) => rotated.joinKey(roomId, pid, ana.id)), { participantId: me.id, key: k });
+  assert.equal(rooms.keyFor(roomId, "someone-else", () => "x"), undefined);
+});

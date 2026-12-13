@@ -65,8 +65,10 @@ class SpeakerBankTest(unittest.TestCase):
                              bank, RATE)
         self.assertEqual(lines, [("voice_2", "Mm."), ("voice_1", "As I said.")])
 
-    def test_without_a_bank_chunk_numbers_pass_through(self):
-        self.assertEqual(stable_lines(*chunk([("speaker_1", ALICE, "Hi.", 1)]), None, RATE), [("speaker_1", "Hi.")])
+    def test_without_a_bank_lines_go_to_the_shared_mic_not_a_reused_chunk_number(self):  # Devin Review #183
+        # speaker_0 is Alice in one chunk and Bob in the next: neither may land on the other's participant.
+        self.assertEqual(stable_lines(*chunk([("speaker_0", ALICE, "Hi.", 1)]), None, RATE), [("mic", "Hi.")])
+        self.assertEqual(stable_lines(*chunk([("speaker_0", BOB, "Yo.", 1)]), None, RATE), [("mic", "Yo.")])
 
     def test_forget_drops_every_embedding_and_new_voices_get_new_ids(self):  # #163
         bank = SpeakerBank(FakeEmbedder(), threshold=0.75)
@@ -83,7 +85,7 @@ class MatchingTest(unittest.TestCase):  # #163: no embeddings unless the host tu
         self.assertIsNone(m.bank_for(False))
         self.assertEqual(loads, [])
         self.assertEqual(stable_lines(*chunk([("speaker_0", ALICE, "Hi.", 2)]), m.bank_for(False), RATE),
-                         [("speaker_0", "Hi.")])
+                         [("mic", "Hi.")])
 
     def test_turning_it_off_and_ending_drop_the_bank(self):
         m = Matching(lambda: SpeakerBank(FakeEmbedder(), threshold=0.75))

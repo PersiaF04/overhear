@@ -22,7 +22,7 @@ The server runs as the non-root `node` user (the container starts as root only t
 | `OVERHEAR_AGENT_MODEL_ID` | no | Model for the listening agents' short turns (25 s each); default `claude-sonnet-5-5`. |
 | `OVERHEAR_MODEL_EFFORT` | no | `low`, `medium` (default where the model takes it), `high`, `xhigh` or `max`. Lower is faster. |
 | `OVERHEAR_MAX_CLAUDE` | no | Model calls at once (default 1). API calls are light, so 3-4 is fine hosted. |
-| `OVERHEAR_CREATE_TOKEN` | yes, on a public address | Starting a room needs this secret in the `x-overhear-create-token` header; without it the server answers 403. Open the site once as `/?create=<token>` and that browser keeps it (for this address only) and sends it when you press Start a room. Joining a room by its link stays open. |
+| `OVERHEAR_CREATE_TOKEN` | yes, on a public address | Starting a room needs this secret in the `x-overhear-create-token` header; without it the server answers 403. Open the site once as `/?create=<token>` (URL-encode the token, e.g. `+` as `%2B`; or use a token of letters and digits, `openssl rand -hex 24`) and that browser keeps it (for this address only) and sends it when you press Start a room. Joining a room by its link stays open. |
 | `OVERHEAR_MAX_RUNS_PER_DAY` | yes, on a public address | Model calls per UTC day on the server's own key, across all rooms. Unset: no daily cap; `0`: none at all (rooms need their own key); anything not a whole number stops the server at start. A refused run isn't charged to the room. Rooms on their own key don't count. Resets on restart. |
 | `PUBLIC_URL` | yes | The public https address; built apps and QR codes link to it. |
 | `PORT` | no | Defaults to 8787. Most hosts set it for you. |

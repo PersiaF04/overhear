@@ -4,7 +4,7 @@ import { isDirective } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
 import { debouncedSaver, restored, type RoomStore } from "./persist/rooms.ts";
-import { claim, owner, silenced } from "./speakers.ts";
+import { claim, owner, setMatching, silenced } from "./speakers.ts";
 
 export const PALETTE = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
 const TRANSCRIPT_LIMIT = 300;
@@ -96,8 +96,8 @@ export function createRooms(opts: RoomsOptions = {}) {
   function join(roomId: string, name: string, kind?: Participant["kind"], user?: { id: string; key: (participantId: string) => string }): Participant {
     const room = must(roomId);
     if (kind === "shared-mic-speaker") user = undefined; // a voice the shared mic heard is nobody's account
-    const again = user && room.participants.find((x) => x.userId === user.id);
-    if (again) { issued.set(again.id, user!.key(again.id)); return again; }
+    const again = user && keyFor(roomId, user.id, user.key);
+    if (again) return member(room, again.participantId);
     const p: Participant = {
       id: id("item"), name, color: PALETTE[room.participants.length % PALETTE.length], listening: false, muted: false, joinedAt: now(),
       ...kind && { kind }, ...user && { userId: user.id },
@@ -111,6 +111,17 @@ export function createRooms(opts: RoomsOptions = {}) {
     return p;
   }
 
+  /** #94: the signed-in user's participant in a room and their derived key, registered again in case it changed
+   * (a new session secret, or lost key hashes): otherwise the key handed out could never act (Devin Review, #184). */
+  function keyFor(roomId: string, userId: string, key: (participantId: string) => string): { participantId: string; key: string } | undefined {
+    const room = rooms.get(roomId), p = room?.participants.find((x) => x.userId === userId);
+    if (!room || !p) return undefined;
+    const k = key(p.id);
+    issued.set(p.id, k);
+    if (!keyMatches(p.id, k)) { hashes.set(p.id, sha(k)); saver?.schedule(room); }
+    return { participantId: p.id, key: k };
+  }
+
   /** The secret this participant got at join (never in RoomState, which every browser sees). Memory only, for the join reply. */
   const issued = new Map<string, string>();
   function keyOf(participantId: string): string | undefined { return issued.get(participantId); }
@@ -120,9 +131,20 @@ export function createRooms(opts: RoomsOptions = {}) {
     return !!want && !!key && timingSafeEqual(want, sha(key));
   }
 
-  function setListening(roomId: string, participantId: string, listening: boolean): void {
+  /** #189: one signed-in person on two devices is one participant, so listening is tracked per device (memory only). */
+  const devices = new Map<string, Set<string>>();
+  /** With a deviceId, only that device starts or stops, and the person listens while any device does.
+   * Without one (older clients), the flag is set outright, as before #189. */
+  function setListening(roomId: string, participantId: string, listening: boolean, deviceId?: string): void {
     const room = must(roomId);
-    member(room, participantId).listening = listening;
+    const p = member(room, participantId);
+    const key = `${roomId}/${participantId}`;
+    const set = devices.get(key) ?? new Set<string>();
+    if (deviceId === undefined) set.clear();
+    else if (listening) set.add(deviceId);
+    else set.delete(deviceId);
+    if (set.size) devices.set(key, set); else devices.delete(key);
+    p.listening = deviceId === undefined ? listening : set.size > 0;
     settle(room);
     changed(room);
   }
@@ -269,13 +291,20 @@ export function createRooms(opts: RoomsOptions = {}) {
   }
 
   /** "That's me" on a shared-mic speaker, or with remove its undo (#104, server/speakers.ts). */
-  function claimSpeaker(roomId: string, participantId: string, speakerId: string, remove = false): Participant {
+  function claimSpeaker(roomId: string, participantId: string, speakerId: string, remove = false, voiceConsent = false): Participant {
     const room = must(roomId);
     const speaker = room.participants.find((x) => x.id === speakerId);
     if (!speaker) throw new RoomError(404, "speaker not found");
-    const p = claim(room, member(room, participantId), speaker, remove);
+    const p = claim(room, member(room, participantId), speaker, remove, voiceConsent, now());
     changed(room);
     return p;
+  }
+
+  /** #163: the host's voice matching switch (server/speakers.ts). */
+  function setVoiceMatching(roomId: string, participantId: string, on: boolean): void {
+    const room = must(roomId);
+    setMatching(room, member(room, participantId), on);
+    changed(room);
   }
 
   /** #121: remembers where a note was exported, so it is never exported twice. */
@@ -342,7 +371,8 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
+    setVoiceMatching,
+    createRoom, join, claimSpeaker, keyOf, keyFor, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */

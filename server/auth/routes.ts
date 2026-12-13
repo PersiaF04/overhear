@@ -10,6 +10,8 @@ export interface AuthRooms {
   get(roomId: string): RoomState | undefined;
   /** Drops userId from every participant linked to this user (they stay in the room as a guest). */
   unlinkUser?(userId: string): void;
+  /** This user's participant in the room with their key, (re)registered so it works; undefined if they never joined signed in. */
+  keyFor?(roomId: string, userId: string, key: (participantId: string) => string): { participantId: string; key: string } | undefined;
 }
 export interface Auth { sessions: Sessions; users: Users; oauth: OAuth }
 
@@ -93,9 +95,10 @@ export function createAuthRoutes(auth: Auth | undefined, rooms: AuthRooms, publi
     if (path === "/api/me/rooms" && req.method === "GET") return send(res, 200, { rooms: mine(uid) });
     const km = /^\/api\/me\/rooms\/([^/]+)\/key$/.exec(path);
     if (km && post) {
+      const derive = (pid: string) => auth.sessions.joinKey(km[1], pid, uid);
       const p = rooms.get(km[1])?.participants.find((x) => x.userId === uid);
-      if (!p) return send(res, 404, { error: "you haven't joined that room signed in" });
-      return send(res, 200, { participantId: p.id, key: auth.sessions.joinKey(km[1], p.id, uid) });
+      const out = rooms.keyFor ? rooms.keyFor(km[1], uid, derive) : p && { participantId: p.id, key: derive(p.id) };
+      return out ? send(res, 200, out) : send(res, 404, { error: "you haven't joined that room signed in" });
     }
     send(res, 404, { error: "not found" });
   }

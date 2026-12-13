@@ -9,6 +9,10 @@ export interface Participant {
   name: string;
   /** CSS colour used for their transcript lines and cursor. */
   color: string;
+  /** #104: "shared-mic-speaker" = a voice voice/shared_mic.py heard ("Speaker N"); absent = a person. */
+  kind?: "person" | "shared-mic-speaker";
+  /** #104: on a shared-mic speaker, the person who said "That's me": its lines are theirs (docs/shared-mic.md). */
+  claimedBy?: ParticipantId;
   listening: boolean;
   /** Muted voices stay in the transcript, but the agents ignore everything they say. */
   muted: boolean;
@@ -26,6 +30,8 @@ export interface Utterance {
   directive: boolean;
   /** True while the speaker is muted: shown greyed, never seen by the agents. */
   ignored: boolean;
+  /** #104: the shared-mic speaker that heard it, when the line was moved to the person who claimed that voice. */
+  voiceId?: ParticipantId;
 }
 
 /** flag: the team disagrees, talks past each other or sounds unsure; names both sides and a next step. */
@@ -300,7 +306,7 @@ export const API = {
   createRoom: "/api/rooms",
   /** GET -> RoomState */
   room: (roomId: string) => `/api/rooms/${roomId}`,
-  /** POST { name } -> Participant. The first to join is the host. */
+  /** POST { name, kind? } -> Participant. The first to join is the host. kind: see Participant.kind (#104). */
   join: (roomId: string) => `/api/rooms/${roomId}/join`,
   /** POST { participantId, listening } -> 204 */
   listening: (roomId: string) => `/api/rooms/${roomId}/listening`,
@@ -337,6 +343,10 @@ export const API = {
    * One GitHub issue per todo (all todos when todoIds is absent), with the room's GitHub connection; a todo already
    * exported is not created again. 400 "Connect GitHub in Accounts first" without one; 502 { error } if GitHub refuses. */
   exportGithubIssues: (roomId: string) => `/api/rooms/${roomId}/export/github-issues`,
+  /** POST { participantId } -> 200 Participant (the speaker, with claimedBy): "That's me" on a shared-mic speaker (#104).
+   * Its past lines and every later one become the claimer's. 400 if either side is the wrong kind; 409 if someone else
+   * has claimed it. POST { participantId, remove: true } -> 204 (the claimer or the host) gives the lines back. */
+  claimSpeaker: (roomId: string, speakerId: string) => `/api/rooms/${roomId}/speakers/${speakerId}/claim`,
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,
 } as const;

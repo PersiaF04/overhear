@@ -9,6 +9,7 @@ import { ApprovalsPanel } from "./features/approvals/ApprovalsPanel.tsx";
 import { NotesPanel } from "./features/notes/NotesPanel.tsx";
 import { BuildPanel } from "./features/build/BuildPanel.tsx";
 import { SpokenToggle } from "./features/voice/SpokenToggle.tsx";
+import { useSpeech } from "./features/transcript/useSpeech.ts";
 import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 import { ResearchPopup } from "./features/research/ResearchPopup.tsx";
 import { LiveApp } from "./features/app/LiveApp.tsx";
@@ -130,9 +131,12 @@ function useNarrow() {
 
 type Tab = "talk" | "canvas" | "approve" | "notes";
 
-/** Phones: the top bar scrolls sideways and one panel shows at a time, picked from a bottom tab bar. */
+/** Phones: the top bar scrolls sideways and one panel shows at a time, picked from a bottom tab bar.
+ * #203: the mic session lives here, not in Talk — leaving Talk must not stop it, so a Listening
+ * strip with a Stop button sits above the tabs whenever it's on and Talk isn't showing. */
 function PhoneRoom(props: Parameters<typeof TopBar>[0]) {
   const [tab, setTab] = useState<Tab>("talk");
+  const speech = useSpeech(props.room.id, props.me?.id ?? null);
   const pending = props.room.proposals.filter((p) => p.status === "pending").length;
   const tabs: [Tab, string][] = [["talk", "Talk"], ["canvas", "Canvas"], ["approve", pending ? `Approve (${pending})` : "Approve"], ["notes", "Notes"]];
   return (
@@ -142,13 +146,20 @@ function PhoneRoom(props: Parameters<typeof TopBar>[0]) {
         {tab === "talk" && (
           <>
             <div className="sticky top-0 z-30 border-b border-line bg-panel px-3 py-1.5"><AgentsStrip {...props} /></div>
-            <TranscriptRail {...props} />
+            <TranscriptRail {...props} speech={speech} />
           </>
         )}
         {tab === "canvas" && <div className="relative h-full"><CanvasArea {...props} /><SpokenToggle {...props} /></div>}
         {tab === "approve" && <><div className="border-b border-line"><BuildPanel {...props} /></div><ApprovalsPanel {...props} /></>}
         {tab === "notes" && <NotesPanel {...props} />}
       </div>
+      {speech.listening && tab !== "talk" && (
+        <div className="flex shrink-0 items-center gap-2 border-t border-line bg-panel px-3 py-2" role="status">
+          <span className="size-2 rounded-full bg-air motion-safe:animate-pulse" aria-hidden />
+          <span className="min-w-0 flex-1 truncate text-sm">Listening{speech.interim ? ` — ${speech.interim}` : ""}</span>
+          <button className="rounded-md border border-line px-3 py-1 text-sm hover:bg-ground" onClick={speech.stop}>Stop</button>
+        </div>
+      )}
       <nav className="grid shrink-0 grid-cols-4 border-t border-line bg-panel pb-[env(safe-area-inset-bottom)]" aria-label="Panels">
         {tabs.map(([id, label]) => (
           <button key={id} onClick={() => setTab(id)} aria-current={tab === id ? "page" : undefined}

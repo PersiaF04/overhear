@@ -22,6 +22,10 @@ export interface RunInput {
   onText?: (soFar: string) => void;
   /** Aborting stops the call; it rejects with "aborted". */
   signal?: AbortSignal;
+  /** The room this call works for, so it can use that room's own AI account (#52). */
+  roomId?: string;
+  /** Extra environment for the model process (e.g. a room's ANTHROPIC_API_KEY). Never logged. */
+  env?: Record<string, string>;
 }
 export type RunModel = (input: RunInput) => Promise<string>;
 

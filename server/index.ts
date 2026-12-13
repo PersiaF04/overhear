@@ -26,7 +26,11 @@ const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_C
 export const rooms = createRooms();
 const replay = createReplay(rooms);
 // One shared limiter: a build waits for agent turns instead of spawning another claude process.
-const run = limitConcurrency(runClaude, maxClaude());
+// A room that connected an Anthropic key runs on it (#52); the server's own claude login otherwise.
+const run = limitConcurrency((input) => {
+  const key = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
+  return runClaude(key ? { ...input, env: { ANTHROPIC_API_KEY: key } } : input);
+}, maxClaude());
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = new Map<string, string>();
 const built = new Map<string, string>();

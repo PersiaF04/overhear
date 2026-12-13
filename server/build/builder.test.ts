@@ -85,3 +85,12 @@ test("builder: versionUrl gives each version its own link", async () => {
   await createBuilder({ rooms, run: async () => "<html>a</html>", deploy: async () => "https://x/apps/R/", versionUrl: (_r, n, u) => `${u}v/${n}/` })(roomId);
   assert.equal(rooms.get(roomId)!.build.versions![0].url, "https://x/apps/R/v/1/");
 });
+
+test("builds tell the model which room they work for (#52: so it can use the room's own AI key)", async () => {
+  const rooms = createRooms(); const r = rooms.createRoom("K"); rooms.join(r.id, "Ana");
+  const seen: (string | undefined)[] = [];
+  const build = createBuilder({ rooms, run: async (i) => { seen.push(i.roomId); return "<html><head></head><body>ok</body></html>"; },
+    deploy: async () => "https://x", built: new Map(), previews: new Map(), running: new Map(), jobs: new Map(), history: new Map() });
+  await build(r.id);
+  assert.deepEqual(seen, [r.id]);
+});

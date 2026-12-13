@@ -188,3 +188,10 @@ test("#93: a stale revision is rejected as overtaken; elements without ids get o
   assert.equal(stale.summary, "Overtaken by a newer version");
   assert.deepEqual([d1.version, room.canvas.map((e) => e.id)], [2, ["y"]]);
 });
+
+test("#93: a revision proposed against an outdated version is rejected on arrival", () => {
+  const { rooms, room, a } = setup();
+  rooms.vote(room.id, rooms.addProposal(room.id, { agentId: "sketcher", kind: "mockup", title: "H", summary: "", basedOn: [], notes: [], elements: [{ type: "rectangle", id: "h", x: 0, y: 0 }] }).id, a.id, "approve");
+  const p = rooms.addProposal(room.id, { agentId: "sketcher", kind: "mockup", title: "H2", summary: "", basedOn: [], notes: [], revises: "d1", before: [], elements: [{ type: "rectangle", id: "k", x: 0, y: 0 }] });
+  assert.deepEqual([p.status, p.summary, room.canvas.map((e) => e.id)], ["rejected", "Overtaken by a newer version", ["h"]]);
+});

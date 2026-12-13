@@ -102,3 +102,22 @@ test("steer: a change streams its preview live, and a newer change mid-edit take
   assert.deepEqual(b.versions!.map((v) => v.change), [undefined, "make it dark; bigger text"]);
   assert.deepEqual(b.changes!.map((c) => c.status), ["applied", "applied"]);
 });
+
+test("steer: a failed edit puts the preview back to the live page", async () => {
+  const t = setup(async () => "<html>v1</html>");
+  await t.build(t.id);
+  const before = t.rooms.get(t.id)!.build.previewRev ?? 0;
+  const previews = new Map<string, string>(); let clock = 0;
+  const steer = createSteer({
+    rooms: t.rooms, build: t.build, built: new Map([[t.id, "<html>v1</html>"]]), jobs: t.jobs, history: new Map([[t.id, ["<html>v1</html>"]]]),
+    previews, now: () => (clock += 2000), deploy: async () => "https://x/new",
+    run: async ({ onText }) => { onText?.("<!DOCTYPE html><html><script>let x ="); throw new Error("hit its length limit"); },
+  });
+  steer.change(t.id, t.host, "make it dark");
+  await t.jobs.get(t.id)?.catch(() => {});
+  const b = t.rooms.get(t.id)!.build;
+  assert.equal(previews.get(t.id), "<html>v1</html>");
+  assert.equal(b.status, "live");
+  assert.match(b.error!, /length limit/);
+  assert.equal(b.previewRev, before + 2); // one for the draft, one to reload the restored page
+});

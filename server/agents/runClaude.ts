@@ -26,14 +26,14 @@ export function parseStreamLine(line: string): { delta?: string; result?: string
 
 const quote = (a: string) => `"${a.replace(/"/g, '""')}"`;
 
-export const runClaude: RunModel = ({ system, prompt, timeoutMs, onText, signal, env }) =>
+export const runClaude: RunModel = ({ system, prompt, timeoutMs, onText, signal, apiKey }) =>
   new Promise((resolve, reject) => {
     const bin = process.env.OVERHEAR_CLAUDE_BIN ?? "claude";
     const shell = /\.cmd$/i.test(bin);
     if (signal?.aborted) return reject(new Error("aborted"));
     const args = claudeArgs(system, !!onText);
     const child = spawn(shell ? quote(bin) : bin, shell ? args.map(quote) : args, {
-      shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(env ? { env: { ...process.env, ...env } } : {}),
+      shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(apiKey ? { env: { ...process.env, ANTHROPIC_API_KEY: apiKey } } : {}),
     });
     let out = ""; let err = ""; let done = false;
     const finish = (fn: () => void) => { if (!done) { done = true; clearTimeout(timer); fn(); } };

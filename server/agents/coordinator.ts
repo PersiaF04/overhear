@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import type { AgentState, Utterance } from "../../src/shared/contract.ts";
 import type { Coordinator, RoomOps, RunModel } from "../ports.ts";
 import { AGENTS, type AgentDef, type AgentOutput, buildPrompt, parseOutput, routeDirective } from "./agents.ts";
-import { chooseOrigin, placeElements } from "./layout.ts";
+import { chooseOrigin, placeElements, topLeft } from "./layout.ts";
 
 export interface CoordinatorOptions { batchLines?: number; quietMs?: number; timeoutMs?: number; interruptMs?: number; drawMs?: number }
 
@@ -29,10 +29,10 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
 
   /** One call, plus one retry on an unusable reply unless a directive has made this run stale. */
   async function ask(a: AgentDef, prompt: string, current: () => boolean, roomId?: string): Promise<AgentOutput | null> {
-    const first = parseOutput(a, await run({ system: a.system, prompt, timeoutMs, roomId }));
+    const first = parseOutput(a, await run({ system: a.system, prompt, timeoutMs, roomId, purpose: "agent" }));
     if (first || !current()) return first;
     const retry = `${prompt}\n\nYour last reply was not valid JSON of the required shape. Reply with the JSON object only.`;
-    return parseOutput(a, await run({ system: a.system, prompt: retry, timeoutMs, roomId }));
+    return parseOutput(a, await run({ system: a.system, prompt: retry, timeoutMs, roomId, purpose: "agent" }));
   }
 
   // RunModel has no cancel, so an interrupted call is left to finish (bounded by timeoutMs) and ignored.
@@ -47,9 +47,11 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     const n = Math.min(40, room.transcript.filter((u) => !u.directive && !u.ignored).length);
     set(roomId, a, "thinking", `Reading the last ${n} lines`);
     try {
+      // #93: the drawings as the agent saw them; a revision of one that changed meanwhile is rejected as overtaken.
+      const seen = new Map((room.drawings ?? []).filter((d) => d.agentId === a.id).map((d) => [d.id, d.elementIds.slice()]));
       const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id)), current, roomId);
       if (!current()) return;
-      await apply(roomId, a, out, current);
+      await apply(roomId, a, out, current, seen);
     } catch {
       if (current()) set(roomId, a, "waiting", "Model unavailable");
     }
@@ -66,7 +68,7 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     return chooseOrigin(room.canvas.concat(others));
   }
 
-  async function apply(roomId: string, a: AgentDef, out: AgentOutput | null, current: () => boolean): Promise<void> {
+  async function apply(roomId: string, a: AgentDef, out: AgentOutput | null, current: () => boolean, seen = new Map<string, string[]>()): Promise<void> {
     if (out?.type === "notes") {
       const seen = new Set((rooms.get(roomId)?.notes ?? []).map((n) => n.text.toLowerCase()));
       const notes = out.notes.filter((n) => !seen.has(n.text.toLowerCase()) && seen.add(n.text.toLowerCase()))
@@ -78,9 +80,15 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
       set(roomId, a, "drawing", d.title);
       await new Promise((r) => setTimeout(r, drawMs)); // a beat of "drawing" before the card appears
       if (!current()) return;
-      const elements = placeElements(d.elements, freeOrigin(roomId, a.id), `${a.id}-${randomUUID().slice(0, 8)}`);
-      rooms.addProposal(roomId, { agentId: a.id, kind: d.kind, title: d.title, summary: d.summary, elements, notes: [], basedOn: d.basedOn });
-      set(roomId, a, "waiting", `Waiting for approval: ${d.title}`);
+      const canvas = rooms.get(roomId)?.canvas ?? [];
+      const seenIds = d.revises ? seen.get(d.revises) : undefined; // unknown or another agent's drawing: a new one
+      const before = seenIds?.map((id) => canvas.find((e) => e.id === id)).filter((e) => !!e);
+      const origin = before?.length ? topLeft(before) : freeOrigin(roomId, a.id);
+      const elements = placeElements(d.elements, origin, `${a.id}-${randomUUID().slice(0, 8)}`);
+      const revision = seenIds && before ? { revises: d.revises, before } : {};
+      const p = rooms.addProposal(roomId, { agentId: a.id, kind: d.kind, title: d.title, summary: d.summary, elements, notes: [], basedOn: d.basedOn, ...revision });
+      if (p.status === "pending") set(roomId, a, "waiting", `Waiting for approval: ${d.title}`);
+      else set(roomId, a, "idle", p.summary);
     } else set(roomId, a, "idle");
   }
 

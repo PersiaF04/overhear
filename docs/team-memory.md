@@ -14,9 +14,9 @@ Behind a small port, `server/memory/ports.ts` (`GraphStore`): `upsertNodes`, `up
 | Team | the server's team | — |
 | Room | a room | title, at |
 | Person | a signed-in participant (#94) | the Overhear user id only: no name, no email |
-| Repo | `RoomState.repo` once ready | fullName ("owner/name") |
-| Component | each `RepoMap` node | label, kind, path |
-| Decision, Todo, Idea | a room's notes of those kinds | text, at, room |
+| Repo | `RoomState.repo` once ready | fullName ("owner/name"), repo |
+| Component | each `RepoMap` node | label, kind, path, repo |
+| Decision, Todo, Idea | a room's notes of those kinds | text, at, room, roomTitle |
 | Drawing | an approved drawing (#93) | title, version, room |
 
 | Edge | From → to |

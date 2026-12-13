@@ -30,7 +30,7 @@ import { createJsonRoomStore } from "./persist/rooms.ts";
 import { appPages, loadAppFiles } from "./persist/apps.ts";
 import { startRetention, sweepOrphanData } from "./privacy.ts";
 import { createMemorySync } from "./memory/sync.ts";
-import { createInMemoryGraph } from "./memory/inMemory.ts";
+import { graphFromEnv } from "./memory/neo4j.ts";
 import { authFromEnv, createAuthRoutes, isAuthPath, signedIn } from "./auth/routes.ts";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -42,10 +42,10 @@ const persist = process.env.OVERHEAR_PERSIST !== "0" && !process.env.NODE_TEST_C
 // Team memory (#95, docs/team-memory.md): rooms write their notes, drawings and repo map through to the team's graph.
 // Only on a server that is one team's (OVERHEAR_TEAM set): every room on it shares what it decided with the others.
 const team = process.env.OVERHEAR_TEAM;
-const memory = team ? createMemorySync({ store: createInMemoryGraph(), team }) : undefined;
+const memory = team ? createMemorySync({ store: graphFromEnv(process.env), team }) : undefined;
 export const rooms = createRooms({ ...persist && { store: createJsonRoomStore("data/rooms") }, onChange: memory?.onChange,
-  // #119: a deleted room (by its host, or by the retention sweep) takes its built app and saved data with it.
-  beforeRemove: (roomId) => forget(roomId) });
+  // #119: a deleted room (by its host, or by the retention sweep) takes its built app, saved data and team memory with it.
+  beforeRemove: (roomId) => { forget(roomId); void memory?.forget(roomId); } });
 for (const id of rooms.ids()) memory?.onChange(rooms.get(id)!);
 const saved = persist ? loadAppFiles("data/apps") : undefined;
 // Failed builds, agent errors and crashes: scrubbed JSON log lines plus GET /api/health/errors (docs/errors.md).

@@ -26,6 +26,9 @@ externalSystems:
   - id: oauth
     name: GitHub and Google sign-in
     description: Optional OAuth (code + PKCE) so a person stays themselves across devices (#94)
+  - id: neo4j
+    name: Neo4j AuraDB
+    description: Team memory graph in the product (#95), only when OVERHEAR_NEO4J_* are set
 containers:
   - id: sharedmic
     name: Shared mic diarisation
@@ -67,6 +70,10 @@ containers:
     name: One-shot app data store
     technology: JSON files on the server (server/backends/store.ts)
     description: Data saved by one-shot apps survives restarts and redeploys
+  - id: teammemory
+    name: Team memory
+    technology: Node 22 (server/memory/*), GraphStore port; in memory by default
+    description: Decisions, todos and ideas linked to rooms and repo parts across the team's rooms (#95)
 relations:
   - { from: teammate, to: ui, description: Talks and approves, technology: browser }
   - { from: ui, to: webspeech, description: Transcribes own mic, technology: Web Speech API }
@@ -84,6 +91,9 @@ relations:
   - { from: ui, to: auth, description: Sign in, my rooms, my key, technology: HTTPS JSON + cookie }
   - { from: auth, to: oauth, description: Exchanges the code once; keeps no provider token, technology: HTTPS OAuth 2 }
   - { from: server, to: datastore, description: Reads and writes built-app data }
+  - { from: server, to: teammemory, description: Writes each room's notes, drawings and repo map through; removes a deleted room }
+  - { from: coordinator, to: teammemory, description: Reads what the team decided before about the repo's parts }
+  - { from: teammemory, to: neo4j, description: Stores the graph when configured, technology: Bolt (neo4j-driver) }
   - { from: appproxy, to: appapi, description: Calls with the room's key, technology: HTTPS }
 flows:
   - name: Talk to drawing

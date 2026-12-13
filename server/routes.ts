@@ -1,5 +1,6 @@
 // HTTP routes for every API entry in src/shared/contract.ts. JSON in, JSON out, SSE for state.
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { createHash, timingSafeEqual } from "node:crypto";
 import type { AccountKind, ExportedIssue, Participant, Recap, RoomState } from "../src/shared/contract.ts";
 import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
@@ -35,11 +36,17 @@ export interface RouteDeps {
   /** #92: reads and maps an existing GitHub repo for the room (server/repo/reader.ts). */
   repo?: { add(roomId: string, url: string): Promise<void>; remove(roomId: string): void };
   heartbeatMs?: number;
+  /** OVERHEAR_CREATE_TOKEN (docs/hosting.md): when set, starting a room needs it in the x-overhear-create-token header. */
+  createToken?: string;
   /** #121: the room's recap (server/recap/recap.ts). */
   recap?: (roomId: string) => Promise<Recap | undefined>;
   /** #121: todos to GitHub issues (server/recap/issues.ts). */
   exportIssues?: (roomId: string, repo: string, todoIds?: string[]) => Promise<ExportedIssue[]>;
 }
+
+const digest = (s: string) => createHash("sha256").update(s).digest();
+/** Constant-time compare of a header with a secret (hashing first makes the lengths equal). */
+const sameSecret = (got: unknown, want: string) => typeof got === "string" && timingSafeEqual(digest(got), digest(want));
 
 type Handler = (roomId: string, body: Record<string, unknown>, res: ServerResponse, extra: string) => unknown;
 
@@ -236,6 +243,9 @@ export function createRoutes(deps: RouteDeps) {
       const url = new URL(req.url ?? "/", "http://x");
       const path = url.pathname;
       if (path === "/api/rooms" && req.method === "POST") {
+        if (deps.createToken && !sameSecret(req.headers["x-overhear-create-token"], deps.createToken)) {
+          throw new RoomError(403, "Only this server's owner can start rooms here. Ask them for a room link.");
+        }
         const b = await readJson(req);
         const title = typeof b.title === "string" ? b.title.slice(0, 80) : undefined;
         const created = rooms.createRoom(title);

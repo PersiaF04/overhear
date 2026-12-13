@@ -54,12 +54,21 @@ class Room:
             raw = r.read()
             return json.loads(raw) if raw else None
 
+    def _consent(self, pid):
+        """#119: the person running the shared mic has asked the table; accept for each voice. 404 = server older than #119."""
+        try:
+            self._post("/consent", {"participantId": pid})
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+
     def participant(self, speaker_id):
         if speaker_id not in self.ids:
             name = speaker_name(speaker_id, self.names)
             joined = self._post("/join", {"name": name})
             self.ids[speaker_id] = joined["id"]
             self.keys[joined["id"]] = joined.get("key")
+            self._consent(joined["id"])
             self.names[speaker_id] = name
         return self.ids[speaker_id]
 

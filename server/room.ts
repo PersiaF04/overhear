@@ -1,5 +1,5 @@
 // In-memory room store. Every mutation bumps version and notifies SSE subscribers.
-import { randomUUID, randomInt } from "node:crypto";
+import { randomUUID, randomInt, randomBytes, timingSafeEqual } from "node:crypto";
 import { isDirective } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
@@ -78,8 +78,19 @@ export function createRooms(opts: RoomsOptions = {}) {
     };
     room.participants.push(p);
     if (!room.hostId) room.hostId = p.id;
+    keys.set(p.id, randomBytes(18).toString("base64url"));
     changed(room);
     return p;
+  }
+
+  /** The secret this participant got at join (never in RoomState, which every browser sees). */
+  const keys = new Map<string, string>();
+  function keyOf(participantId: string): string | undefined { return keys.get(participantId); }
+  function keyMatches(participantId: string, key: string | undefined): boolean {
+    const want = keys.get(participantId);
+    if (!want || !key) return false;
+    const a = Buffer.from(want), b = Buffer.from(key);
+    return a.length === b.length && timingSafeEqual(a, b);
   }
 
   function setListening(roomId: string, participantId: string, listening: boolean): void {
@@ -229,7 +240,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    createRoom, join, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, editNote,
+    createRoom, join, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, editNote,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
   };

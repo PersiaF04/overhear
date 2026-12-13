@@ -5,6 +5,12 @@ import type { AddressInfo } from "node:net";
 import { createRooms } from "./room.ts";
 import { createRoutes } from "./routes.ts";
 
+/** Sends the key a participant got at join, as the browser does (#54). */
+function keyed(rooms: ReturnType<typeof createRooms>, body: unknown): Record<string, string> {
+  const pid = (body as { participantId?: unknown } | null)?.participantId;
+  return { "content-type": "application/json", "x-overhear-key": (typeof pid === "string" && rooms.keyOf(pid)) || "" };
+}
+
 async function start() {
   const rooms = createRooms();
   const routes = createRoutes({ rooms });
@@ -12,7 +18,7 @@ async function start() {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
   const post = (path: string, body: unknown) =>
-    fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    fetch(base + path, { method: "POST", headers: keyed(rooms, body), body: JSON.stringify(body) });
   const stop = () => { server.closeAllConnections(); server.close(); };
   return { rooms, base, post, stop };
 }
@@ -91,7 +97,7 @@ test("routes: build is host only, 501 without a builder, 202 then 409 while runn
   const server = createServer((req, res) => void routes(req, res));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", body: JSON.stringify(body) });
+  const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: keyed(rooms, body), body: JSON.stringify(body) });
   try {
     const { roomId } = await (await post("/api/rooms", {})).json();
     const host = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
@@ -116,7 +122,7 @@ test("routes: save to GitHub is host only, 409 unless live or while saving, 202,
   const server = createServer((req, res) => void routes(req, res));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", body: JSON.stringify(body) });
+  const post = (path: string, body: unknown) => fetch(base + path, { method: "POST", headers: keyed(rooms, body), body: JSON.stringify(body) });
   try {
     const { roomId } = await (await post("/api/rooms", {})).json();
     const host = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
@@ -147,7 +153,7 @@ test("POST /tts: members only, 501 without a voice, mp3 with one", async () => {
   const srv = createServer(createRoutes({ rooms, get speak() { return speak; } }));
   await new Promise<void>((ok) => srv.listen(0, ok));
   const post = (body: unknown) => fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/rooms/${r.id}/tts`,
-    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    { method: "POST", headers: keyed(rooms, body), body: JSON.stringify(body) });
   try {
     assert.equal((await post({ participantId: "nobody", text: "hi" })).status, 403);
     assert.equal((await post({ participantId: me.id, text: "hi" })).status, 501);
@@ -180,7 +186,7 @@ test("POST /build/change, /build/change/:id, /build/undo reach the steer", async
   };
   const srv = createServer(createRoutes({ rooms, steer })); await new Promise<void>((ok) => srv.listen(0, ok));
   const post = (path: string, body: unknown) => fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/rooms/${r.id}/build/${path}`,
-    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    { method: "POST", headers: keyed(rooms, body), body: JSON.stringify(body) });
   try {
     assert.equal((await post("change", { participantId: "p", text: "dark" })).status, 201);
     assert.equal((await post("change/c1", { participantId: "p", decision: "apply" })).status, 202);
@@ -195,7 +201,7 @@ test("POST /notes/:id edits and removes notes, validating kind and priority", as
   rooms.addNotes(r.id, [{ id: "n1", kind: "idea", text: "x", at: 1 }]);
   const srv = createServer(createRoutes({ rooms })); await new Promise<void>((ok) => srv.listen(0, ok));
   const post = (body: unknown) => fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/api/rooms/${r.id}/notes/n1`,
-    { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    { method: "POST", headers: keyed(rooms, body), body: JSON.stringify(body) });
   try {
     assert.equal((await (await post({ participantId: me.id, priority: "high" })).json()).priority, "high");
     assert.equal((await post({ participantId: me.id, priority: "urgent" })).status, 400);
@@ -203,4 +209,21 @@ test("POST /notes/:id edits and removes notes, validating kind and priority", as
     assert.equal((await post({ participantId: me.id, remove: true })).status, 204);
     assert.equal((await post({ participantId: me.id, text: "y" })).status, 404);
   } finally { srv.close(); }
+});
+
+test("#54: acting as someone needs their join key; the public id alone is refused", async () => {
+  const { base, post, stop } = await start();
+  try {
+    const { roomId } = await (await post("/api/rooms", {})).json();
+    const host = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
+    assert.equal(typeof host.key, "string");
+    const state = await (await fetch(`${base}/api/rooms/${roomId}`)).json();
+    assert.equal(state.hostId, host.id);
+    assert.doesNotMatch(JSON.stringify(state), new RegExp(host.key));
+    const spoof = (headers: Record<string, string>) => fetch(`${base}/api/rooms/${roomId}/settings`,
+      { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ participantId: host.id, approvalMode: "everyone" }) });
+    assert.equal((await spoof({})).status, 403);
+    assert.equal((await spoof({ "x-overhear-key": "wrong" })).status, 403);
+    assert.equal((await spoof({ "x-overhear-key": host.key })).status, 204);
+  } finally { stop(); }
 });

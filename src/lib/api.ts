@@ -1,9 +1,16 @@
 // Typed helpers for every route in src/shared/contract.ts.
 import { API, type ApprovalMode, type BuildMode, type Note, type NoteKind, type Participant, type Proposal, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
 
+/** Headers for a POST in a room: the secret this browser got when it joined (#54). */
+export function authHeaders(url: string): Record<string, string> {
+  const room = /\/api\/rooms\/([^/]+)\//.exec(url)?.[1];
+  const key = room ? loadIdentity(decodeURIComponent(room))?.key : undefined;
+  return { "content-type": "application/json", ...(key ? { "x-overhear-key": key } : {}) };
+}
+
 async function call<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, body === undefined ? undefined : {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
+    method: "POST", headers: authHeaders(url), body: JSON.stringify(body),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
@@ -15,7 +22,7 @@ async function call<T>(url: string, body?: unknown): Promise<T> {
 export const api = {
   createRoom: (title?: string) => call<{ roomId: string }>(API.createRoom, { title }),
   room: (roomId: string) => call<RoomState>(API.room(roomId)),
-  join: (roomId: string, name: string) => call<Participant>(API.join(roomId), { name }),
+  join: (roomId: string, name: string) => call<Participant & { key?: string }>(API.join(roomId), { name }),
   listening: (roomId: string, participantId: string, listening: boolean) =>
     call<void>(API.listening(roomId), { participantId, listening }),
   utterance: (roomId: string, participantId: string, text: string) =>
@@ -48,7 +55,7 @@ export const api = {
   },
 };
 
-export interface Identity { participantId: string; name: string }
+export interface Identity { participantId: string; name: string; key?: string }
 const key = (roomId: string) => `overhear:${roomId}`;
 
 export function loadIdentity(roomId: string): Identity | null {
@@ -64,6 +71,6 @@ export const rememberName = (name: string) => localStorage.setItem("overhear:nam
 export async function joinRoom(roomId: string, name: string): Promise<string> {
   const p = await api.join(roomId, name);
   rememberName(p.name);
-  saveIdentity(roomId, { participantId: p.id, name: p.name });
+  saveIdentity(roomId, { participantId: p.id, name: p.name, key: p.key });
   return p.id;
 }

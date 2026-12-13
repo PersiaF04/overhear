@@ -31,12 +31,19 @@ class GroupLinesTest(unittest.TestCase):
 class FakeServer(BaseHTTPRequestHandler):
     calls = []
     keys = []
+    fail_consent = 0  # how many consent calls to refuse with 500
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         FakeServer.calls.append((self.path, body))
         FakeServer.keys.append(self.headers.get("x-overhear-key"))
         n = len(FakeServer.calls)
+        if self.path.endswith("/consent") and FakeServer.fail_consent:
+            FakeServer.fail_consent -= 1
+            self.send_response(500)
+            self.send_header("content-length", "0")
+            self.end_headers()
+            return
         out = {"id": f"p{n}", "key": f"k{n}", "name": body.get("name")} if self.path.endswith("/join") else {}
         data = json.dumps(out).encode()
         self.send_response(200)
@@ -68,6 +75,26 @@ class RoomTest(unittest.TestCase):
             ("/api/rooms/ABCDE/utterances", {"participantId": "p1", "text": "three"}),
         ])
         self.assertEqual(FakeServer.keys, [None, "k1", "k1", None, "k4", "k4", "k1"])
+
+    def test_failed_consent_is_retried_on_the_next_line_without_rejoining(self):
+        FakeServer.calls, FakeServer.keys, FakeServer.fail_consent = [], [], 1
+        srv = HTTPServer(("127.0.0.1", 0), FakeServer)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            room = Room(f"http://127.0.0.1:{srv.server_port}", "ABCDE")
+            room.post_lines([("speaker_0", "lost"), ("speaker_0", "kept"), ("speaker_1", "other")])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertEqual(FakeServer.calls, [
+            ("/api/rooms/ABCDE/join", {"name": "Speaker 1"}),
+            ("/api/rooms/ABCDE/consent", {"participantId": "p1"}),
+            ("/api/rooms/ABCDE/consent", {"participantId": "p1"}),
+            ("/api/rooms/ABCDE/utterances", {"participantId": "p1", "text": "kept"}),
+            ("/api/rooms/ABCDE/join", {"name": "Speaker 2"}),
+            ("/api/rooms/ABCDE/consent", {"participantId": "p5"}),
+            ("/api/rooms/ABCDE/utterances", {"participantId": "p5", "text": "other"}),
+        ])
 
 
 if __name__ == "__main__":

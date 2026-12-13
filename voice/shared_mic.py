@@ -44,6 +44,7 @@ class Room:
         self.names = {}  # speaker_id -> "Speaker N"
         self.ids = {}  # speaker_id -> participant id
         self.keys = {}  # participant id -> join key, sent with each of their lines (#54)
+        self.consented = set()  # participant ids whose consent went through (#119); others retry on their next line
 
     def _post(self, path, body):
         headers = {"content-type": "application/json"}
@@ -68,9 +69,12 @@ class Room:
             joined = self._post("/join", {"name": name})
             self.ids[speaker_id] = joined["id"]
             self.keys[joined["id"]] = joined.get("key")
-            self._consent(joined["id"])
             self.names[speaker_id] = name
-        return self.ids[speaker_id]
+        pid = self.ids[speaker_id]
+        if pid not in self.consented:
+            self._consent(pid)  # raises on failure, so this line is skipped and the next one tries again
+            self.consented.add(pid)
+        return pid
 
     def post_lines(self, lines):
         for spk, text in lines:

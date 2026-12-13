@@ -1,5 +1,5 @@
 // Typed helpers for every route in src/shared/contract.ts.
-import { API, type ApprovalMode, type BuildMode, type Note, type NoteKind, type Participant, type Proposal, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
+import { API, type AccountKind, type AppKey, type ApprovalMode, type BuildMode, type ConnectedAccount, type Note, type NoteKind, type Participant, type Proposal, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
 
 /** Headers for a POST in a room: the secret this browser got when it joined (#54). */
 export function authHeaders(url: string): Record<string, string> {
@@ -41,6 +41,15 @@ export const api = {
     call<Note | void>(`/api/rooms/${roomId}/notes/${noteId}`, { participantId, ...patch }),
   build: (roomId: string, participantId: string, mode: BuildMode = "page") => call<void>(API.build(roomId), { participantId, mode }),
   saveRepo: (roomId: string, participantId: string) => call<void>(API.saveRepo(roomId), { participantId }),
+  // docs/accounts.md: host connects a service token (400 {error} in plain words when wrong) or disconnects it (204).
+  connectAccount: (roomId: string, participantId: string, kind: AccountKind, token: string) =>
+    call<ConnectedAccount>(API.accounts(roomId), { participantId, kind, token }),
+  disconnectAccount: (roomId: string, participantId: string, kind: AccountKind) =>
+    call<void>(API.accounts(roomId), { participantId, kind, remove: true }),
+  addAppKey: (roomId: string, participantId: string, key: { name: string; host: string; value: string; header?: string }) =>
+    call<AppKey>(API.appKeys(roomId), { participantId, ...key }),
+  removeAppKey: (roomId: string, participantId: string, name: string) =>
+    call<void>(API.appKeys(roomId), { participantId, name, remove: true }),
   // docs/build-steering.md: steer a running or live build.
   buildChange: (roomId: string, participantId: string, text: string) =>
     call<void>(`/api/rooms/${roomId}/build/change`, { participantId, text }),

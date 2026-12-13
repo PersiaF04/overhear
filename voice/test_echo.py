@@ -10,7 +10,9 @@ from shared_mic import Room
 NOW = 1_000_000
 STATE = {
     "agents": [{"id": "a1", "name": "Sketcher", "state": "idle"}],
-    "proposals": [{"agentId": "a1", "kind": "diagram", "title": "Login flow"}],
+    "proposals": [{"agentId": "a1", "kind": "diagram", "title": "Login flow", "status": "pending", "createdAt": NOW},
+                  {"agentId": "a1", "kind": "diagram", "title": "Old map", "status": "pending", "createdAt": 0},
+                  {"agentId": "a1", "kind": "chart", "title": "Sales chart", "status": "approved", "createdAt": 0}],
     "notes": [{"kind": "flag", "text": "Two people want different databases.", "at": NOW - 5_000}],
     "transcript": [
         {"speakerId": "r1", "text": "Research: Pinecone - free tier - pinecone.io", "at": NOW - 10_000},
@@ -29,12 +31,19 @@ class EchoTest(unittest.TestCase):
         self.assertTrue(is_echo("Heads up, two people want different databases.", self.spoken))
         self.assertTrue(is_echo("research pinecone free tier pinecone io", self.spoken))
         self.assertTrue(is_echo("approve it on screen", self.spoken))  # chunk cut mid-sentence
+        self.assertTrue(is_echo("Approved.", self.spoken))  # group_lines splits at sentence ends
+        self.assertTrue(is_echo("Sales chart is on the canvas.", self.spoken))
 
     def test_people_and_old_lines_are_not_echoes(self):
         self.assertFalse(is_echo("I think the login flow needs a reset step.", self.spoken))
         self.assertFalse(is_echo("An old line from ten minutes ago about pricing.", self.spoken))
         self.assertFalse(is_echo("Let's use Postgres for everything here.", self.spoken))  # our own speaker
         self.assertFalse(is_echo("...", self.spoken))
+        self.assertFalse(is_echo("Our build failed.", self.spoken))  # no build in this room
+        old = {"proposals": [p for p in STATE["proposals"] if p["title"] == "Old map"]}
+        self.assertFalse(is_echo("The helper has a diagram ready: Old map.", spoken_texts(old, NOW)))  # said long ago
+        self.assertFalse(is_echo("Yes.", spoken_texts({"transcript": [
+            {"speakerId": "r1", "text": "Yes. Pinecone has a free tier.", "at": NOW}]}, NOW)))
 
 
 class FakeRoom(BaseHTTPRequestHandler):

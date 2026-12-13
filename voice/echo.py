@@ -12,7 +12,7 @@ import re
 
 WINDOW_MS = 60_000
 RATIO = 0.8
-FIXED = ["Your app is live. Scan the code to try it.", "The build failed."]
+BUILD = {"live": "Your app is live. Scan the code to try it.", "failed": "The build failed."}
 
 
 def _norm(text):
@@ -20,19 +20,27 @@ def _norm(text):
 
 
 def spoken_texts(state, now_ms, own_ids=(), window_ms=WINDOW_MS):
-    """What Overhear (or anyone else in the room) may have said out loud recently, from GET /api/rooms/:id."""
+    """What Overhear (or anyone else in the room) may have said out loud recently, from GET /api/rooms/:id.
+    Spoken-mode lines also yield their sentences, as group_lines splits a heard line at sentence ends."""
     recent = lambda at: now_ms - (at or 0) <= window_ms  # noqa: E731
-    agents = {a.get("id"): a.get("name") for a in state.get("agents", [])}
-    out = list(FIXED)
-    out += [u["text"] for u in state.get("transcript", []) if u.get("speakerId") not in own_ids and recent(u.get("at"))]
+    agents = state.get("agents", [])
+    names = {a.get("id"): a.get("name") for a in agents}
+    out = [BUILD.get((state.get("build") or {}).get("status"), "")]
     for p in state.get("proposals", []):
-        who = agents.get(p.get("agentId")) or "The helper"
-        out.append(f"{who} has a {p.get('kind')} ready: {p.get('title')}. Approve it on screen.")
-        out.append(f"Approved. {p.get('title')} is on the canvas.")
+        if p.get("status") == "pending" and recent(p.get("createdAt")):
+            who = names.get(p.get("agentId")) or "The helper"
+            out.append(f"{who} has a {p.get('kind')} ready: {p.get('title')}. Approve it on screen.")
+        if p.get("status") == "approved":  # no approval time in the state, so any approved one
+            out.append(f"Approved. {p.get('title')} is on the canvas.")
     out += [f"Heads up. {n['text']}" for n in state.get("notes", []) if n.get("kind") == "flag" and recent(n.get("at"))]
-    out += [f"Got it, {a.get('name')} is changing course." for a in state.get("agents", [])
-            if a.get("state") == "interrupted"]
-    return [_norm(t) for t in out if t]
+    # The agent is back to work a second after "interrupted", so go by its last update instead.
+    out += [f"Got it, {a.get('name')} is changing course." for a in agents
+            if a.get("state") == "interrupted" or recent(a.get("updatedAt"))]
+    lines = [t for t in out if t]
+    lines += [part for t in lines for part in re.split(r"(?<=[.?!])\s+", t) if part != t]
+    lines += [u["text"] for u in state.get("transcript", [])
+              if u.get("speakerId") not in own_ids and recent(u.get("at"))]
+    return [n for n in (_norm(t) for t in lines) if n]
 
 
 def is_echo(text, spoken, ratio=RATIO):

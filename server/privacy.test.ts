@@ -2,7 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createRooms } from "./room.ts";
+import { createJsonRoomStore } from "./persist/rooms.ts";
 import { createRoutes } from "./routes.ts";
 import { serverRetentionDays, startRetention, sweepExpired, sweepOrphanData } from "./privacy.ts";
 import { json, type Joined } from "./testing.ts";
@@ -168,4 +172,38 @@ test("a room that can't be deleted doesn't stop the sweep for the others", () =>
   const err = console.error; console.error = () => {};
   try { assert.deepEqual(sweepExpired(rooms, () => t), [other.id]); } finally { console.error = err; }
   assert.ok(rooms.get(stuck.id));
+});
+
+test("deleting a saved room leaves no data/rooms files, even with a save pending", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overhear-del-"));
+  try {
+    const rooms = createRooms({ store: createJsonRoomStore(dir, () => {}), saveDelayMs: 60_000 });
+    const room = rooms.createRoom(), keep = rooms.createRoom();
+    const ana = rooms.join(room.id, "Ana"), anaKey = rooms.keyOf(ana.id);
+    rooms.flush();
+    assert.deepEqual(readdirSync(dir).filter((n) => n.startsWith(room.id)).sort(), [`${room.id}.json`, `${room.id}.keys.json`]);
+    rooms.addNotes(room.id, []); // a save is now pending
+    rooms.removeRoom(room.id);
+    rooms.flush();
+    assert.deepEqual(readdirSync(dir).filter((n) => n.startsWith(room.id)), []);
+    assert.ok(readdirSync(dir).includes(`${keep.id}.json`));
+    assert.equal(rooms.keyMatches(ana.id, anaKey), false);
+    assert.equal(createRooms({ store: createJsonRoomStore(dir, () => {}) }).get(room.id), undefined);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("the retention sweep leaves no data/rooms files for the rooms it deletes", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overhear-ret-"));
+  try {
+    let t = 0;
+    const rooms = createRooms({ store: createJsonRoomStore(dir, () => {}), saveDelayMs: 60_000, now: () => t });
+    const room = rooms.createRoom();
+    rooms.join(room.id, "Ana");
+    rooms.flush();
+    rooms.addNotes(room.id, []); // a save is pending when the sweep runs
+    t = (serverRetentionDays() + 1) * 86_400_000;
+    assert.deepEqual(sweepExpired(rooms, () => t), [room.id]);
+    rooms.flush();
+    assert.deepEqual(readdirSync(dir), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

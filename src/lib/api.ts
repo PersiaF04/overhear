@@ -52,9 +52,13 @@ export const api = {
   replay: (roomId: string, script = "demo") => call<void>(API.replay(roomId), { script }),
   mute: (roomId: string, participantId: string, targetId: string, muted: boolean) =>
     call<void>(API.mute(roomId), { participantId, targetId, muted }),
-  /** docs/shared-mic.md: "That's me" — claim a shared-mic voice, or give it back (remove). */
-  claimSpeaker: (roomId: string, participantId: string, speakerId: string, remove = false) =>
-    call<void>(API.claimSpeaker(roomId, speakerId), { participantId, ...(remove ? { remove: true } : {}) }),
+  /** docs/shared-mic.md: "That's me" — claim a shared-mic voice (voiceConsent is required, #163),
+   * or give it back (remove). 403 while voice matching is off; 409 when someone else claimed it. */
+  claimSpeaker: (roomId: string, participantId: string, speakerId: string, remove = false, voiceConsent = false) =>
+    call<void>(API.claimSpeaker(roomId, speakerId), { participantId, ...(remove ? { remove: true } : { voiceConsent }) }),
+  /** #163 (host only): let the shared mic match voices so people can claim them. Off also undoes every claim. */
+  setVoiceMatching: (roomId: string, participantId: string, on: boolean) =>
+    call<void>(API.voiceMatching(roomId), { participantId, on }),
   /** docs/room-control.md: any member edits, reprioritises or removes a note; 204 when removed. */
   updateNote: (roomId: string, participantId: string, noteId: string,
     patch: { text?: string; kind?: NoteKind; priority?: Note["priority"]; remove?: true }) =>

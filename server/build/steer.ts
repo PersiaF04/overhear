@@ -138,6 +138,7 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, p
       const versions = r.build.versions ?? [];
       if (r.build.status !== "live" || versions.length < 2 || pages.length < 2) throw new RoomError(409, "nothing to undo yet");
       const back = pages[pages.length - 2]; const to = versions[versions.length - 2].n;
+      if (!back) throw new RoomError(409, `version ${to} couldn't be loaded`); // its saved file was unreadable at startup
       const job = (jobs.get(roomId) ?? Promise.resolve()).catch(() => {}).then(async () => {
         rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: `Going back to version ${to}` });
         try {

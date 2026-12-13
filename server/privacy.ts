@@ -46,6 +46,7 @@ export function privacyActions(rooms: Rooms, who: (b: Body) => string, now: () =
       rooms.update(id, (room) => {
         room.transcript.splice(0);
         for (const p of room.proposals) p.basedOn = [];
+        room.build.brief = undefined; // the brief quotes what was said
       });
     },
   };

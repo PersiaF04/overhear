@@ -25,9 +25,10 @@ export interface RoomsOptions {
   coordinator?: Coordinator;
   now?: () => number;
   id?: (kind: "room" | "item") => string;
-  /** #119: called after a room is deleted, to remove what else it left (built apps, saved files).
+  /** #119: called just before a room is deleted, to remove what else it has (built apps, saved files).
+   * If it throws, the room stays so the delete can be tried again.
    * TODO(#94): once rooms persist (#115), removeRoom must also drop any pending debounced save and call RoomStore.remove(roomId). */
-  onRemoved?: (roomId: string) => void;
+  beforeRemove?: (roomId: string) => void;
 }
 
 export type Rooms = ReturnType<typeof createRooms>;
@@ -252,13 +253,13 @@ export function createRooms(opts: RoomsOptions = {}) {
   /** #119: deletes a room and its join keys; open streams are told it is gone. */
   function removeRoom(roomId: string): void {
     const room = must(roomId);
+    opts.beforeRemove?.(roomId);
     rooms.delete(roomId);
     for (const p of room.participants) keys.delete(p.id);
     const gone = [...goneSubs.get(roomId) ?? []];
     subs.delete(roomId);
     goneSubs.delete(roomId);
     for (const fn of gone) fn();
-    opts.onRemoved?.(roomId);
   }
 
   const ops: RoomOps = {
@@ -285,7 +286,9 @@ export function createRooms(opts: RoomsOptions = {}) {
       for (const old of room.proposals) {
         if (old.agentId === np.agentId && old.status === "pending") old.status = "superseded";
       }
-      const p: Proposal = { ...np, id: id("item"), status: "pending", votes: {}, createdAt: now() };
+      // #119: cite only lines still in the transcript (by id or text), so a wiped line can't come back on a card.
+      const said = new Set(room.transcript.flatMap((u) => [u.id, u.text]));
+      const p: Proposal = { ...np, basedOn: np.basedOn.filter((x) => said.has(x)), id: id("item"), status: "pending", votes: {}, createdAt: now() };
       room.proposals.push(p);
       const agent = room.agents.find((a) => a.id === np.agentId);
       if (agent) agent.log = [...agent.log ?? [], { at: now(), text: `Drew "${np.title}": waiting for approval` }].slice(-AGENT_LOG);

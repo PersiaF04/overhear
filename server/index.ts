@@ -19,6 +19,7 @@ import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault } from "./accounts.ts";
 import { createRecapper } from "./recap/recap.ts";
+import { createIssueExporter } from "./recap/issues.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -91,6 +92,7 @@ export const deps: RouteDeps = {
   speak: createTts(),
   previews,
   recap: createRecapper((id) => rooms.get(id), run),
+  exportIssues: createIssueExporter({ get: rooms.get, token: (id) => vault.token(id, "github"), setNoteExport: rooms.setNoteExport }),
   previewPage: (roomId, html) => rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, "", MEMORY_KIT) : html,
   replay: (roomId, script) => {
     if (!rooms.get(roomId)) throw new RoomError(404, "room not found");

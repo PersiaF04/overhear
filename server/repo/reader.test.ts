@@ -49,6 +49,18 @@ test("reader: plain-words failure; a bad link is a 400; a newer add or remove wi
   assert.equal(rooms.get(r.id)!.repo, undefined);
 });
 
+test("reader: replacing a repo aborts its model call, even one still waiting its turn", async () => {
+  const rooms = createRooms(); const r = rooms.createRoom("t");
+  const signals: AbortSignal[] = [];
+  const reader = createRepoReader({ rooms, token: () => undefined, read: async () => files,
+    run: (i) => { signals.push(i.signal!); return new Promise((_ok, no) => i.signal!.addEventListener("abort", () => no(new Error("aborted")))); } });
+  const first = reader.add(r.id, "acme/shop");
+  await new Promise((ok) => setImmediate(ok));
+  reader.remove(r.id); await first;
+  assert.equal(signals.length, 1); assert.equal(signals[0].aborted, true);
+  assert.equal(rooms.get(r.id)!.repo, undefined);
+});
+
 test("route: POST /repo is host only, 202 then ready; remove: true clears it (204)", async () => {
   const rooms = createRooms();
   const repo = createRepoReader({ rooms, run: async () => MAP, token: () => undefined, read: async () => files });

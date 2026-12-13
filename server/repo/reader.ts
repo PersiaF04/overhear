@@ -23,6 +23,12 @@ export function createRepoReader(deps: RepoReaderDeps) {
   const read = deps.read ?? readRepo, now = deps.now ?? Date.now;
   /** Bumped on every add/remove, so a slow read that was replaced never overwrites the newer state. */
   const gen = new Map<string, number>();
+  /** Replacing or removing a repo cancels its model call, even while it waits in the shared queue. */
+  const calls = new Map<string, AbortController>();
+  const next = (roomId: string) => {
+    calls.get(roomId)?.abort(); calls.delete(roomId);
+    const n = (gen.get(roomId) ?? 0) + 1; gen.set(roomId, n); return n;
+  };
 
   async function work(roomId: string, url: string, mine: number, base: RoomRepo): Promise<void> {
     const live = () => gen.get(roomId) === mine && !!deps.rooms.get(roomId);
@@ -30,7 +36,9 @@ export function createRepoReader(deps: RepoReaderDeps) {
     try {
       const files = await read(url, { token: deps.token(roomId) });
       if (!live()) return;
-      const { summary, map } = await mapRepo(files, deps.run, roomId);
+      const ac = new AbortController(); calls.set(roomId, ac);
+      const { summary, map } = await mapRepo(files, (input) => deps.run({ ...input, signal: ac.signal }), roomId);
+      if (calls.get(roomId) === ac) calls.delete(roomId);
       next = { ...base, fullName: files.fullName, branch: files.branch, status: "ready", summary, map, at: now() };
     } catch (e) {
       next = { ...base, status: "failed", error: e instanceof RepoError ? e.message : "Couldn't read the repo. Try again.", at: now() };
@@ -45,13 +53,13 @@ export function createRepoReader(deps: RepoReaderDeps) {
     add(roomId: string, url: string): Promise<void> {
       const repo = parseRepoUrl(url);
       if (!repo) throw new RoomError(400, "That doesn't look like a GitHub repo link, e.g. https://github.com/owner/name");
-      const mine = (gen.get(roomId) ?? 0) + 1; gen.set(roomId, mine);
+      const mine = next(roomId);
       const base: RoomRepo = { url: url.trim(), fullName: `${repo.owner}/${repo.name}`, branch: "", status: "reading", at: now() };
       deps.rooms.setRepo(roomId, base);
       return work(roomId, url, mine, base);
     },
     remove(roomId: string): void {
-      gen.set(roomId, (gen.get(roomId) ?? 0) + 1);
+      next(roomId);
       deps.rooms.setRepo(roomId, undefined);
     },
   };

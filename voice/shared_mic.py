@@ -1,16 +1,23 @@
 """One shared mic -> one Overhear participant per voice, via ElevenLabs speech-to-text diarization.
 
 Run: voice/.venv/Scripts/python voice/shared_mic.py --room ABCDE [--server http://localhost:8787]
-Batch mode: ~12 s chunks go to POST /v1/speech-to-text with diarize=true, so speaker numbers may shift between chunks.
+Streams the mic to ElevenLabs realtime speech-to-text (stream_stt.py): each line arrives after a short pause.
+--batch: the old path, ~12 s chunks to POST /v1/speech-to-text with diarize=true. Either way speakers.py matches
+each segment's voices to the session's known voices (#104) when its model is installed.
 """
 import argparse
 import json
 import os
 import queue
 import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
+
+from echo import is_echo, spoken_texts
+from speakers import load_bank
+from stream_stt import Segments, audio_message, realtime_url
 
 STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
 RATE = 16000
@@ -29,6 +36,12 @@ def group_lines(words):
         elif w.get("type") == "word":
             lines.append([spk, w.get("text", "")])
     return [(s, " ".join(t.split())) for s, t in lines if t.strip()]
+
+
+def stable_lines(words, pcm, bank, rate=RATE):
+    """group_lines with chunk speaker numbers replaced by the session's stable voice ids (as-is without a bank)."""
+    ids = bank.match(words, pcm, rate) if bank else {}
+    return [(ids.get(s, s), text) for s, text in group_lines(words)]
 
 
 def speaker_name(speaker_id, mapping):
@@ -57,14 +70,27 @@ class Room:
     def participant(self, speaker_id):
         if speaker_id not in self.ids:
             name = speaker_name(speaker_id, self.names)
-            joined = self._post("/join", {"name": name})
+            joined = self._post("/join", {"name": name, "kind": "shared-mic-speaker"})  # a voice, not a person (#104)
             self.ids[speaker_id] = joined["id"]
             self.keys[joined["id"]] = joined.get("key")
             self.names[speaker_id] = name
         return self.ids[speaker_id]
 
+    def recent_speech(self):
+        """What the room may have said out loud lately (echo guard, #104); [] if the room can't be read."""
+        try:
+            with urllib.request.urlopen(self.base, timeout=10) as r:
+                state = json.loads(r.read())
+        except (urllib.error.URLError, OSError, ValueError):
+            return []
+        return spoken_texts(state, time.time() * 1000, set(self.ids.values()))
+
     def post_lines(self, lines):
+        spoken = self.recent_speech() if lines else []
         for spk, text in lines:
+            if is_echo(text, spoken):
+                print(f"(dropped echo) {text}")
+                continue
             try:
                 self._post("/utterances", {"participantId": self.participant(spk), "text": text})
                 print(f"{self.names[spk]}: {text}")
@@ -86,11 +112,37 @@ def transcribe(pcm, key):
         return json.loads(r.read()).get("words", [])
 
 
+def stream(connect, key, room, bank, read, wait=3.0):
+    """Realtime path (#104): sends the mic as it comes (read() -> PCM bytes) and posts each finished segment's lines."""
+    seg, lock = Segments(RATE), threading.Lock()
+    with connect(realtime_url(RATE), additional_headers={"xi-api-key": key}) as ws:
+        def receive():
+            for raw in ws:  # ends when the socket closes
+                with lock:
+                    got = seg.handle(json.loads(raw))
+                if got and got[0]:
+                    room.post_lines(stable_lines(got[0], got[1], bank))
+
+        t = threading.Thread(target=receive, daemon=True)
+        t.start()
+        try:
+            while True:
+                pcm = read()
+                with lock:
+                    seg.add_audio(pcm)
+                ws.send(audio_message(pcm, RATE))
+        except KeyboardInterrupt:
+            print("Stopping: finishing the last line...")
+            ws.send(json.dumps({"message_type": "input_audio_chunk", "audio_base_64": "", "commit": True, "sample_rate": RATE}))
+            t.join(wait)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--room", required=True)
     ap.add_argument("--server", default="http://localhost:8787")
-    ap.add_argument("--chunk", type=float, default=12.0, help="seconds of audio per request")
+    ap.add_argument("--batch", action="store_true", help="the old ~12 s chunks instead of realtime streaming")
+    ap.add_argument("--chunk", type=float, default=12.0, help="with --batch: seconds of audio per request")
     args = ap.parse_args()
     from dotenv import load_dotenv
     load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
@@ -101,6 +153,18 @@ def main():
     import sounddevice as sd
 
     room = Room(args.server, args.room)
+    bank = load_bank()
+    if not args.batch:
+        try:
+            from websockets.sync.client import connect
+        except ImportError:
+            print("Realtime needs the websockets package (pip install -r voice/requirements.txt); using ~12 s chunks.")
+        else:
+            print(f"Listening on the default mic for room {args.room} (realtime). Ctrl+C to stop.")
+            with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
+                stream(connect, key, room, bank, lambda: mic.read(RATE // 4)[0].tobytes())
+            print("Stopped.")
+            return
     frames = int(RATE * args.chunk)
     chunks = queue.Queue()
 
@@ -109,7 +173,8 @@ def main():
             if np.abs(audio).max() < 300:  # near silence: skip the request
                 continue
             try:
-                room.post_lines(group_lines(transcribe(audio.tobytes(), key)))
+                pcm = audio.tobytes()
+                room.post_lines(stable_lines(transcribe(pcm, key), pcm, bank))
             except (urllib.error.URLError, OSError, ValueError) as e:
                 print(f"transcription failed: {e}")
 

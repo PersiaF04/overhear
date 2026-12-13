@@ -9,10 +9,17 @@ export interface Participant {
   name: string;
   /** CSS colour used for their transcript lines and cursor. */
   color: string;
+  /** #104: "shared-mic-speaker" = a voice voice/shared_mic.py heard ("Speaker N"); absent = a person. */
+  kind?: "person" | "shared-mic-speaker";
+  /** #104: on a shared-mic speaker, the person who said "That's me": its lines are theirs (docs/shared-mic.md). */
+  claimedBy?: ParticipantId;
   listening: boolean;
   /** Muted voices stay in the transcript, but the agents ignore everything they say. */
   muted: boolean;
   joinedAt: number;
+  /** #119: when they accepted "This room turns what you say into text and notes" (docs/privacy.md).
+   * Absent = not yet: they can see the room but can't start listening or post lines (403). */
+  consentedAt?: number;
 }
 
 /** One finished line of speech (interim results stay in the browser). */
@@ -26,6 +33,8 @@ export interface Utterance {
   directive: boolean;
   /** True while the speaker is muted: shown greyed, never seen by the agents. */
   ignored: boolean;
+  /** #104: the shared-mic speaker that heard it, when the line was moved to the person who claimed that voice. */
+  voiceId?: ParticipantId;
 }
 
 /** flag: the team disagrees, talks past each other or sounds unsure; names both sides and a next step. */
@@ -43,6 +52,8 @@ export interface Note {
   priority?: "high" | "normal" | "low";
   /** Name of the last person who edited it, when someone has. */
   editedBy?: string;
+  /** #121: where this note was exported, e.g. the GitHub issue URL made from a todo. Set once; never exported twice. */
+  exported?: { github?: string };
 }
 
 /**
@@ -214,6 +225,78 @@ export interface Drawing {
   updatedAt: number;
 }
 
+/** #92: a map of an existing repo as nodes and edges (docs/existing-repo.md). */
+export interface RepoMap {
+  nodes: { id: string; kind: "service" | "module" | "datastore" | "external" | "screen"; label: string; path?: string }[];
+  edges: { from: string; to: string; label?: string }[];
+  /** Main languages, most used first, e.g. ["TypeScript", "Python"]. */
+  languages: string[];
+  /** Files where the code starts, e.g. ["server/index.ts", "src/main.tsx"]. */
+  entryPoints: string[];
+}
+
+/** #92: the existing repo brought into the room. Never holds a token or file contents. */
+export interface RoomRepo {
+  /** As pasted, e.g. "https://github.com/PersiaF04/overhear". */
+  url: string;
+  /** "owner/name". */
+  fullName: string;
+  branch: string;
+  status: "reading" | "ready" | "failed";
+  /** Plain words, e.g. "This repo is private: connect GitHub in Accounts first". */
+  error?: string;
+  /** Two or three plain sentences on what the code is and how it is built. */
+  summary?: string;
+  map?: RepoMap;
+  at: number;
+}
+
+/** #120: what the room has spent so far, and its caps (docs/usage.md). Chars stand in for tokens (about 4 chars a token). */
+export interface RoomUsage {
+  /** Model calls of any kind: agent turns, builds, changes, repo mapping. */
+  runs: number;
+  /** "Build it" presses that started. */
+  builds: number;
+  /** "Change something…" requests that started applying. */
+  changes: number;
+  /** Characters sent to and received from the model. */
+  inputChars: number;
+  outputChars: number;
+  /** The caps in force for this room (server default, lowered by the host, or raised by the room's own Anthropic key). */
+  limits: { runs: number; builds: number };
+  /** Set once a cap is hit: builds and changes are refused and the agents stop. */
+  capped?: "runs" | "builds";
+}
+
+/** #121: what the meeting left behind, for the recap page and exports (docs/recap.md). Built from RoomState. */
+export interface Recap {
+  roomId: string;
+  title: string;
+  /** YYYY-MM-DD of the first transcript line (today when nothing was said). */
+  date: string;
+  /** Names of everyone who joined, in join order. */
+  people: string[];
+  decisions: Note[];
+  /** High priority first, then normal, then low. */
+  todos: Note[];
+  /** Open questions. */
+  questions: Note[];
+  ideas: Note[];
+  /** Disagreements the agents flagged. */
+  flags: Note[];
+  /** Approved drawings and their current version. */
+  drawings: { id: string; title: string; version: number }[];
+  /** The built app, once it has a link. */
+  app?: { url: string; versions: BuildVersion[] };
+  /** Two to four model-written sentences; absent when the model is unavailable. Cached per room version. */
+  summary?: string;
+  /** The RoomState.version this recap was made from. */
+  version: number;
+}
+
+/** #121: one todo after "Export to GitHub issues". created false = it was already exported; url is the existing issue. */
+export interface ExportedIssue { noteId: string; url: string; created: boolean }
+
 export interface RoomState {
   id: string;
   title: string;
@@ -231,6 +314,15 @@ export interface RoomState {
   build: BuildState;
   /** Absent on servers older than #52. */
   accounts?: AccountsState;
+  /** #92: the existing repo this room works on, if the host added one. */
+  repo?: RoomRepo;
+  /** #120: usage counters and caps. Absent on older servers. */
+  usage?: RoomUsage;
+  /** #119: the room and everything in it is deleted after this many days without activity (docs/privacy.md).
+   * Starts at the server's OVERHEAR_RETENTION_DAYS (default 30); the host can lower it, never raise it. */
+  retentionDays?: number;
+  /** #119: last time anything happened in the room; the retention clock counts from here. */
+  lastActivityAt?: number;
   /** Increments on every change. */
   version: number;
 }
@@ -241,7 +333,7 @@ export const API = {
   createRoom: "/api/rooms",
   /** GET -> RoomState */
   room: (roomId: string) => `/api/rooms/${roomId}`,
-  /** POST { name } -> Participant. The first to join is the host. */
+  /** POST { name, kind? } -> Participant. The first to join is the host. kind: see Participant.kind (#104). */
   join: (roomId: string) => `/api/rooms/${roomId}/join`,
   /** POST { participantId, listening } -> 204 */
   listening: (roomId: string) => `/api/rooms/${roomId}/listening`,
@@ -268,7 +360,37 @@ export const API = {
   /** POST { participantId, name, host, header?, value } -> 200 AppKey (host only; header defaults to "bearer").
    * POST { participantId, name, remove: true } -> 204. Built apps call it via window.secrets (docs/accounts.md). */
   appKeys: (roomId: string) => `/api/rooms/${roomId}/appkeys`,
-  /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change. */
+  /** POST { participantId, url } -> 202 (host only): read a GitHub repo and map it; RoomState.repo shows progress.
+   * 400 { error } for a URL that isn't a GitHub repo. POST { participantId, remove: true } -> 204 clears it. */
+  repo: (roomId: string) => `/api/rooms/${roomId}/repo`,
+  /** POST { participantId, runs?, builds? } -> 200 RoomUsage (host only, #120): lower the room's caps.
+   * Never above the server's max (higher with the room's own Anthropic key); 400 { error } in plain words otherwise. */
+  limits: (roomId: string) => `/api/rooms/${roomId}/limits`,
+  /** #121, members only: GET ?participantId=&format=json|md with the x-overhear-key header -> Recap (json, the default)
+   * or text/markdown. 403 for someone not in the room. */
+  recap: (roomId: string) => `/api/rooms/${roomId}/recap`,
+  /** #121: POST { participantId, repo: "owner/name", todoIds? } -> 200 { issues: ExportedIssue[] } (host only).
+   * One GitHub issue per todo (all todos when todoIds is absent), with the room's GitHub connection; a todo already
+   * exported is not created again. 400 "Connect GitHub in Accounts first" without one; 502 { error } if GitHub refuses. */
+  exportGithubIssues: (roomId: string) => `/api/rooms/${roomId}/export/github-issues`,
+  /** POST { participantId } -> 200 Participant (the speaker, with claimedBy): "That's me" on a shared-mic speaker (#104).
+   * Its past lines and every later one become the claimer's. 400 if either side is the wrong kind; 409 if someone else
+   * has claimed it. POST { participantId, remove: true } -> 204 (the claimer or the host) gives the lines back. */
+  claimSpeaker: (roomId: string, speakerId: string) => `/api/rooms/${roomId}/speakers/${speakerId}/claim`,
+  /** #119 POST { participantId } -> 204: this person accepts that the room turns speech into text. Needed before
+   * listening or utterances (403 "accept ... first" without it). Anyone in the room, for themselves only. */
+  consent: (roomId: string) => `/api/rooms/${roomId}/consent`,
+  /** #119 POST { participantId, retentionDays } -> 204 (host only). Whole days, 1..the server's limit; 400 otherwise. */
+  privacy: (roomId: string) => `/api/rooms/${roomId}/privacy`,
+  /** #119 POST { participantId, what: "transcript" | "room" } -> 204 (host only).
+   * transcript: wipes every line said (notes and proposals stay, their basedOn is emptied).
+   * room: deletes the whole room from memory and disk; open event streams get event "deleted" and close, then 404. */
+  deleteData: (roomId: string) => `/api/rooms/${roomId}/delete`,
+  /** #119 GET ?participantId=...&key=... (or the x-overhear-key header) -> RoomState as a JSON download (members only, 403 otherwise).
+   * Never includes join keys or account tokens. */
+  exportData: (roomId: string) => `/api/rooms/${roomId}/export`,
+  /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change;
+   * event "deleted" (#119) just before the server closes the stream because the room was deleted. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,
 } as const;
 

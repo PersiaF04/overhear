@@ -4,7 +4,7 @@ import { health } from "./health.ts";
 import { createRooms, RoomError } from "./room.ts";
 import { createRoutes, type RouteDeps } from "./routes.ts";
 import { createCoordinator } from "./agents/coordinator.ts";
-import { runClaude } from "./agents/runClaude.ts";
+import { pickRunModel } from "./agents/runApi.ts";
 import { createReplay } from "./replay/player.ts";
 import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
@@ -18,6 +18,8 @@ import { injectKit, MEMORY_KIT } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault } from "./accounts.ts";
+import { createRecapper } from "./recap/recap.ts";
+import { createIssueExporter } from "./recap/issues.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 import { createJsonRoomStore } from "./persist/rooms.ts";
 import { appPages, loadAppFiles } from "./persist/apps.ts";
@@ -32,10 +34,12 @@ export const rooms = createRooms(persist ? { store: createJsonRoomStore("data/ro
 const saved = persist ? loadAppFiles("data/apps") : undefined;
 const replay = createReplay(rooms);
 // One shared limiter: a build waits for agent turns instead of spawning another claude process.
-// A room that connected an Anthropic key runs on it (#52); the server's own claude login otherwise.
+// A room that connected an Anthropic key runs on it (#52); the server's own login or key otherwise.
+// OVERHEAR_MODEL=api calls the Anthropic API directly (hosting, #118); the claude CLI is the default.
+const runModel = pickRunModel();
 const run = limitConcurrency((input) => {
-  const key = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
-  return runClaude(key ? { ...input, env: { ANTHROPIC_API_KEY: key } } : input);
+  const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
+  return runModel(apiKey ? { ...input, apiKey } : input);
 }, maxClaude());
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = saved?.apps ?? new Map<string, string>();
@@ -81,7 +85,8 @@ const steerByVoice = (inner: Coordinator): Coordinator => ({
   onUtterance(roomId, u) {
     const text = voiceChange(u.text); const room = rooms.get(roomId);
     if (text && !u.ignored && room && room.build.status !== "idle" && room.participants.some((p) => p.id === u.speakerId)) {
-      try { steer.change(roomId, u.speakerId, text); return; } catch { /* not steerable now: let the agents hear it */ }
+      // A claimed shared-mic voice steers as that voice, not as its claimer: a mic can't prove who spoke (#104).
+      try { steer.change(roomId, u.voiceId ?? u.speakerId, text); return; } catch { /* not steerable now: let the agents hear it */ }
     }
     inner.onUtterance(roomId, u);
   },
@@ -97,6 +102,8 @@ export const deps: RouteDeps = {
   steer,
   speak: createTts(),
   previews,
+  recap: createRecapper((id) => rooms.get(id), run),
+  exportIssues: createIssueExporter({ get: rooms.get, token: (id) => vault.token(id, "github"), setNoteExport: rooms.setNoteExport }),
   previewPage: (roomId, html) => rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, "", MEMORY_KIT) : html,
   replay: (roomId, script) => {
     if (!rooms.get(roomId)) throw new RoomError(404, "room not found");

@@ -37,6 +37,7 @@ test("routes: create, join, 400 on bad input, 404 on unknown room, 403 for non-h
     assert.equal((await fetch(`${base}/api/rooms/NOPE`)).status, 404);
     assert.equal((await post(`/api/rooms/${roomId}/settings`, { participantId: guest.id, approvalMode: "everyone" })).status, 403);
     assert.equal((await post(`/api/rooms/${roomId}/settings`, { participantId: host.id, approvalMode: "everyone" })).status, 204);
+    assert.equal((await post(`/api/rooms/${roomId}/consent`, { participantId: host.id })).status, 204); // #119
     const u = await json<Utterance>(await post(`/api/rooms/${roomId}/utterances`, { participantId: host.id, text: "hey helper go" }));
     assert.equal(u.directive, true);
     assert.equal((await post(`/api/rooms/${roomId}/replay`, { script: "demo" })).status, 501);

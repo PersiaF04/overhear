@@ -1,0 +1,96 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { createRooms } from "./room.ts";
+import { createRoutes } from "./routes.ts";
+import { serverRetentionDays } from "./privacy.ts";
+import { json, type Joined } from "./testing.ts";
+import type { RoomState } from "../src/shared/contract.ts";
+
+async function start() {
+  const removed: string[] = [];
+  const rooms = createRooms({ onRemoved: (id) => removed.push(id) });
+  const routes = createRoutes({ rooms });
+  const server = createServer((req, res) => void routes(req, res));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const post = (path: string, body: { participantId?: string; [k: string]: unknown }) => fetch(base + path, {
+    method: "POST", body: JSON.stringify(body),
+    headers: { "content-type": "application/json", "x-overhear-key": (body.participantId && rooms.keyOf(body.participantId)) || "" },
+  });
+  const room = rooms.createRoom("t");
+  const r = `/api/rooms/${room.id}`;
+  const host = await json<Joined>(await post(`${r}/join`, { name: "Ana" }));
+  const guest = await json<Joined>(await post(`${r}/join`, { name: "Ben" }));
+  const stop = () => { server.closeAllConnections(); server.close(); };
+  return { rooms, base, post, room, r, host, guest, removed, stop };
+}
+
+test("without consent a person can view but not listen or speak; consenting opens both", async () => {
+  const { base, post, r, guest, stop } = await start();
+  try {
+    assert.equal((await fetch(base + r)).status, 200);
+    const listen = await post(`${r}/listening`, { participantId: guest.id, listening: true });
+    assert.equal(listen.status, 403);
+    assert.match((await json<{ error: string }>(listen)).error, /accept/);
+    assert.equal((await post(`${r}/utterances`, { participantId: guest.id, text: "hi" })).status, 403);
+    assert.equal((await post(`${r}/listening`, { participantId: guest.id, listening: false })).status, 204);
+    assert.equal((await post(`${r}/consent`, { participantId: guest.id })).status, 204);
+    assert.equal((await post(`${r}/listening`, { participantId: guest.id, listening: true })).status, 204);
+    assert.equal((await post(`${r}/utterances`, { participantId: guest.id, text: "hi" })).status, 200);
+    const state = await json<RoomState>(await fetch(base + r));
+    assert.ok(state.participants.find((p) => p.id === guest.id)!.consentedAt);
+  } finally { stop(); }
+});
+
+test("consent needs the person's own key", async () => {
+  const { base, r, guest, stop } = await start();
+  try {
+    const res = await fetch(`${base}${r}/consent`, { method: "POST", body: JSON.stringify({ participantId: guest.id }), headers: { "x-overhear-key": "wrong" } });
+    assert.equal(res.status, 403);
+  } finally { stop(); }
+});
+
+test("retention starts at the server's default and only the host can lower it within range", async () => {
+  const { rooms, room, post, r, host, guest, stop } = await start();
+  try {
+    assert.equal(room.retentionDays, serverRetentionDays());
+    assert.equal((await post(`${r}/privacy`, { participantId: guest.id, retentionDays: 7 })).status, 403);
+    assert.equal((await post(`${r}/privacy`, { participantId: host.id, retentionDays: 0 })).status, 400);
+    assert.equal((await post(`${r}/privacy`, { participantId: host.id, retentionDays: serverRetentionDays() + 1 })).status, 400);
+    assert.equal((await post(`${r}/privacy`, { participantId: host.id, retentionDays: 7 })).status, 204);
+    assert.equal(rooms.get(room.id)!.retentionDays, 7);
+  } finally { stop(); }
+});
+
+test("the host wipes the transcript; proposals keep their drawings but lose what was said", async () => {
+  const { rooms, room, post, r, host, guest, stop } = await start();
+  try {
+    const u = rooms.addUtterance(room.id, "Ana", "let's build a desk finder", host.id);
+    rooms.addProposal(room.id, { agentId: "sketcher", kind: "mockup", title: "Desk", summary: "s", elements: [], notes: [], basedOn: [u.id] });
+    assert.equal((await post(`${r}/delete`, { participantId: guest.id, what: "transcript" })).status, 403);
+    assert.equal((await post(`${r}/delete`, { participantId: host.id, what: "everything" })).status, 400);
+    assert.equal((await post(`${r}/delete`, { participantId: host.id, what: "transcript" })).status, 204);
+    const after = rooms.get(room.id)!;
+    assert.deepEqual(after.transcript, []);
+    assert.deepEqual(after.proposals.map((p) => [p.title, p.basedOn]), [["Desk", []]]);
+  } finally { stop(); }
+});
+
+test("deleting the room tells open streams, closes them, forgets keys and calls the store hook", async () => {
+  const { rooms, base, room, post, r, host, removed, stop } = await start();
+  try {
+    const res = await fetch(`${base}${r}/events?participantId=${host.id}`);
+    const reader = res.body!.getReader();
+    await reader.read(); // initial state
+    assert.equal((await post(`${r}/delete`, { participantId: host.id, what: "room" })).status, 204);
+    let text = "";
+    for (let c = await reader.read(); !c.done; c = await reader.read()) text += new TextDecoder().decode(c.value);
+    assert.match(text, /event: deleted\n/);
+    assert.equal(rooms.get(room.id), undefined);
+    assert.equal(rooms.keyOf(host.id), undefined);
+    assert.deepEqual(removed, [room.id]);
+    assert.equal((await fetch(base + r)).status, 404);
+  } finally { stop(); }
+});

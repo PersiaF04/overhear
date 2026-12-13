@@ -3,6 +3,7 @@ import { randomUUID, randomInt, randomBytes, timingSafeEqual } from "node:crypto
 import { isDirective } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
+import { serverRetentionDays } from "./privacy.ts";
 
 export const PALETTE = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
 const TRANSCRIPT_LIMIT = 300;
@@ -24,6 +25,9 @@ export interface RoomsOptions {
   coordinator?: Coordinator;
   now?: () => number;
   id?: (kind: "room" | "item") => string;
+  /** #119: called after a room is deleted, to remove what else it left (built apps, saved files).
+   * TODO(#94): once rooms persist (#115), removeRoom must also drop any pending debounced save and call RoomStore.remove(roomId). */
+  onRemoved?: (roomId: string) => void;
 }
 
 export type Rooms = ReturnType<typeof createRooms>;
@@ -40,6 +44,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   let coordinator = opts.coordinator;
   const rooms = new Map<string, RoomState>();
   const subs = new Map<string, Set<(s: RoomState) => void>>();
+  const goneSubs = new Map<string, Set<() => void>>();
 
   function must(roomId: string): RoomState {
     const room = rooms.get(roomId);
@@ -53,6 +58,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   }
   function changed(room: RoomState): void {
     room.version++;
+    room.lastActivityAt = now();
     for (const fn of subs.get(room.id) ?? []) fn(room);
   }
 
@@ -65,7 +71,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       id: roomId, title: title?.trim() || "Hackathon room", hostId: null, approvalMode: "host", build: { status: "idle" },
       participants: [], transcript: [], notes: [], canvas: [], drawings: [], proposals: [],
       agents: [agent("scribe", "Scribe", "notes"), agent("sketcher", "Sketcher", "mockups"), agent("architect", "Architect", "architecture")],
-      version: 0,
+      version: 0, retentionDays: serverRetentionDays(), lastActivityAt: t,
     };
     rooms.set(roomId, room);
     return room;
@@ -225,11 +231,34 @@ export function createRooms(opts: RoomsOptions = {}) {
     return n;
   }
 
-  function subscribe(roomId: string, fn: (s: RoomState) => void): () => void {
+  /** onGone runs once if the room is deleted while subscribed (#119). */
+  function subscribe(roomId: string, fn: (s: RoomState) => void, onGone?: () => void): () => void {
     let set = subs.get(roomId);
     if (!set) subs.set(roomId, (set = new Set()));
     set.add(fn);
-    return () => { set.delete(fn); };
+    let gone = goneSubs.get(roomId);
+    if (onGone) { if (!gone) goneSubs.set(roomId, (gone = new Set())); gone.add(onGone); }
+    return () => { set.delete(fn); if (onGone) gone?.delete(onGone); };
+  }
+
+  /** #119: changes a room in place (privacy.ts), then broadcasts it. */
+  function update<T>(roomId: string, fn: (room: RoomState) => T): T {
+    const room = must(roomId);
+    const out = fn(room);
+    changed(room);
+    return out;
+  }
+
+  /** #119: deletes a room and its join keys; open streams are told it is gone. */
+  function removeRoom(roomId: string): void {
+    const room = must(roomId);
+    rooms.delete(roomId);
+    for (const p of room.participants) keys.delete(p.id);
+    const gone = [...goneSubs.get(roomId) ?? []];
+    subs.delete(roomId);
+    goneSubs.delete(roomId);
+    for (const fn of gone) fn();
+    opts.onRemoved?.(roomId);
   }
 
   const ops: RoomOps = {
@@ -280,6 +309,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
+    update, removeRoom,
     createRoom, join, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, editNote,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,

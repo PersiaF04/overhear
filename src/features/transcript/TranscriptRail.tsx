@@ -1,7 +1,7 @@
 // Left rail: the Start listening button and the live, speaker-coloured transcript.
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { PanelProps } from "../types.ts";
-import { useSpeech } from "./useSpeech.ts";
+import { useSpeech, type Speech } from "./useSpeech.ts";
 import { linkify } from "../../lib/linkify.ts";
 
 const Mic = () => (
@@ -28,8 +28,11 @@ function Line({ text }: { text: string }) {
   );
 }
 
-export function TranscriptRail({ room, me }: PanelProps) {
-  const speech = useSpeech(room.id, me?.id ?? null);
+export function TranscriptRail({ room, me, speech: shared }: PanelProps & { speech?: Speech }) {
+  // #203: on phones the session is hoisted to PhoneRoom so switching tabs doesn't drop the mic;
+  // the unstarted inner instance here only exists for when no shared one is passed.
+  const own = useSpeech(room.id, me?.id ?? null);
+  const speech = shared ?? own;
   const [typing, setTyping] = useState(!speech.supported);
   const list = useRef<HTMLDivElement>(null);
   const stick = useRef(true);

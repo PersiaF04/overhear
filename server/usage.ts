@@ -30,7 +30,8 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
     return { ...c, limits, ...(capped ? { capped } : {}) };
   }
   const bump = (roomId: string, add: Partial<Record<Counter, number>>) => { if (get(roomId)) setUsage(roomId, view(roomId, add)); };
-  const capped = (roomId: string) => { const u = view(roomId); return u.runs >= u.limits.runs; };
+  /** Either cap stops new work: agent turns and changes (docs/usage.md). */
+  const capped = (roomId: string) => !!view(roomId).capped;
   /** A plain-words 429 when the room has hit a cap; `what` adds the builds cap to the runs cap. */
   function check(roomId: string, what: "runs" | "builds"): void {
     const u = view(roomId);
@@ -59,6 +60,14 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
         return out;
       };
     },
+    /** Inside the queue, just before the call: a run admitted on the room's own key may not then go on the server's
+     * (the key was removed while it waited) past the server's cap. Its own run is already counted, hence ">". */
+    recheck(run: RunModel): RunModel {
+      return (input) => {
+        const u = input.roomId && get(input.roomId) ? view(input.roomId) : undefined;
+        return u && u.runs > u.limits.runs ? Promise.reject(new RoomError(429, `This room has used its ${u.limits.runs} AI runs.`)) : run(input);
+      };
+    },
     /** Call where a build starts: throws the plain-words 429 when capped, else counts it. */
     startBuild(roomId: string): void { check(roomId, "builds"); bump(roomId, { builds: 1 }); },
     /** Host only (the route checks): lowers the caps, never above the server max for this room. */
@@ -70,7 +79,10 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
         if (!Number.isInteger(n) || n < 1) throw new RoomError(400, `${k} must be a whole number of at least 1`);
         if (n > top[k]) throw new RoomError(400, `This server allows at most ${top[k]} ${k === "runs" ? "AI runs" : "builds"} per room${ownKey(roomId) ? "" : " (more with your own Anthropic key)"}.`);
       }
-      lowered.set(roomId, { ...lowered.get(roomId), ...want });
+      const next = { ...lowered.get(roomId) };
+      if (want.runs !== undefined) next.runs = want.runs;
+      if (want.builds !== undefined) next.builds = want.builds;
+      lowered.set(roomId, next);
       setUsage(roomId, view(roomId));
       return view(roomId);
     },
@@ -78,19 +90,19 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
     guardSteer<S extends { change(r: string, p: string, t: string): unknown; decide(r: string, c: string, p: string, d: "apply" | "reject"): void }>(steer: S): S {
       return { ...steer,
         change: (r: string, p: string, t: string) => {
-          check(r, "runs");
+          check(r, "builds");
           const c = steer.change(r, p, t) as { status?: string };
           if (c?.status === "queued") bump(r, { changes: 1 });
           return c;
         },
         decide: (r: string, c: string, p: string, d: "apply" | "reject") => {
-          if (d === "apply") check(r, "runs");
+          if (d === "apply") check(r, "builds");
           steer.decide(r, c, p, d);
           if (d === "apply") bump(r, { changes: 1 });
         },
       };
     },
-    /** The agents stop quietly in a room that is out of runs (no "Model unavailable" in the strip). */
+    /** The agents stop quietly in a capped room (no "Model unavailable" in the strip). */
     guardAgents(inner: Coordinator): Coordinator {
       return {
         onUtterance: (roomId, u) => { if (!capped(roomId)) inner.onUtterance(roomId, u); },

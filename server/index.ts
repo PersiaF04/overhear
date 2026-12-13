@@ -33,10 +33,10 @@ const replay = createReplay(rooms);
 // Per-room usage counters and caps (#120, docs/usage.md): every call is counted (and refused once capped) before it queues.
 const runModel = pickRunModel();
 const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic") });
-const run = usage.wrap(limitConcurrency((input) => {
+const run = usage.wrap(limitConcurrency(usage.recheck((input) => {
   const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
   return runModel(apiKey ? { ...input, apiKey } : input);
-}, maxClaude()));
+}), maxClaude()));
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = new Map<string, string>();
 const built = new Map<string, string>();

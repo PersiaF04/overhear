@@ -82,3 +82,24 @@ test("POST /limits: host only, plain-words 400 above the max", async () => {
     assert.deepEqual(((await (await post(host, { runs: 2 })).json()) as { limits: unknown }).limits, { runs: 2, builds: 2 });
   } finally { srv.close(); }
 });
+
+test("usage: partial limit edits keep the other cap; a build cap stops agents and changes; queued runs recheck", async () => {
+  const { rooms, id, usage } = setup();
+  usage.setLimits(id, { runs: 2 }); usage.setLimits(id, { builds: 1 });
+  assert.deepEqual(usage.view(id).limits, { runs: 2, builds: 1 });
+  usage.startBuild(id);
+  let heard = 0;
+  usage.guardAgents({ onUtterance: () => { heard++; }, nudge: () => { heard++; } }).nudge(id);
+  assert.equal(heard, 0);
+  const steer = usage.guardSteer({ change: (_r: string, _p: string, _t: string) => ({}), decide: (_r: string, _c: string, _p: string, _d: "apply" | "reject") => {} });
+  assert.equal((status(() => steer.change(id, "host", "x")) as unknown[])[0], 429);
+  // Admitted on the room's own key, then the key goes while the run waits: refused, not billed to the server.
+  const r2 = rooms.createRoom("K").id; let own = true;
+  const u2 = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: () => own, env: { OVERHEAR_MAX_RUNS_PER_ROOM: "1" } });
+  const run = u2.wrap(u2.recheck(async () => "ok"));
+  await run({ system: "", prompt: "a", timeoutMs: 1, roomId: r2 });
+  let release!: () => void; const gate = new Promise<void>((ok) => { release = ok; });
+  const queued = u2.wrap(async (i) => { await gate; return u2.recheck(async () => "billed")(i); })({ system: "", prompt: "b", timeoutMs: 1, roomId: r2 });
+  own = false; release();
+  await assert.rejects(queued, { status: 429 });
+});

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -8,7 +8,7 @@ import { createWaitlist } from "./waitlist.ts";
 
 function call(h: ReturnType<typeof createWaitlist>, method: string, body?: unknown, opts: { ip?: string; url?: string; headers?: Record<string, string> } = {}) {
   const req = Object.assign(Readable.from(body === undefined ? [] : [typeof body === "string" ? body : JSON.stringify(body)]), {
-    method, url: opts.url ?? "/api/waitlist", headers: opts.headers ?? {}, socket: { remoteAddress: opts.ip ?? "1.1.1.1" },
+    method, url: opts.url ?? "/api/waitlist", headers: opts.headers ?? { "content-type": "application/json" }, socket: { remoteAddress: opts.ip ?? "1.1.1.1" },
   });
   const out = { status: 0, body: "" };
   const res = { writeHead: (s: number) => { out.status = s; }, end: (b?: string) => { out.body = b ?? ""; } };
@@ -67,4 +67,24 @@ test("DELETE removes an email only with the admin token", async () => {
   const off = setup();
   assert.equal((await call(off.h, "DELETE", undefined, { url: "/api/waitlist?email=a@b.co" })).status, 501);
   off.done();
+});
+
+test("review fixes: JSON only, tunnel IPs, plus addresses, failed saves", async () => {
+  const s = setup("secret");
+  assert.equal((await call(s.h, "POST", { email: "a@b.co" }, { headers: { "content-type": "text/plain" } })).status, 415);
+  for (let i = 0; i < 6; i++) {
+    const r = await call(s.h, "POST", { email: `t${i}@x.io` }, { ip: "127.0.0.1", headers: { "content-type": "application/json", "x-forwarded-for": `5.5.5.${i}` } });
+    assert.equal(r.status, 204);
+  }
+  await call(s.h, "POST", { email: "ada+tag@x.io" }, { ip: "3.3.3.3" });
+  const admin = { "x-overhear-admin-token": "secret" };
+  assert.equal((await call(s.h, "DELETE", undefined, { url: "/api/waitlist?email=ada+tag@x.io", headers: admin })).status, 400);
+  assert.equal((await call(s.h, "DELETE", undefined, { url: "/api/waitlist?email=ada%2Btag%40x.io", headers: admin })).status, 204);
+  assert.ok(!saved(s.file).some((e: { email: string }) => e.email === "ada+tag@x.io"));
+  mkdirSync(`${s.file}.${process.pid}.tmp`); // a folder where the temp file goes: the save fails
+  await assert.rejects(call(s.h, "POST", { email: "late@x.io" }, { ip: "4.4.4.4" }));
+  rmSync(`${s.file}.${process.pid}.tmp`, { recursive: true });
+  assert.equal((await call(s.h, "POST", { email: "late@x.io" }, { ip: "4.4.4.4" })).status, 204);
+  assert.ok(saved(s.file).some((e: { email: string }) => e.email === "late@x.io"));
+  s.done();
 });

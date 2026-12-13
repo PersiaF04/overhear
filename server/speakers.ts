@@ -3,10 +3,13 @@ import type { Participant, RoomState, Utterance } from "../src/shared/contract.t
 import { RoomError } from "./room.ts";
 
 const isSpeaker = (p: Participant) => p.kind === "shared-mic-speaker";
+/** The name voice/shared_mic.py gives lines it can't match to one voice (SHARED_NAME there). */
+export const SHARED_MIC = "Shared mic";
 
 /** Who a line from `speaker` belongs to: the person who claimed it, else the speaker itself. */
 export function owner(room: RoomState, speaker: Participant | undefined): Participant | undefined {
-  const by = speaker?.claimedBy && room.participants.find((p) => p.id === speaker.claimedBy);
+  // #163: a claim counts only while voice matching is on (a room saved before #163 may still hold one).
+  const by = room.voiceMatching && speaker?.claimedBy && room.participants.find((p) => p.id === speaker.claimedBy);
   return by || speaker;
 }
 
@@ -27,6 +30,8 @@ function move(room: RoomState, u: Utterance, to: Participant, voiceId: string | 
  * #163: a claim needs the host's voice matching on and the claimer's explicit voice consent (docs/privacy.md). */
 export function claim(room: RoomState, who: Participant, speaker: Participant, remove: boolean, voiceConsent = false, at = Date.now()): Participant {
   if (!isSpeaker(speaker)) throw new RoomError(400, "only a shared-mic speaker can be claimed");
+  // voice/shared_mic.py posts every voice it can't tell apart as "Shared mic": it is many people, so nobody can claim it.
+  if (!remove && speaker.name === SHARED_MIC) throw new RoomError(400, "Shared mic is everyone the mic couldn't tell apart, so it can't be claimed.");
   if (remove) {
     if (!speaker.claimedBy) return speaker;
     if (who.id !== speaker.claimedBy && who.id !== room.hostId) throw new RoomError(403, "only whoever claimed it or the host can undo that");

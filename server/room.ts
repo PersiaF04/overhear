@@ -89,19 +89,34 @@ export function createRooms(opts: RoomsOptions = {}) {
     return room;
   }
 
-  function join(roomId: string, name: string, kind?: Participant["kind"]): Participant {
+  /** user (#94): joined signed in. Links the participant and uses the user's derived key; joining again returns the same one. */
+  function join(roomId: string, name: string, kind?: Participant["kind"], user?: { id: string; key: (participantId: string) => string }): Participant {
     const room = must(roomId);
+    if (kind === "shared-mic-speaker") user = undefined; // a voice the shared mic heard is nobody's account
+    const again = user && keyFor(roomId, user.id, user.key);
+    if (again) return member(room, again.participantId);
     const p: Participant = {
       id: id("item"), name, color: PALETTE[room.participants.length % PALETTE.length], listening: false, muted: false, joinedAt: now(),
-      ...kind && { kind },
+      ...kind && { kind }, ...user && { userId: user.id },
     };
     room.participants.push(p);
     if (!room.hostId) room.hostId = p.id;
-    const key = randomBytes(18).toString("base64url");
+    const key = user ? user.key(p.id) : randomBytes(18).toString("base64url");
     issued.set(p.id, key);
     hashes.set(p.id, sha(key));
     changed(room);
     return p;
+  }
+
+  /** #94: the signed-in user's participant in a room and their derived key, registered again in case it changed
+   * (a new session secret, or lost key hashes): otherwise the key handed out could never act (Devin Review, #184). */
+  function keyFor(roomId: string, userId: string, key: (participantId: string) => string): { participantId: string; key: string } | undefined {
+    const room = rooms.get(roomId), p = room?.participants.find((x) => x.userId === userId);
+    if (!room || !p) return undefined;
+    const k = key(p.id);
+    issued.set(p.id, k);
+    if (!keyMatches(p.id, k)) { hashes.set(p.id, sha(k)); saver?.schedule(room); }
+    return { participantId: p.id, key: k };
   }
 
   /** The secret this participant got at join (never in RoomState, which every browser sees). Memory only, for the join reply. */
@@ -342,12 +357,20 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
     setVoiceMatching,
+    createRoom, join, claimSpeaker, keyOf, keyFor, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */
     ids: () => [...rooms.keys()],
+    /** #94: an account was deleted: its people stay in their rooms as guests (keeping their keys). */
+    unlinkUser(userId: string) {
+      for (const room of rooms.values()) {
+        const linked = room.participants.filter((p) => p.userId === userId);
+        for (const p of linked) delete p.userId;
+        if (linked.length) changed(room);
+      }
+    },
     /** Writes pending saves now; call on shutdown. */
     flush: () => saver?.flush(),
   };

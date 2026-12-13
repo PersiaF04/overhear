@@ -115,3 +115,13 @@ test("#163: claims need voice matching on and the claimer's consent; turning it 
   assert.equal(status(() => rooms.claimSpeaker(room.id, ben.id, spk.id, false, true)), 403); // off: refused
   assert.equal(createRooms().createRoom("u").voiceMatching, undefined); // off by default
 });
+
+test("#163 review: a saved claim is ignored while matching is off; Shared mic can't be claimed", () => {
+  const { rooms, room, host, ben, spk } = setup();
+  rooms.claimSpeaker(room.id, ben.id, spk.id, false, true);
+  room.voiceMatching = false; // as in a room saved before #163, with the claim still on disk
+  assert.equal(rooms.addUtterance(room.id, spk.name, "hi", spk.id).speakerId, spk.id);
+  rooms.setVoiceMatching(room.id, host.id, true);
+  const mic = rooms.join(room.id, "Shared mic", "shared-mic-speaker");
+  assert.equal(status(() => rooms.claimSpeaker(room.id, ben.id, mic.id, false, true)), 400);
+});

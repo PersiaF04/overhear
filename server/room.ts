@@ -169,6 +169,13 @@ export function createRooms(opts: RoomsOptions = {}) {
     changed(room);
   }
 
+  /** The public view of the room's connected accounts (server/accounts.ts keeps the secrets). */
+  function setAccounts(roomId: string, accounts: RoomState["accounts"]): void {
+    const room = must(roomId);
+    room.accounts = accounts;
+    changed(room);
+  }
+
   /** Anyone in the room can edit, re-file, prioritise or remove a note. */
   function editNote(roomId: string, noteId: string, participantId: string, patch: { text?: string; kind?: Note["kind"]; priority?: Note["priority"]; remove?: boolean }): Note | null {
     const room = must(roomId);
@@ -240,7 +247,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    createRoom, join, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, editNote,
+    createRoom, join, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, editNote,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
   };

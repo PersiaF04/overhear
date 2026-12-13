@@ -51,8 +51,8 @@ export function roomGraph(team: string, room: RoomState): { nodes: GraphNode[]; 
 const signature = (r: RoomState) => JSON.stringify([r.title, r.notes.map((n) => [n.id, n.kind, n.text]), (r.drawings ?? []).map((d) => [d.id, d.title, d.version]),
   r.repo?.status === "ready" ? [r.repo.fullName, r.repo.map] : null, r.participants.map((p) => p.userId ?? "")]);
 
-export function createMemorySync(opts: { store: GraphStore; team: string; delayMs?: number; log?: (e: unknown) => void }) {
-  const { store, team, delayMs = 2000, log = (e: unknown) => console.warn("team memory:", e) } = opts;
+export function createMemorySync(opts: { store: GraphStore; team: string; delayMs?: number; retryMs?: number; log?: (e: unknown) => void }) {
+  const { store, team, delayMs = 2000, retryMs = 30_000, log = (e: unknown) => console.warn("team memory:", e) } = opts;
   const timers = new Map<string, ReturnType<typeof setTimeout>>(), seen = new Map<string, string>();
   const contexts = new Map<string, string[]>(), tracked = new Map<string, RoomState>(), repoOf = new Map<string, string>();
   let chain: Promise<void> = Promise.resolve();
@@ -101,7 +101,21 @@ export function createMemorySync(opts: { store: GraphStore; team: string; delayM
     forget(roomId: string): Promise<void> {
       clearTimeout(timers.get(roomId)); timers.delete(roomId); seen.delete(roomId); contexts.delete(roomId); tracked.delete(roomId);
       const was = repoOf.get(roomId); repoOf.delete(roomId);
-      return queue(async () => { await store.removeRoom(team, roomId); await refresh(was); });
+      // A deleted room must leave the graph: retried until the store takes it (and prune catches it after a restart).
+      const attempt = (): Promise<void> => queue(async () => {
+        try { await store.removeRoom(team, roomId); } catch (e) { setTimeout(attempt, retryMs).unref(); throw e; }
+        await refresh(was);
+      });
+      return attempt();
+    },
+    /** At startup: removes every Room (and what was made from it) whose room no longer exists, e.g. deleted while the store was down. */
+    prune(live: string[]): Promise<void> {
+      return queue(async () => {
+        for (const m of await store.match(team, { from: { kind: "Team" }, edge: "OWNS", to: { kind: "Room" } }, 500)) {
+          const id = m.to.id.slice("room:".length);
+          if (!live.includes(id)) await store.removeRoom(team, id);
+        }
+      });
     },
     /** The Architect's block for this room (empty until its repo is ready and the team decided something about it). */
     context: (roomId: string): string[] => contexts.get(roomId) ?? [],

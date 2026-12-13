@@ -47,6 +47,7 @@ export const rooms = createRooms({ ...persist && { store: createJsonRoomStore("d
   // #119: a deleted room (by its host, or by the retention sweep) takes its built app, saved data and team memory with it.
   beforeRemove: (roomId) => { forget(roomId); void memory?.forget(roomId); } });
 for (const id of rooms.ids()) memory?.onChange(rooms.get(id)!);
+void memory?.prune(rooms.ids());
 const saved = persist ? loadAppFiles("data/apps") : undefined;
 // Failed builds, agent errors and crashes: scrubbed JSON log lines plus GET /api/health/errors (docs/errors.md).
 const errors = createErrorLog();

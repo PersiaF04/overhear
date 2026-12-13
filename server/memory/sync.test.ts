@@ -111,6 +111,21 @@ test("deleting a room (#119 beforeRemove) takes its Room node, notes and edges o
   assert.deepEqual((await store.neighbors("acme", `room:${room.id}`, 1)).nodes, []);
 });
 
+test("a deleted room leaves the graph even if the store was down: retried, and pruned at the next start", async () => {
+  const store = createInMemoryGraph(), remove = store.removeRoom.bind(store);
+  let down = false; store.removeRoom = (t, id) => down ? Promise.reject(new Error("down")) : remove(t, id);
+  const memory = createMemorySync({ store, team: "acme", delayMs: 0, retryMs: 1, log: () => {} });
+  const rooms = createRooms({ onChange: memory.onChange });
+  const [a, b] = [rooms.createRoom("A"), rooms.createRoom("B")];
+  rooms.addNotes(a.id, [note("n1", "decision", "Use Go")]); rooms.addNotes(b.id, [note("n2", "decision", "Use Rust")]);
+  await tick(); await memory.idle();
+  down = true; void memory.forget(a.id); await tick();
+  down = false; await tick(); await memory.idle();
+  assert.deepEqual((await store.match("acme", { edge: "DECIDED_IN" })).map((m) => m.from.props.text), ["Use Rust"]);
+  await createMemorySync({ store, team: "acme" }).prune([]); // B was deleted while this server was down
+  assert.deepEqual(await store.match("acme", { edge: "DECIDED_IN" }), []);
+});
+
 test("forgetting a deleted room removes its Room node, notes and edges, keeping the shared repo", async () => {
   const { store, memory, rooms, settle } = setup();
   const room = rooms.createRoom("Doomed");

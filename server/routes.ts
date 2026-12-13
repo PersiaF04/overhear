@@ -29,6 +29,8 @@ export interface RouteDeps {
     decide(roomId: string, changeId: string, participantId: string, decision: "apply" | "reject"): void;
     undo(roomId: string, participantId: string): void;
   };
+  /** #120: per-room caps; absent = POST /limits answers 501. */
+  usage?: { setLimits(roomId: string, want: { runs?: number; builds?: number }): unknown };
   /** #92: reads and maps an existing GitHub repo for the room (server/repo/reader.ts). */
   repo?: { add(roomId: string, url: string): Promise<void>; remove(roomId: string): void };
   heartbeatMs?: number;
@@ -162,6 +164,12 @@ export function createRoutes(deps: RouteDeps) {
       if (b.remove === true) { deps.vault.removeAppKey(id, name); return send(res, 204); }
       return deps.vault.addAppKey(id, { name, host: str(b, "host", Infinity),
         header: typeof b.header === "string" ? b.header : undefined, value: str(b, "value", Infinity) });
+    },
+    limits: (id, b) => {
+      if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can change the limits");
+      if (!deps.usage) throw new RoomError(501, "limits not available");
+      const n = (k: string) => b[k] === undefined ? undefined : typeof b[k] === "number" ? b[k] : NaN;
+      return deps.usage.setLimits(id, { runs: n("runs"), builds: n("builds") });
     },
     repo: (id, b, res) => {
       if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can add a repo");

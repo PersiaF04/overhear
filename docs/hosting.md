@@ -10,7 +10,7 @@ docker run -p 8787:8787 -v overhear-data:/app/data \
   -e ANTHROPIC_API_KEY=... -e PUBLIC_URL=https://overhear.example.com overhear
 ```
 
-The image runs as the non-root `node` user, exposes 8787 and checks `GET /api/health` every 30 s.
+The server runs as the non-root `node` user (the container starts as root only to hand a root-owned volume at `/app/data` to `node`), exposes 8787 and checks `GET /api/health` every 30 s.
 
 ## Environment
 
@@ -22,6 +22,8 @@ The image runs as the non-root `node` user, exposes 8787 and checks `GET /api/he
 | `OVERHEAR_AGENT_MODEL_ID` | no | Model for the listening agents' short turns (25 s each); default `claude-sonnet-5-5`. |
 | `OVERHEAR_MODEL_EFFORT` | no | `low`, `medium` (default where the model takes it), `high`, `xhigh` or `max`. Lower is faster. |
 | `OVERHEAR_MAX_CLAUDE` | no | Model calls at once (default 1). API calls are light, so 3-4 is fine hosted. |
+| `OVERHEAR_CREATE_TOKEN` | yes, on a public address | Starting a room needs this secret in the `x-overhear-create-token` header; without it the server answers 403. Joining a room by its link stays open. |
+| `OVERHEAR_MAX_RUNS_PER_DAY` | yes, on a public address | Model calls per UTC day on the server's own key, across all rooms (unset: no daily cap). Rooms on their own key don't count. Resets on restart. |
 | `PUBLIC_URL` | yes | The public https address; built apps and QR codes link to it. |
 | `PORT` | no | Defaults to 8787. Most hosts set it for you. |
 | `VERCEL_TOKEN`, `VERCEL_TEAM_ID` | no | Deploy built apps to Vercel; without them they are served at `/apps/:room/`. |
@@ -30,9 +32,18 @@ The image runs as the non-root `node` user, exposes 8787 and checks `GET /api/he
 
 Put keys in the host's secret store, never in the image or the repo.
 
+## A public server spends your key
+
+Anyone who reaches a hosted address can start a room, and every room's agent turns and builds run on `ANTHROPIC_API_KEY` unless the room connects its own key. The per-room caps (docs/usage.md) bound one room, not how many rooms a stranger starts. On a public address, set both guards:
+
+- `OVERHEAR_CREATE_TOKEN`: only you start rooms (`curl -X POST $PUBLIC_URL/api/rooms -H "x-overhear-create-token: $TOKEN"` returns the room id); share the room link with your team.
+- `OVERHEAR_MAX_RUNS_PER_DAY`: a ceiling on a whole day's spend, e.g. 500.
+
+Also set a monthly spend limit on the key in the Anthropic console.
+
 ## Persistence
 
-Everything Overhear keeps lives under `data/` (app data in `data/apps-db`; rooms in `data/rooms` once #94 lands). Mount a persistent volume at `/app/data`, or a redeploy starts empty. Run one instance: the files are not shared between machines.
+Everything Overhear keeps lives under `data/` (rooms in `data/rooms`, built apps and every version in `data/apps`, app data in `data/apps-db`). Mount a persistent volume at `/app/data`, or a redeploy starts empty. Run one instance: the files are not shared between machines.
 
 ## Where to run it
 

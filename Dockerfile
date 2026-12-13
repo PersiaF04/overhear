@@ -18,8 +18,9 @@ COPY server ./server
 COPY src/shared ./src/shared
 # data/ holds rooms and app data (#94); mount a persistent volume here.
 RUN mkdir -p data && chown node:node data
-USER node
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8787)+'/api/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
-CMD ["node", "server/index.ts"]
+# Hosts mount volumes owned by root (Railway, Fly), hiding the chown above: start as root, hand data/ to node,
+# then run the server as node (setpriv is in Debian's util-linux).
+CMD ["sh", "-c", "chown -R node:node /app/data && exec setpriv --reuid=node --regid=node --init-groups node server/index.ts"]

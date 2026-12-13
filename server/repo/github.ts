@@ -14,6 +14,8 @@ export interface RepoFiles {
   tree: string[];
   /** The key files, read in full. Server-side only: never put in RoomState. */
   files: { path: string; text: string }[];
+  /** True when GitHub listed only part of a very large tree. */
+  truncated: boolean;
 }
 
 export const MAX_FILES = 60;
@@ -23,9 +25,16 @@ const BINARY = /\.(png|jpe?g|gif|webp|ico|bmp|svg|pdf|zip|gz|tgz|tar|7z|jar|woff
 
 /** "owner/name" from a GitHub URL (https://github.com/o/r, .git, /tree/..., or plain "o/r"); null if it isn't one. */
 export function parseRepoUrl(url: string): { owner: string; name: string } | null {
-  const m = /^(?:https?:\/\/)?(?:www\.)?(?:github\.com\/)?([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:[/?#].*)?$/.exec(url.trim());
-  if (!m || (!/github\.com\//i.test(url) && /[:/]{2}/.test(url))) return null;
-  return { owner: m[1], name: m[2] };
+  const s = url.trim();
+  let path = s;
+  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(s)) {
+    let u: URL;
+    try { u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`); } catch { return null; }
+    if (!/^(www\.)?github\.com$/i.test(u.hostname) || u.port || u.username) return null;
+    path = u.pathname.slice(1);
+  }
+  const m = /^([A-Za-z0-9-]{1,39})\/([A-Za-z0-9._-]{1,100}?)(?:\.git)?(?:\/.*)?$/.exec(path);
+  return m && m[2] !== "." && m[2] !== ".." ? { owner: m[1], name: m[2] } : null;
 }
 
 /** Higher = more telling about the architecture; 0 = not a key file. Shallower files win ties. */
@@ -52,9 +61,15 @@ export async function readRepo(url: string, opts: { token?: string; fetch?: Repo
     catch { throw new RepoError("Couldn't reach GitHub. Try again."); }
   };
 
-  const meta = await call(`https://api.github.com/repos/${fullName}`);
-  if (meta.status === 404 || (meta.status === 401 && !opts.token)) {
-    throw new RepoError(opts.token ? `Couldn't find ${fullName} with the connected GitHub account.` : "This repo is private: connect GitHub in Accounts first");
+  let meta = await call(`https://api.github.com/repos/${fullName}`);
+  if (meta.status === 401 && opts.token) {
+    // The room's token has expired or been revoked: a public repo still reads without it.
+    delete headers.authorization;
+    meta = await call(`https://api.github.com/repos/${fullName}`);
+    if (meta.status === 404 || meta.status === 401) throw new RepoError("The connected GitHub token no longer works: connect GitHub again in Accounts.");
+  }
+  if (meta.status === 404 || meta.status === 401) {
+    throw new RepoError(headers.authorization ? `Couldn't find ${fullName} with the connected GitHub account.` : "This repo is private: connect GitHub in Accounts first");
   }
   if (meta.status === 403 || meta.status === 429) throw new RepoError("GitHub is limiting requests right now. Connect GitHub in Accounts, or try again later.");
   if (!meta.ok) throw new RepoError(`GitHub said ${meta.status} for ${fullName}. Try again.`);
@@ -63,7 +78,8 @@ export async function readRepo(url: string, opts: { token?: string; fetch?: Repo
 
   const t = await call(`https://api.github.com/repos/${fullName}/git/trees/${ref}?recursive=1`);
   if (!t.ok) throw new RepoError(`Couldn't list the files of ${fullName} (GitHub said ${t.status}).`);
-  const entries = ((await t.json() as { tree?: { path: string; type: string; size?: number }[] }).tree ?? [])
+  const listed = await t.json() as { tree?: { path: string; type: string; size?: number }[]; truncated?: boolean };
+  const entries = (listed.tree ?? [])
     .filter((e) => e.type === "blob" && !SKIP_DIR.test(e.path) && !BINARY.test(e.path) && (e.size ?? 0) <= MAX_BYTES);
   const tree = entries.map((e) => e.path);
   const picks = tree.map((path) => ({ path, score: keyScore(path) })).filter((x) => x.score > 0)
@@ -80,5 +96,5 @@ export async function readRepo(url: string, opts: { token?: string; fetch?: Repo
     }));
   }
   files.sort((a, b) => keyScore(b.path) - keyScore(a.path) || a.path.localeCompare(b.path));
-  return { fullName, branch, tree, files };
+  return { fullName, branch, tree, files, truncated: listed.truncated === true };
 }

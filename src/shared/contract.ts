@@ -84,6 +84,11 @@ export interface Proposal {
   notes: Note[];
   /** The transcript lines this proposal is based on, for the "what was said" context on the card. */
   basedOn: string[];
+  /** #93: set when this proposal changes an approved drawing (a Drawing id) instead of adding a new one.
+   * Approving replaces that drawing's elements in place; `elements` are the whole new version. */
+  revises?: string;
+  /** #93: with `revises`, the drawing's elements when this was proposed: the "before" on the approval card. */
+  before?: SkeletonElement[];
   status: ProposalStatus;
   votes: Record<ParticipantId, Vote>;
   createdAt: number;
@@ -193,6 +198,22 @@ export interface AccountsState {
   serverDefaults: { vercel: boolean; github: boolean; builder: boolean };
 }
 
+/** #93: an approved drawing on the shared canvas, which can evolve through later proposals (docs/evolving-drawings.md). */
+export interface Drawing {
+  /** Stable for the drawing's whole life, e.g. "d1". */
+  id: string;
+  title: string;
+  kind: ProposalKind;
+  agentId: string;
+  /** The ids of its elements on the canvas (room.canvas). */
+  elementIds: string[];
+  /** 1 when first approved, +1 per approved revision. */
+  version: number;
+  /** The proposal that set the current version. */
+  proposalId: string;
+  updatedAt: number;
+}
+
 export interface RoomState {
   id: string;
   title: string;
@@ -203,6 +224,8 @@ export interface RoomState {
   notes: Note[];
   /** Approved elements: the shared canvas. */
   canvas: SkeletonElement[];
+  /** #93: which canvas elements make up which drawing. Absent on older servers. */
+  drawings?: Drawing[];
   proposals: Proposal[];
   agents: AgentStatus[];
   build: BuildState;

@@ -10,7 +10,8 @@ these participants are voices, not people with their own browser (`Participant.k
   (`scribe_v3_live`, `commit_strategy=vad`, `diarize=true`, `include_timestamps=true`). After each pause it sends a
   `diarized_transcript` with speaker ids that hold all session (and `speakers_merged` when two turn out to be one
   voice), so lines go straight through the echo guard and show up within about 2 s; the voice bank is for `--batch`. `--batch` keeps the old ~12 s chunks
-  (`POST /v1/speech-to-text`); it falls back to them without the `websockets` package or when ElevenLabs closes the realtime connection.
+  (`POST /v1/speech-to-text`); it falls back to them without the `websockets` package or when ElevenLabs closes the realtime connection
+  (voices heard after that join as new speakers, so claims and mutes have to be set again).
 - **Echo guard** (`voice/echo.py`): lines that repeat what Overhear just said out loud are dropped.
 
 ## "That's me": claiming a voice

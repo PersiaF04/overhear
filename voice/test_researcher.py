@@ -11,13 +11,15 @@ import researcher as rs  # noqa: E402
 from overhear_voice import Overhear  # noqa: E402
 
 POSTS = []
+KEYS = []
 
 
 class Fake(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         POSTS.append((self.path, body))
-        out = json.dumps({"id": "res"} if self.path.endswith("/join") else {"ok": True}).encode()
+        KEYS.append(self.headers.get("x-overhear-key"))
+        out = json.dumps({"id": "res", "key": "k1"} if self.path.endswith("/join") else {"ok": True}).encode()
         self.send_response(200)
         self.end_headers()
         self.wfile.write(out)
@@ -44,6 +46,11 @@ class ResearcherTest(unittest.TestCase):
         POSTS.clear()
         self.room = Overhear(f"http://127.0.0.1:{self.srv.server_port}", "ABCDE", name="Researcher")
         self.room.join()
+
+    def test_sends_join_key(self):
+        self.room.join()
+        self.room.say("hello")
+        self.assertEqual(KEYS[-1], "k1")
 
     def test_trigger(self):
         self.assertEqual(rs.task_of("Helper, research vector DBs"), "research vector DBs")

@@ -70,7 +70,9 @@ export function sweepExpired(rooms: Rooms, now: () => number = Date.now): string
     // A room from before #119 has no clock yet: start it now rather than delete it on sight.
     room.lastActivityAt ??= t;
     const days = Math.min(room.retentionDays ?? max, max);
-    if (t - room.lastActivityAt > days * DAY) { rooms.removeRoom(room.id); gone.push(room.id); }
+    if (t - room.lastActivityAt <= days * DAY) continue;
+    // One room that can't be deleted now (disk busy) is logged and retried next hour; the rest still go.
+    try { rooms.removeRoom(room.id); gone.push(room.id); } catch (e) { console.error(`retention: couldn't delete room ${room.id}:`, e); }
   }
   return gone;
 }

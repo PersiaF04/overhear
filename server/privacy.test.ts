@@ -159,3 +159,13 @@ test("saved app data with no room goes once it is older than the server's retent
   assert.deepEqual(sweepOrphanData(store, rooms, () => t), ["GONE1"]);
   assert.deepEqual(dropped, ["GONE1"]);
 });
+
+test("a room that can't be deleted doesn't stop the sweep for the others", () => {
+  let t = 0;
+  const rooms = createRooms({ now: () => t, beforeRemove: (id) => { if (id === stuck.id) throw new Error("disk busy"); } });
+  const stuck = rooms.createRoom(), other = rooms.createRoom();
+  t = (serverRetentionDays() + 1) * 86_400_000;
+  const err = console.error; console.error = () => {};
+  try { assert.deepEqual(sweepExpired(rooms, () => t), [other.id]); } finally { console.error = err; }
+  assert.ok(rooms.get(stuck.id));
+});

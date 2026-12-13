@@ -7,6 +7,7 @@ import { DemoMenu } from "./features/demo/DemoMenu.tsx";
 import { JoinQr } from "./features/share/JoinQr.tsx";
 import { PrivacyMenu } from "./features/privacy/PrivacyMenu.tsx";
 import { RecapView } from "./features/recap/RecapView.tsx";
+import { SignInMenu } from "./features/auth/SignInMenu.tsx";
 
 export function TopBar({ room, me }: PanelProps) {
   const [copied, setCopied] = useState<string | null>(null);
@@ -30,6 +31,7 @@ export function TopBar({ room, me }: PanelProps) {
       <PrivacyMenu room={room} me={me} />
       <RecapView room={room} me={me} />
       <People room={room} me={me} />
+      <SignInMenu />
       <div className="max-[900px]:hidden"><DemoMenu room={room} me={me} /></div>
     </header>
   );

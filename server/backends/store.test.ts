@@ -5,7 +5,8 @@ import type { AddressInfo } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFileStore, LIMITS } from "./store.ts";
+import { createFileStore, LIMITS, type Item } from "./store.ts";
+import { json } from "../testing.ts";
 import { createDataRoutes } from "./routes.ts";
 
 const tmp = () => mkdtempSync(join(tmpdir(), "ohdb-"));
@@ -36,10 +37,10 @@ test("routes: CORS, CRUD over HTTP, unknown apps and bad bodies", async () => {
   const j = (method: string, body?: unknown) => ({ method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
   try {
     assert.equal((await fetch(u("/apps/R1/db/todos"), { method: "OPTIONS" })).headers.get("access-control-allow-origin"), "*");
-    const added = await (await fetch(u("/apps/R1/db/todos"), j("POST", { text: "buy milk" }))).json();
+    const added = await json<Item>(await fetch(u("/apps/R1/db/todos"), j("POST", { text: "buy milk" })));
     assert.equal(added.text, "buy milk");
-    assert.equal((await (await fetch(u(`/apps/R1/db/todos/${added.id}`), j("PATCH", { done: true }))).json()).done, true);
-    assert.equal((await (await fetch(u("/apps/R1/db/todos"))).json()).items.length, 1);
+    assert.equal((await json<Item>(await fetch(u(`/apps/R1/db/todos/${added.id}`), j("PATCH", { done: true })))).done, true);
+    assert.equal((await json<{ items: Item[] }>(await fetch(u("/apps/R1/db/todos")))).items.length, 1);
     assert.equal((await fetch(u(`/apps/R1/db/todos/${added.id}`), j("DELETE"))).status, 204);
     assert.equal((await fetch(u("/apps/NOPE/db/todos"))).status, 404);
     assert.equal((await fetch(u("/apps/R1/db/todos"), { method: "POST", body: "[1]" })).status, 400);

@@ -35,6 +35,10 @@ test("two rooms keep their own tokens; RoomState shows who, never the value", as
     assert.equal((await post(`/${a}/appkeys`, { participantId: ha.id, name: "OPENAI_API_KEY", host: "https://api.openai.com/v1", value: "sk-zzz" }, ha.key)).status, 200);
     assert.equal((await post(`/${a}/appkeys`, { participantId: ha.id, name: "bad name", host: "api.openai.com", value: "x" }, ha.key)).status, 400);
     assert.equal((await post(`/${a}/appkeys`, { participantId: ha.id, name: "LOCAL", host: "localhost", value: "x" }, ha.key)).status, 400);
+    const long = "OPENAI_API_KEY" + "X".repeat(60);
+    assert.equal((await post(`/${a}/appkeys`, { participantId: ha.id, name: long, remove: true }, ha.key)).status, 400);
+    assert.equal((await post(`/${a}/appkeys`, { participantId: ha.id, name: "BIG", host: "api.openai.com", value: "v".repeat(2001) }, ha.key)).status, 400);
+    assert.equal(vault.appKey(a, "OPENAI_API_KEY")?.value, "sk-zzz");
     const state = JSON.stringify(await (await fetch(`${base}/${a}`)).json());
     assert.match(state, /"who":"who-aaa"/);
     assert.match(state, /"host":"api.openai.com"/);

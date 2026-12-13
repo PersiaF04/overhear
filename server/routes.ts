@@ -135,14 +135,17 @@ export function createRoutes(deps: RouteDeps) {
       const kind = b.kind as AccountKind;
       if (!KINDS.includes(kind)) throw new RoomError(400, "kind must be vercel, github or anthropic");
       if (b.remove === true) { deps.vault.disconnect(id, kind); return send(res, 204); }
-      return deps.vault.connect(id, kind, str(b, "token", 600));
+      return deps.vault.connect(id, kind, str(b, "token", Infinity)); // full value: the vault rejects oversize, never truncates
     },
     appkeys: (id, b, res) => {
       host(id, b);
       if (!deps.vault) throw new RoomError(501, "accounts not available");
-      if (b.remove === true) { deps.vault.removeAppKey(id, str(b, "name", 64)); return send(res, 204); }
-      return deps.vault.addAppKey(id, { name: str(b, "name", 64), host: str(b, "host", 300),
-        header: typeof b.header === "string" ? b.header : undefined, value: str(b, "value", 2000) });
+      // Full strings: truncating could save a cut-down key or remove a different one (Devin Review).
+      const name = str(b, "name", Infinity);
+      if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(name)) throw new RoomError(400, "Name it in capitals, like OPENAI_API_KEY.");
+      if (b.remove === true) { deps.vault.removeAppKey(id, name); return send(res, 204); }
+      return deps.vault.addAppKey(id, { name, host: str(b, "host", Infinity),
+        header: typeof b.header === "string" ? b.header : undefined, value: str(b, "value", Infinity) });
     },
     vote: (id, b, _res, proposalId) => {
       if (b.vote !== "approve" && b.vote !== "reject") throw new RoomError(400, "vote must be approve or reject");

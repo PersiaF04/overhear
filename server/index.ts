@@ -65,7 +65,7 @@ if (process.env.OVERHEAR_AGENTS !== "off") {
 let githubDefault = false;
 const vault = createVault({
   publish: (roomId, a) => { if (rooms.get(roomId)) rooms.setAccounts(roomId, a); },
-  defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: process.env.OVERHEAR_AGENTS !== "off" }),
+  defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: true }), // builds always have the server's claude CLI; OVERHEAR_AGENTS only stops the listening agents
 });
 export const deps: RouteDeps = {
   rooms,

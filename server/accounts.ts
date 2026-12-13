@@ -70,7 +70,7 @@ export function createVault(opts: {
       const name = k.name.trim(), host = k.host.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/.*$/, "");
       const header = (k.header ?? "bearer").trim().toLowerCase() || "bearer";
       if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(name)) throw new RoomError(400, "Name it in capitals, like OPENAI_API_KEY.");
-      if (!/^(?=.{4,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/.test(host) || /(^|\.)(localhost|internal|local)$/.test(host)) throw new RoomError(400, "The site should look like api.openai.com.");
+      if (host.length > 253 || !/^(?=.{4,253}$)([a-z0-9-]+\.)+[a-z]{2,}$/.test(host) || /(^|\.)(localhost|internal|local)$/.test(host)) throw new RoomError(400, "The site should look like api.openai.com.");
       if (!/^[a-z0-9-]{1,40}$/.test(header) || ["host", "cookie", "content-length"].includes(header)) throw new RoomError(400, "The header should look like x-api-key, or leave it as bearer.");
       const value = k.value.trim();
       if (!value || value.length > 2000) throw new RoomError(400, "Paste the key itself.");

@@ -66,3 +66,21 @@ test("export route: host only, returns the issues", async () => {
     assert.deepEqual(((await ok.json()) as { issues: { noteId: string }[] }).issues.map((x) => x.noteId), ["t1"]);
   } finally { server.closeAllConnections(); server.close(); }
 });
+
+test("export: skips a todo deleted mid-export; long todos keep their full text", async () => {
+  const { rooms, id, calls } = setup("tok");
+  const host = rooms.join(id, "Ana");
+  rooms.editNote(id, "t2", host.id, { text: "x".repeat(300) });
+  let first = true;
+  const exp = createIssueExporter({ get: rooms.get, token: () => "tok", setNoteExport: rooms.setNoteExport, fetcher: async (_url, init) => {
+    if (first) { first = false; rooms.editNote(id, "t2", host.id, { remove: true }); }
+    calls.push({ url: "", auth: "", body: JSON.parse(init.body) });
+    return { ok: true, status: 201, json: async () => ({ html_url: "https://github.com/o/r/issues/9" }) };
+  } });
+  assert.deepEqual((await exp(id, "o/r")).map((x) => x.noteId), ["t1"]);
+  rooms.addNotes(id, [{ id: "t3", kind: "todo", text: "y".repeat(300), at: 1 }]);
+  await exp(id, "o/r", ["t3"]);
+  const long = calls.at(-1)!.body;
+  assert.equal(long.title.length, 250);
+  assert.ok(long.body.startsWith("y".repeat(300) + "\n"));
+});

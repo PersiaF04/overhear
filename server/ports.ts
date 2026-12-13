@@ -26,6 +26,8 @@ export interface RunInput {
   roomId?: string;
   /** The room's own Anthropic key (#52), used instead of the server's. Never logged. */
   apiKey?: string;
+  /** "agent" for short listening-agent turns (the API runner picks a faster model); builds leave it unset. */
+  purpose?: "agent" | "build";
 }
 export type RunModel = (input: RunInput) => Promise<string>;
 

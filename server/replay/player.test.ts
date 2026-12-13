@@ -13,7 +13,7 @@ function fakeRooms() {
     get: () => undefined,
     addUtterance: (_r, speakerName, text) => {
       calls.push({ op: "utterance", text });
-      return { id: "u", speakerId: "replay", speakerName, text, at: 0, directive: isDirective(text) };
+      return { id: "u", speakerId: "replay", speakerName, text, at: 0, directive: isDirective(text), ignored: false };
     },
     addNotes: (_r, notes) => { calls.push({ op: "notes", notes }); },
     addProposal: (_r, proposal) => { calls.push({ op: "proposal", proposal }); return proposal as unknown as Proposal; },

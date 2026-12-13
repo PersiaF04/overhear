@@ -8,12 +8,12 @@ const flush = () => new Promise((r) => setImmediate(r));
 const DRAW = JSON.stringify({ title: "Login", summary: "S", basedOn: ["u1"], elements: [1, 2, 3].map((i) => ({ type: "rectangle", x: i * 10, y: 0, width: 5, height: 5 })) });
 
 function fakeRooms() {
-  const room: RoomState = { id: "r", title: "", hostId: null, approvalMode: "host", participants: [], transcript: [], notes: [], canvas: [], proposals: [], agents: [], version: 0 };
+  const room: RoomState = { id: "r", title: "", hostId: null, approvalMode: "host", participants: [], transcript: [], notes: [], canvas: [], proposals: [], agents: [], version: 0, build: { status: "idle" } };
   const statuses: AgentStatus[] = [];
   const ops: RoomOps = {
     get: () => room,
     addUtterance: (_r, speakerName, text) => {
-      const u: Utterance = { id: `u${room.transcript.length + 1}`, speakerId: "p", speakerName, text, at: 0, directive: /^helper/i.test(text) };
+      const u: Utterance = { id: `u${room.transcript.length + 1}`, speakerId: "p", speakerName, text, at: 0, directive: /^helper/i.test(text), ignored: false };
       room.transcript.push(u); return u;
     },
     addNotes: (_r, notes: Note[]) => { room.notes.push(...notes); },

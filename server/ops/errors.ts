@@ -6,13 +6,14 @@ import type { BuildState } from "../../src/shared/contract.ts";
 import type { RunModel } from "../ports.ts";
 
 export type ErrorSource = "server" | "build" | "agent" | "client";
-export interface ErrorEntry { at: string; source: ErrorSource; message: string; stack?: string[] }
+/** `count` > 1: the same error repeated back to back; `at` is the latest time. */
+export interface ErrorEntry { at: string; source: ErrorSource; message: string; stack?: string[]; count?: number }
 
 const SECRET = /\b(?:sk-[\w-]{8,}|gh[pousr]_\w{16,}|github_pat_\w+|xox[a-z]-[\w-]+|AKIA[0-9A-Z]{16})/g;
 
 /** One line, capped; model output, quoted text and anything that looks like a credential are hidden. */
 export function scrub(text: unknown, max = 200): string {
-  return String(text ?? "").split("\n")[0]
+  return String(text ?? "").split(/[\r\n\u2028\u2029]/)[0]
     .replace(/(claude (?:error|exited -?\d+|timed out[^:]*)):.*/i, "$1: [details hidden]")
     .replace(/(["'`])(?:(?!\1).)*\1/g, "$1…$1") // quoted text is often what someone said or typed
     .replace(/\bbearer\s+\S+/gi, "Bearer [redacted]")
@@ -27,17 +28,23 @@ const frames = (e: unknown) => e instanceof Error && e.stack ? e.stack.split("\n
 const describe = (e: unknown) => e instanceof Error ? `${e.name}: ${e.message}` : typeof e === "string" ? e : "non-error value thrown";
 
 export function createErrorLog({ size = 50, log = (line: string) => console.error(line), now = () => new Date() } = {}) {
-  const entries: ErrorEntry[] = [];
+  // One buffer per source, so a flood of one kind (bad public requests, browser reports) can't push out failed builds.
+  const buffers = new Map<ErrorSource, { seq: number; entry: ErrorEntry }[]>();
+  let seq = 0;
   function capture(source: ErrorSource, e: unknown): void {
     const stack = source === "server" ? frames(e) : [];
     const entry: ErrorEntry = { at: now().toISOString(), source, message: scrub(describe(e)), ...(stack.length ? { stack } : {}) };
-    entries.push(entry);
-    if (entries.length > size) entries.shift();
     log(JSON.stringify({ level: "error", ...entry }));
+    const buf = buffers.get(source) ?? []; buffers.set(source, buf);
+    const last = buf.at(-1);
+    if (last?.entry.message === entry.message) { last.entry = { ...entry, count: (last.entry.count ?? 1) + 1 }; last.seq = ++seq; return; }
+    buf.push({ seq: ++seq, entry });
+    if (buf.length > size) buf.shift();
   }
   return {
     capture,
-    list: (): ErrorEntry[] => entries.slice().reverse(),
+    /** Newest first, across all sources. */
+    list: (): ErrorEntry[] => [...buffers.values()].flat().sort((a, b) => b.seq - a.seq).map((x) => x.entry),
     /** Agent turns swallow their errors (the agent shows "Model unavailable"): record them on the way. */
     watchAgents: (run: RunModel): RunModel => (input) => run(input).catch((e: unknown) => {
       if (input.purpose === "agent" && !/^aborted$/.test((e as Error)?.message)) capture("agent", e);
@@ -66,5 +73,37 @@ export function errorsRoute(log: ErrorLog, token = () => process.env.OVERHEAR_AD
     const status = !want ? 404 : req.method !== "GET" ? 405 : typeof got === "string" && same(got, want) ? 200 : 401;
     res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
     res.end(JSON.stringify(status === 200 ? { errors: log.list() } : { error: status === 404 ? "not found" : status === 405 ? "method not allowed" : "unauthorized" }));
+  };
+}
+
+const num = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : 0;
+
+/** POST /api/client-errors: a browser error report. Size-capped, rate-limited per address and overall; keeps no page content. */
+export function clientErrorsRoute(log: ErrorLog, { maxBytes = 2048, perMinute = 10, allPerMinute = 60, now = Date.now } = {}) {
+  let windowStart = 0; let all = 0; const byAddr = new Map<string, number>();
+  const allowed = (addr: string) => {
+    if (now() - windowStart >= 60_000) { windowStart = now(); all = 0; byAddr.clear(); }
+    const n = (byAddr.get(addr) ?? 0) + 1;
+    if (n > perMinute || all >= allPerMinute) return false;
+    byAddr.set(addr, n); all++;
+    return true;
+  };
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    const reply = (status: number) => { res.writeHead(status, { "cache-control": "no-store" }); res.end(); };
+    if (req.method !== "POST") return reply(405);
+    if (!allowed(req.socket.remoteAddress ?? "")) { req.resume(); return reply(429); }
+    let body = ""; let over = false;
+    req.setEncoding("utf8");
+    req.on("data", (d: string) => { if (over) return; body += d; if (body.length > maxBytes) { over = true; reply(413); } });
+    req.on("end", () => {
+      if (over) return;
+      let r: Record<string, unknown>;
+      try { r = JSON.parse(body) as Record<string, unknown>; } catch { return reply(400); }
+      if (!r || typeof r.message !== "string") return reply(400);
+      const kind = r.kind === "rejection" ? "unhandled rejection" : "error";
+      const file = typeof r.file === "string" ? r.file.split(/[?#]/)[0].slice(-80) : "";
+      log.capture("client", `${kind}: ${r.message}${file ? ` at ${file}:${num(r.line)}:${num(r.col)}` : ""}`);
+      reply(204);
+    });
   };
 }

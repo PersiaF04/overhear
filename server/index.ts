@@ -22,7 +22,7 @@ import { createDailyCap, createUsage } from "./usage.ts";
 import { createRepoReader } from "./repo/reader.ts";
 import { proposeCurrent } from "./repo/context.ts";
 import { createRecapper } from "./recap/recap.ts";
-import { createErrorLog, errorsRoute } from "./ops/errors.ts";
+import { clientErrorsRoute, createErrorLog, errorsRoute } from "./ops/errors.ts";
 import { createIssueExporter } from "./recap/issues.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 import { createJsonRoomStore } from "./persist/rooms.ts";
@@ -147,9 +147,11 @@ const pages = appPages({ apps, history }, oneshot, kitBase);
 const connectSrc = (roomId: string) => rooms.get(roomId)?.build.mode !== "oneshot" ? "'none'"
   : ["'self'", process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL).origin : ""].filter(Boolean).join(" ");
 const errorsPage = errorsRoute(errors);
+const clientErrors = clientErrorsRoute(errors);
 export const server = createServer((req, res) => {
   if (req.url === "/api/health") return health(req, res);
   if (req.url?.split("?")[0] === "/api/health/errors") return errorsPage(req, res);
+  if (req.url === "/api/client-errors") return clientErrors(req, res);
   if (/^\/apps\/[^/]+\/db\//.test(req.url ?? "")) return void dataRoutes(req, res);
   if (/^\/apps\/[^/]+\/secret\//.test(req.url ?? "")) return void secretRoutes(req, res);
   const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/(?:v\/(\d+)\/?)?(?:\?.*)?$/.exec(req.url ?? "") ?? /^\/apps\/([^/?#]+)(?:\?.*)?$/.exec(req.url ?? "") : null;

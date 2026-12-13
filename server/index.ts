@@ -11,7 +11,7 @@ import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
 import { createTts } from "./tts.ts";
 import { createSteer, voiceChange } from "./build/steer.ts";
-import type { Coordinator } from "./ports.ts";
+import type { Coordinator, RunModel } from "./ports.ts";
 import { createFileStore } from "./backends/store.ts";
 import { createDataRoutes } from "./backends/routes.ts";
 import { createSecretRoutes } from "./backends/secrets.ts";
@@ -48,13 +48,16 @@ const replay = createReplay(rooms);
 // Per-room usage counters and caps (#120, docs/usage.md): every call is counted (and refused once capped) before it queues.
 const runModel = pickRunModel();
 const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic") });
-const dailyRun = createDailyCap(); // a public server's whole-day guard on its own key (docs/hosting.md)
-const run = usage.wrap(limitConcurrency(usage.recheck((input) => {
+// A public server's whole-day guard on its own key (docs/hosting.md): checked before a room is charged, counted at dispatch.
+const daily = createDailyCap();
+const dailyCheck = (roomId?: string) => roomId && vault.token(roomId, "anthropic") ? undefined : daily.check();
+const admitted = (inner: RunModel): RunModel => (input) => { const over = dailyCheck(input.roomId); return over ? Promise.reject(over) : inner(input); };
+const run = admitted(usage.wrap(limitConcurrency(usage.recheck((input) => {
   const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
-  const over = apiKey ? undefined : dailyRun();
+  const over = apiKey ? undefined : daily.take();
   if (over) return Promise.reject(over);
   return runModel(apiKey ? { ...input, apiKey } : input);
-}), maxClaude()));
+}), maxClaude())));
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = saved?.apps ?? new Map<string, string>();
 const built = saved?.built ?? new Map<string, string>();
@@ -94,7 +97,7 @@ const versionUrl = (roomId: string, n: number, url: string) => onVercel(roomId) 
 const buildApp = createBuilder({ rooms: watched, run, built, previews, running, jobs, history, deploy, versionUrl, atomic: saved?.atomic });
 const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl, atomic: saved?.atomic }));
 /** "Build it" from the route: refused in plain words once the room is capped, else counted (#120). */
-const build: typeof buildApp = (roomId, opts) => { usage.startBuild(roomId); return buildApp(roomId, opts); };
+const build: typeof buildApp = (roomId, opts) => { const over = dailyCheck(roomId); if (over) throw over; usage.startBuild(roomId); return buildApp(roomId, opts); };
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
 const steerByVoice = (inner: Coordinator): Coordinator => ({
   nudge: (roomId) => inner.nudge(roomId),

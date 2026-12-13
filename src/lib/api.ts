@@ -5,7 +5,16 @@ import { API, type AccountKind, type AppKey, type ApprovalMode, type BuildMode, 
 export function authHeaders(url: string): Record<string, string> {
   const room = /\/api\/rooms\/([^/]+)\//.exec(url)?.[1];
   const key = room ? loadIdentity(decodeURIComponent(room))?.key : undefined;
-  return { "content-type": "application/json", ...(key ? { "x-overhear-key": key } : {}) };
+  const create = url === API.createRoom ? createToken() : undefined;
+  return { "content-type": "application/json", ...(key ? { "x-overhear-key": key } : {}), ...(create ? { "x-overhear-create-token": create } : {}) };
+}
+
+/** OVERHEAR_CREATE_TOKEN (docs/hosting.md): the owner opens the site once as /?create=<token>; this browser keeps it
+ * for this origin and sends it only when starting a room. Never in the bundle. */
+function createToken(): string | undefined {
+  const fromUrl = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("create");
+  if (fromUrl) { localStorage.setItem("overhear:create-token", fromUrl); history.replaceState(null, "", location.pathname); }
+  return fromUrl ?? (typeof localStorage === "undefined" ? undefined : localStorage.getItem("overhear:create-token") ?? undefined);
 }
 
 async function call<T>(url: string, body?: unknown): Promise<T> {

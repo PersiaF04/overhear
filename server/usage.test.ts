@@ -104,16 +104,33 @@ test("usage: partial limit edits keep the other cap; a build cap stops agents an
   await assert.rejects(queued, { status: 429 });
 });
 
-test("daily cap: off when unset; refuses past OVERHEAR_MAX_RUNS_PER_DAY with a 429, and a new UTC day starts again", () => {
-  assert.equal(Array.from({ length: 1000 }, createDailyCap({})).filter(Boolean).length, 0);
+test("daily cap: unset is off, 0 means none, a typo stops the server; a new UTC day starts again", () => {
+  const off = createDailyCap({});
+  assert.equal(Array.from({ length: 1000 }, () => off.take()).filter(Boolean).length, 0);
+  assert.equal(createDailyCap({ OVERHEAR_MAX_RUNS_PER_DAY: "0" }).take()?.status, 429);
+  for (const bad of ["-1", "1.5", "ten"]) assert.throws(() => createDailyCap({ OVERHEAR_MAX_RUNS_PER_DAY: bad }), /whole number of 0 or more/);
   let t = Date.UTC(2026, 11, 13, 23, 0);
-  const take = createDailyCap({ OVERHEAR_MAX_RUNS_PER_DAY: "2" }, () => t);
-  assert.equal(take(), undefined);
-  assert.equal(take(), undefined);
-  const err = take();
+  const cap = createDailyCap({ OVERHEAR_MAX_RUNS_PER_DAY: "2" }, () => t);
+  assert.equal(cap.take(), undefined);
+  assert.equal(cap.check(), undefined); // checking doesn't count
+  assert.equal(cap.take(), undefined);
+  const err = cap.take();
   assert.ok(err instanceof RoomError);
   assert.equal(err.status, 429);
   assert.match(err.message, /2 AI runs for today/);
   t += 2 * 3600_000;
-  assert.equal(take(), undefined);
+  assert.equal(cap.take(), undefined);
+});
+
+test("usage: a run the daily cap refused gives the room its run back, so the room works after the reset", async () => {
+  const rooms = createRooms(); const id = rooms.createRoom("U").id;
+  const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: () => false, env: { OVERHEAR_MAX_RUNS_PER_ROOM: "1" } });
+  let t = Date.UTC(2026, 11, 13, 12); const cap = createDailyCap({ OVERHEAR_MAX_RUNS_PER_DAY: "0" }, () => t);
+  const run = usage.wrap(async () => { const over = cap.take(); if (over) throw over; return "ok"; });
+  await assert.rejects(run({ system: "s", prompt: "p", timeoutMs: 1, roomId: id }), { status: 429 });
+  assert.equal(rooms.get(id)!.usage!.runs, 0);
+  assert.equal(rooms.get(id)!.usage!.inputChars, 0);
+  assert.equal(rooms.get(id)!.usage!.capped, undefined);
+  await assert.rejects(run({ system: "", prompt: "boom", timeoutMs: 1, roomId: id }), { status: 429 });
+  assert.equal(rooms.get(id)!.usage!.runs, 0);
 });

@@ -15,6 +15,13 @@ import { LiveApp } from "./features/app/LiveApp.tsx";
 
 export function Room({ roomId }: { roomId: string }) {
   const [pid, setPid] = useState(() => { const me = loadIdentity(roomId); return me?.key ? me.participantId : null; });
+  const [consentSkipped, setConsentSkipped] = useState(false);
+  // #132: a dead saved identity got cleared by a 403 — ask for the name again.
+  useEffect(() => {
+    const rejoin = () => { setPid(null); setConsentSkipped(false); };
+    addEventListener("overhear:rejoin", rejoin);
+    return () => removeEventListener("overhear:rejoin", rejoin);
+  }, []);
   const { room, me, error, deleted } = useRoom(roomId, pid);
   const phone = useNarrow();
 
@@ -30,7 +37,8 @@ export function Room({ roomId }: { roomId: string }) {
   );
   if (!pid) return <JoinPrompt roomId={roomId} onJoined={setPid} />;
   // #119: nobody's voice is used until they agree — people only, not voice helpers' speaker rows.
-  if (me && me.kind !== "shared-mic-speaker" && !me.consentedAt) return <ConsentPrompt roomId={roomId} me={me} />;
+  if (me && me.kind !== "shared-mic-speaker" && !me.consentedAt && !consentSkipped)
+    return <ConsentPrompt roomId={roomId} me={me} onSkip={() => setConsentSkipped(true)} />;
 
   const props = { room, me };
   if (phone) return <><PhoneRoom {...props} /><ResearchPopup {...props} /><LiveApp {...props} /></>;
@@ -76,14 +84,21 @@ function JoinPrompt({ roomId, onJoined }: { roomId: string; onJoined: (id: strin
   );
 }
 
-/** #119: one plain step before the room — agreeing lets the server listen and take what you say. */
-function ConsentPrompt({ roomId, me }: { roomId: string; me: Participant }) {
+/** #119: one plain step before the room — agreeing lets the server listen and take what you say.
+ * Watching without agreeing is allowed; a server without the consent route (404) skips the step. */
+function ConsentPrompt({ roomId, me, onSkip }: { roomId: string; me: Participant; onSkip: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function agree() {
     if (busy) return;
     setBusy(true);
-    try { await api.consent(roomId, me.id); } catch (err) { setError((err as Error).message); setBusy(false); }
+    try {
+      await api.consent(roomId, me.id);
+    } catch (err) {
+      if ((err as { status?: number }).status === 404) { onSkip(); return; } // older server: no consent route
+      setError((err as Error).message);
+      setBusy(false);
+    }
   }
   return (
     <main className="grid h-full place-items-center px-6">
@@ -93,6 +108,7 @@ function ConsentPrompt({ roomId, me }: { roomId: string; me: Participant }) {
         <button className="btn btn-air h-12 text-base" onClick={agree} disabled={busy}>
           {busy ? "Joining…" : "Agree and join"}
         </button>
+        <button className="text-sm text-muted underline underline-offset-2" onClick={onSkip}>Just watch for now</button>
         {error && <p role="alert" className="text-air">{error}</p>}
       </div>
     </main>

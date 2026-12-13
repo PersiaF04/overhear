@@ -51,6 +51,17 @@ test("running things are reset on load: nobody listens, agents idle, a build in 
   assert.equal(back.accounts, undefined);
 });
 
+test("a build going live is saved at once, so a hard kill right after restores it live (no flush)", () => {
+  const dir = fresh();
+  const rooms = createRooms({ store: createJsonRoomStore(dir, quiet), saveDelayMs: 10_000 });
+  const room = rooms.createRoom("Plan");
+  rooms.setBuild(room.id, { status: "building" });
+  rooms.setBuild(room.id, { status: "live", url: "/apps/x/", versions: [{ n: 1, url: "/apps/x/v/1/", at: 1 }] });
+  const back = createRooms({ store: createJsonRoomStore(dir, quiet) }).get(room.id)!;
+  assert.equal(back.build.status, "live");
+  assert.equal(back.build.versions?.length, 1);
+});
+
 test("join keys are never written to disk, only their hashes", () => {
   const dir = fresh();
   const { rooms, ana } = seeded(dir);

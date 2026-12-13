@@ -69,6 +69,13 @@ class RoomTest(unittest.TestCase):
         ])
         self.assertEqual(FakeServer.keys, [None, "k1", None, "k3", "k1"])
 
+    def test_voice_matching_is_off_unless_the_room_says_on(self):  # #163
+        room = Room("http://127.0.0.1:1", "ABCDE")
+        self.assertFalse(room.matching())  # unreachable: off
+        for state, want in [({"voiceMatching": True}, True), ({"voiceMatching": False}, False), ({}, False)]:
+            room.state = lambda s=state: s
+            self.assertEqual(room.matching(), want)
+
 
 class FakeSocket:
     """Stands in for the ElevenLabs realtime WebSocket: replays canned messages, records what was sent."""

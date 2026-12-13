@@ -220,6 +220,8 @@ export function createRooms(opts: RoomsOptions = {}) {
     const room = must(roomId);
     room.build = { ...room.build, ...patch };
     changed(room);
+    // A published app is on disk already (persist/apps.ts); save its room now too, not after the debounce.
+    if (patch.status === "live") saver?.now(room);
   }
 
   /** The public view of the room's connected accounts (server/accounts.ts keeps the secrets). */

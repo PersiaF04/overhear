@@ -4,10 +4,10 @@ import type { RoomState, Utterance } from "../../src/shared/contract.ts";
 import { agentById, buildPrompt, extractJson, parseOutput, routeDirective } from "./agents.ts";
 
 const u = (id: string, text: string, directive = false): Utterance =>
-  ({ id, speakerId: "p1", speakerName: "Ana", text, at: 0, directive });
+  ({ id, speakerId: "p1", speakerName: "Ana", text, at: 0, directive, ignored: false });
 
 const room = (): RoomState => ({
-  id: "r", title: "t", hostId: null, approvalMode: "host", participants: [], notes: [], canvas: [], agents: [], version: 0,
+  id: "r", title: "t", hostId: null, approvalMode: "host", participants: [], notes: [], canvas: [], agents: [], version: 0, build: { status: "idle" },
   transcript: [u("u1", "We need a login screen"), u("u2", "helper, draw it", true)],
   proposals: [{ id: "x", agentId: "sketcher", kind: "mockup", title: "Login v1", summary: "", elements: [], notes: [], basedOn: [], status: "pending", votes: {}, createdAt: 0 }],
 });

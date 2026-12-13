@@ -9,13 +9,14 @@ type Skeletons = Parameters<typeof convertToExcalidrawElements>[0];
 const withPoints = (els: SkeletonElement[]) => els.map((e) =>
   (e.type === "arrow" || e.type === "line") && !e.points ? { ...e, points: [[0, 0], [e.width ?? 0, e.height ?? 0]] } : e);
 
-function Preview({ proposal }: { proposal: Proposal }) {
+/** SVG for any element list; `cacheKey` pins it so room polls don't re-export (elements are fixed per proposal). */
+function Elements({ elements, label, cacheKey, h = "h-[160px]" }: { elements: SkeletonElement[]; label: string; cacheKey: string; h?: string }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let live = true;
     // Agent output can be malformed; convert inside the promise so a bad drawing only breaks its own preview.
     Promise.resolve().then(() => exportToSvg({
-      elements: convertToExcalidrawElements(withPoints(proposal.elements) as Skeletons, { regenerateIds: false }),
+      elements: convertToExcalidrawElements(withPoints(elements) as Skeletons, { regenerateIds: false }),
       files: null, exportPadding: 12,
       appState: { exportBackground: true, viewBackgroundColor: "#ffffff" },
     })).then((svg: SVGSVGElement) => {
@@ -27,12 +28,31 @@ function Preview({ proposal }: { proposal: Proposal }) {
       box.current.replaceChildren(svg);
     }).catch(() => { if (live && box.current) box.current.textContent = "Preview unavailable"; });
     return () => { live = false; };
-    // Elements are fixed per proposal, so the id is enough.
-  }, [proposal.id]); // oxlint-disable-line react-hooks/exhaustive-deps
+  }, [cacheKey]); // oxlint-disable-line react-hooks/exhaustive-deps
 
-  if (!proposal.elements.length) return null;
-  return <div ref={box} aria-label={`Preview of ${proposal.title}`} role="img"
-    className="grid h-[160px] place-items-center overflow-hidden rounded-sm border border-line bg-white text-sm text-muted" />;
+  if (!elements.length) return null;
+  return <div ref={box} aria-label={label} role="img"
+    className={`grid ${h} place-items-center overflow-hidden rounded-sm border border-line bg-white text-sm text-muted`} />;
 }
+const ElementsPreview = memo(Elements, (a, b) => a.cacheKey === b.cacheKey);
 
+function Preview({ proposal }: { proposal: Proposal }) {
+  return <ElementsPreview elements={proposal.elements} label={`Preview of ${proposal.title}`} cacheKey={proposal.id} />;
+}
 export const ProposalPreview = memo(Preview, (a, b) => a.proposal.id === b.proposal.id);
+
+/** A revision card shows the drawing as it is and as proposed, side by side. */
+export function BeforeAfter({ proposal: p }: { proposal: Proposal }) {
+  return (
+    <div className="grid grid-cols-2 gap-1.5">
+      <figure className="min-w-0">
+        <ElementsPreview elements={p.before ?? []} label={`${p.title}, as it is now`} cacheKey={`${p.id}-before`} h="h-[110px]" />
+        <figcaption className="pt-0.5 text-center text-xs text-muted">Now</figcaption>
+      </figure>
+      <figure className="min-w-0">
+        <ElementsPreview elements={p.elements} label={`${p.title}, after the change`} cacheKey={`${p.id}-after`} h="h-[110px]" />
+        <figcaption className="pt-0.5 text-center text-xs text-muted">After</figcaption>
+      </figure>
+    </div>
+  );
+}

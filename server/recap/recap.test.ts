@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { createRooms } from "../room.ts";
 import { createRoutes } from "../routes.ts";
 import { createRecapper, esc, toMarkdown, withOrigin } from "./recap.ts";
+import { createUsage } from "../usage.ts";
 import type { Recap } from "../../src/shared/contract.ts";
 
 function room() {
@@ -92,4 +93,13 @@ test("recap: a summary the daily cap refused is asked again later, same room ver
   assert.equal((await recap(id))!.summary, "Later.");
   assert.equal((await recap(id))!.summary, "Later.");
   assert.equal(calls, 2);
+});
+
+test("recap: a model failure stays cached: asking again with no new content doesn't charge another run", async () => {
+  const rooms = createRooms(); const id = rooms.createRoom("R").id;
+  const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: () => false, env: {} });
+  const recap = createRecapper((x) => rooms.get(x), usage.wrap(async () => { throw new Error("no key"); }));
+  assert.equal((await recap(id))!.summary, undefined);
+  assert.equal((await recap(id))!.summary, undefined);
+  assert.equal(rooms.get(id)!.usage!.runs, 1);
 });

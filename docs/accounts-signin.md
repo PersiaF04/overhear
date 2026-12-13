@@ -1,0 +1,74 @@
+# Sign in (optional user accounts, #94)
+
+Rooms work without an account, as before: anyone with the link joins as a guest and gets a join key. Signing in
+with GitHub or Google only adds two things:
+
+- **You stay you across devices.** Join a room signed in and your participant is linked to your account
+  (`Participant.userId`). On your phone, signed in to the same account, `POST /api/me/rooms/:id/key` gives you the
+  same participant and key, so you are not a second person in the room.
+- **My rooms.** `GET /api/me/rooms` lists the rooms you hosted or joined while signed in, newest first.
+
+Nothing else changes: hosts are still the first to join, guests can do everything members can, and nothing asks
+a guest to sign in.
+
+## Turning it on
+
+Sign-in is off unless the server has a session secret and at least one provider. With none set,
+`GET /api/auth/providers` returns `{ "providers": [] }` and the UI hides every sign-in control.
+
+| Env var | What |
+|---|---|
+| `OVERHEAR_SESSION_SECRET` | 32+ random characters (`node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`). Signs the cookies. Changing it signs everyone out. |
+| `OVERHEAR_GITHUB_CLIENT_ID`, `OVERHEAR_GITHUB_CLIENT_SECRET` | A GitHub OAuth app (github.com/settings/developers → New OAuth App). |
+| `OVERHEAR_GOOGLE_CLIENT_ID`, `OVERHEAR_GOOGLE_CLIENT_SECRET` | A Google OAuth client, type "Web application" (console.cloud.google.com → APIs & Services → Credentials). |
+| `PUBLIC_URL` | The site's address, e.g. `https://overhear.example.com`. Used to build the redirect URL. |
+
+A provider is offered only when both its id and secret are set. The redirect (callback) URL to register with each
+provider is `<PUBLIC_URL>/api/auth/github/callback` and `<PUBLIC_URL>/api/auth/google/callback`; for local work,
+also register `http://localhost:8787/api/auth/<provider>/callback` (use `localhost`, which browsers treat as secure).
+Google scopes: `openid email profile`. GitHub scope: `read:user`.
+
+## How sign-in works
+
+Authorization code flow with PKCE (S256) and a `state` value, using only node built-ins (`crypto`, `fetch`):
+
+1. `GET /api/auth/:provider/start?returnTo=/r/abcde` makes a random `state` and PKCE verifier, puts them (with
+   `returnTo`, which must be a path on this site) in a short-lived signed cookie, and redirects to the provider.
+2. The provider sends the browser to `/api/auth/:provider/callback?code&state`. The server checks `state` against
+   the cookie (mismatch = refused), exchanges the code with the verifier, reads the profile once, and throws the
+   provider's access token away.
+3. It finds or creates the User for that provider account, sets the session cookie and redirects to `returnTo`.
+   Any failure redirects to `returnTo?signin=failed` with no session.
+
+## The session cookie
+
+`__Host-overhear_session`: `HttpOnly; Secure; SameSite=Lax; Path=/`, valid 30 days. It holds only the user id and
+an expiry, signed with HMAC-SHA256 under `OVERHEAR_SESSION_SECRET`; a changed or forged cookie counts as signed
+out. `POST /api/auth/logout` clears it. SameSite=Lax keeps other sites from sending it with their POSTs.
+
+## Join keys for signed-in people
+
+A guest's join key is random, and only its hash is stored (`data/rooms/<id>.keys.json`). A signed-in person's key is
+derived instead: HMAC of the room, participant and user under the session secret. The server can therefore give the
+same key to each of your devices without storing it. Only its hash is saved, as for guests.
+
+## What is stored
+
+`data/users.json`, one entry per account: Overhear's id, the provider and the provider's account id, name, email
+(if the provider shares it), avatar URL, and when it was created. **No provider tokens**: the access token is used
+once to read the profile and then dropped. Rooms store only `userId` on the participant.
+
+## Deleting an account
+
+`POST /api/me { "delete": true }` removes the entry from `data/users.json`, unlinks the user from every room's
+participants (they stay in the room as a guest, keeping their key) and signs the browser out. Deleting a room is
+separate (docs/privacy.md).
+
+## UI (Devin)
+
+- On load, `GET /api/auth/providers`; if empty, show nothing about accounts.
+- Otherwise, a quiet "Sign in" in the header with one button per provider (a link to `authStart`, with `returnTo`
+  the current path). Signed in (`GET /api/me` → 200): avatar and name, with My rooms and Sign out.
+- My rooms: the list from `GET /api/me/rooms`; opening one calls `POST myKey` and stores the key as a join reply.
+- `?signin=failed` on return: a short "Sign-in didn't work. Try again." message.
+- The join screen never requires sign-in.

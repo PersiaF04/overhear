@@ -1,8 +1,10 @@
 // In-memory room store. Every mutation bumps version and notifies SSE subscribers.
-import { randomUUID, randomInt, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, randomInt, randomBytes, timingSafeEqual } from "node:crypto";
 import { isDirective } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
+import { debouncedSaver, restored, type RoomStore } from "./persist/rooms.ts";
+import { claim, owner, silenced } from "./speakers.ts";
 
 export const PALETTE = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
 const TRANSCRIPT_LIMIT = 300;
@@ -24,6 +26,9 @@ export interface RoomsOptions {
   coordinator?: Coordinator;
   now?: () => number;
   id?: (kind: "room" | "item") => string;
+  /** Saves rooms so they survive a restart (#94); without it rooms live in memory only. */
+  store?: RoomStore;
+  saveDelayMs?: number;
 }
 
 export type Rooms = ReturnType<typeof createRooms>;
@@ -40,6 +45,17 @@ export function createRooms(opts: RoomsOptions = {}) {
   let coordinator = opts.coordinator;
   const rooms = new Map<string, RoomState>();
   const subs = new Map<string, Set<(s: RoomState) => void>>();
+  /** participantId -> SHA-256 of the key they got at join. Only the hash is kept and saved; the browser holds the key. */
+  const hashes = new Map<string, Buffer>();
+  const sha = (key: string) => createHash("sha256").update(key).digest();
+  const hashesOf = (room: RoomState) => Object.fromEntries(room.participants.flatMap((p) => hashes.has(p.id) ? [[p.id, hashes.get(p.id)!.toString("hex")]] : []));
+  const saver = opts.store && debouncedSaver(opts.store, hashesOf, opts.saveDelayMs);
+  for (const { room: r, keyHashes } of opts.store?.loadAll() ?? []) {
+    rooms.set(r.id, restored(r, now()));
+    for (const [pid, hex] of Object.entries(keyHashes)) hashes.set(pid, Buffer.from(hex, "hex"));
+    // A host whose key can't be checked any more could never act again: the next to join becomes host, as in a new room.
+    if (r.hostId && !hashes.has(r.hostId)) r.hostId = null;
+  }
 
   function must(roomId: string): RoomState {
     const room = rooms.get(roomId);
@@ -54,6 +70,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   function changed(room: RoomState): void {
     room.version++;
     for (const fn of subs.get(room.id) ?? []) fn(room);
+    saver?.schedule(room);
   }
 
   function createRoom(title?: string): RoomState {
@@ -63,34 +80,37 @@ export function createRooms(opts: RoomsOptions = {}) {
     const agent = (aid: string, name: string, role: string): AgentStatus => ({ id: aid, name, role, state: "idle", updatedAt: t });
     const room: RoomState = {
       id: roomId, title: title?.trim() || "Hackathon room", hostId: null, approvalMode: "host", build: { status: "idle" },
-      participants: [], transcript: [], notes: [], canvas: [], proposals: [],
+      participants: [], transcript: [], notes: [], canvas: [], drawings: [], proposals: [],
       agents: [agent("scribe", "Scribe", "notes"), agent("sketcher", "Sketcher", "mockups"), agent("architect", "Architect", "architecture")],
       version: 0,
     };
     rooms.set(roomId, room);
+    saver?.schedule(room);
     return room;
   }
 
-  function join(roomId: string, name: string): Participant {
+  function join(roomId: string, name: string, kind?: Participant["kind"]): Participant {
     const room = must(roomId);
     const p: Participant = {
       id: id("item"), name, color: PALETTE[room.participants.length % PALETTE.length], listening: false, muted: false, joinedAt: now(),
+      ...kind && { kind },
     };
     room.participants.push(p);
     if (!room.hostId) room.hostId = p.id;
-    keys.set(p.id, randomBytes(18).toString("base64url"));
+    const key = randomBytes(18).toString("base64url");
+    issued.set(p.id, key);
+    hashes.set(p.id, sha(key));
     changed(room);
     return p;
   }
 
-  /** The secret this participant got at join (never in RoomState, which every browser sees). */
-  const keys = new Map<string, string>();
-  function keyOf(participantId: string): string | undefined { return keys.get(participantId); }
+  /** The secret this participant got at join (never in RoomState, which every browser sees). Memory only, for the join reply. */
+  const issued = new Map<string, string>();
+  function keyOf(participantId: string): string | undefined { return issued.get(participantId); }
+  /** Compares hashes, so a key checks the same before and after a restart. */
   function keyMatches(participantId: string, key: string | undefined): boolean {
-    const want = keys.get(participantId);
-    if (!want || !key) return false;
-    const a = Buffer.from(want), b = Buffer.from(key);
-    return a.length === b.length && timingSafeEqual(a, b);
+    const want = hashes.get(participantId);
+    return !!want && !!key && timingSafeEqual(want, sha(key));
   }
 
   function setListening(roomId: string, participantId: string, listening: boolean): void {
@@ -106,7 +126,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     member(room, participantId);
     if (participantId !== targetId && room.hostId !== participantId) throw new RoomError(403, "only the host can mute others");
     member(room, targetId).muted = muted;
-    for (const u of room.transcript) if (u.speakerId === targetId) u.ignored = muted;
+    for (const u of room.transcript) if (u.speakerId === targetId || u.voiceId === targetId) u.ignored = silenced(room, u);
     changed(room);
   }
 
@@ -137,16 +157,49 @@ export function createRooms(opts: RoomsOptions = {}) {
     Object.assign(a, { state: "listening", task: `${verdict}: ${p.title}`, updatedAt: now() });
   }
 
+  /** #93: a revision is stale once its drawing no longer has the elements it was proposed against. */
+  function overtaken(room: RoomState, p: Proposal): boolean {
+    if (!p.revises) return false;
+    const d = room.drawings?.find((x) => x.id === p.revises);
+    return !d || (p.before ?? []).map((e) => e.id).join("\n") !== d.elementIds.join("\n");
+  }
+
+  /** Puts an approved proposal on the canvas: a new drawing, or a new version of the one it revises. */
+  function land(room: RoomState, p: Proposal): void {
+    for (const e of p.elements) e.id ??= id("item");
+    const ids = p.elements.map((e) => e.id!);
+    const drawings = (room.drawings ??= []);
+    const d = p.revises ? drawings.find((x) => x.id === p.revises) : undefined;
+    if (d) {
+      const old = new Set(d.elementIds);
+      const kept = room.canvas.filter((e) => !e.id || !old.has(e.id));
+      room.canvas.splice(0, room.canvas.length, ...kept);
+      Object.assign(d, { title: p.title, elementIds: ids, version: d.version + 1, proposalId: p.id, updatedAt: now() });
+    } else if (ids.length) {
+      drawings.push({ id: `d${drawings.length + 1}`, title: p.title, kind: p.kind, agentId: p.agentId, elementIds: ids, version: 1, proposalId: p.id, updatedAt: now() });
+    }
+    room.canvas.push(...p.elements);
+    room.notes.push(...p.notes);
+  }
+
+  /** Rejects pending revisions that an approved one has overtaken. */
+  function sweep(room: RoomState): void {
+    for (const p of room.proposals) {
+      if (p.status !== "pending" || !overtaken(room, p)) continue;
+      Object.assign(p, { status: "rejected", summary: "Overtaken by a newer version" });
+      release(room, p);
+    }
+  }
+
   /** Re-decides every pending proposal; approved ones land on the canvas and notes once. */
   function settle(room: RoomState): void {
+    sweep(room); // also catches a revision proposed against a version that changed while the agent was drawing
     for (const p of room.proposals) {
       if (p.status !== "pending") continue;
       p.status = decide(room, p);
-      if (p.status === "approved") {
-        room.canvas.push(...p.elements);
-        room.notes.push(...p.notes);
-      }
+      if (p.status === "approved") land(room, p);
       if (p.status !== "pending") release(room, p);
+      if (p.status === "approved" && p.revises) sweep(room);
     }
   }
 
@@ -199,6 +252,22 @@ export function createRooms(opts: RoomsOptions = {}) {
     return n;
   }
 
+  /** "That's me" on a shared-mic speaker, or with remove its undo (#104, server/speakers.ts). */
+  function claimSpeaker(roomId: string, participantId: string, speakerId: string, remove = false): Participant {
+    const room = must(roomId);
+    const speaker = room.participants.find((x) => x.id === speakerId);
+    if (!speaker) throw new RoomError(404, "speaker not found");
+    const p = claim(room, member(room, participantId), speaker, remove);
+    changed(room);
+    return p;
+  }
+
+  /** #121: remembers where a note was exported, so it is never exported twice. */
+  function setNoteExport(roomId: string, noteId: string, exported: NonNullable<Note["exported"]>): void {
+    const room = must(roomId), n = room.notes.find((x) => x.id === noteId);
+    if (n) { n.exported = { ...n.exported, ...exported }; changed(room); }
+  }
+
   function subscribe(roomId: string, fn: (s: RoomState) => void): () => void {
     let set = subs.get(roomId);
     if (!set) subs.set(roomId, (set = new Set()));
@@ -210,9 +279,11 @@ export function createRooms(opts: RoomsOptions = {}) {
     get: (roomId) => rooms.get(roomId),
     addUtterance(roomId, speakerName, text, speakerId) {
       const room = must(roomId);
+      const said = room.participants.find((p) => p.id === speakerId);
+      const who = owner(room, said); // a claimed shared-mic voice speaks as the person who claimed it (#104)
       const u: Utterance = {
-        id: id("item"), speakerId: speakerId ?? "replay", speakerName, text, at: now(), directive: isDirective(text),
-        ignored: room.participants.some((p) => p.id === speakerId && p.muted),
+        id: id("item"), speakerId: who?.id ?? speakerId ?? "replay", speakerName: who?.name ?? speakerName, text, at: now(),
+        directive: isDirective(text), ignored: !!who?.muted || !!said?.muted, ...who !== said && { voiceId: said!.id },
       };
       room.transcript.push(u);
       if (room.transcript.length > TRANSCRIPT_LIMIT) room.transcript.splice(0, room.transcript.length - TRANSCRIPT_LIMIT);
@@ -232,6 +303,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       }
       const p: Proposal = { ...np, id: id("item"), status: "pending", votes: {}, createdAt: now() };
       room.proposals.push(p);
+      sweep(room); // a revision of a drawing that changed while the agent was drawing never shows as pending
       const agent = room.agents.find((a) => a.id === np.agentId);
       if (agent) agent.log = [...agent.log ?? [], { at: now(), text: `Drew "${np.title}": waiting for approval` }].slice(-AGENT_LOG);
       changed(room);
@@ -254,8 +326,12 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    createRoom, join, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setRepo, editNote,
+    createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
+    /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */
+    ids: () => [...rooms.keys()],
+    /** Writes pending saves now; call on shutdown. */
+    flush: () => saver?.flush(),
   };
 }

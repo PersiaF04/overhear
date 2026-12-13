@@ -40,9 +40,18 @@ function said(room: RoomState): string[] {
   return lines.length ? ["## What the team said (most recent last)", ...lines.map((u) => `- ${u.speakerName}: ${u.text.replace(/\s+/g, " ").trim()}`), ""] : [];
 }
 
+/** #93: approved proposals as they stand now: each drawing's current version (older versions stay in the
+ * approval history but are left out) plus approved proposals that drew nothing. */
+export function currentDesigns<P extends { id: string; status: string; elements?: unknown[] }>(room: { proposals: P[]; drawings?: { proposalId: string }[] }): P[] {
+  const approved = room.proposals.filter((p) => p.status === "approved");
+  if (!room.drawings) return approved; // older rooms: no drawings to go by
+  const live = new Set(room.drawings.map((d) => d.proposalId));
+  return approved.filter((p) => live.has(p.id) || !p.elements?.length);
+}
+
 export function makeBrief(room: RoomState): string {
   const idea = room.notes.find((n) => n.kind === "idea")?.text ?? room.title;
-  const approved = room.proposals.filter((p) => p.status === "approved");
+  const approved = currentDesigns(room);
   return [
     `# ${room.title}`, "", `Product idea: ${idea.replace(/\s+/g, " ").trim()}`, "",
     ...section("Decisions", room.notes, "decision"),

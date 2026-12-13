@@ -153,3 +153,45 @@ test("agents keep a short plain-words log of what they did", () => {
   assert.deepEqual(rooms.get(r.id)!.agents.find((a) => a.id === "sk")!.log!.map((l) => l.text),
     ["Listening", "Reading the last few lines", "Drawing the desk finder", 'Drew "Desk finder": waiting for approval']);
 });
+
+test("#93: drawings get ids and versions; a revision replaces its drawing in place", () => {
+  const { rooms, room, a } = setup();
+  const draw = (title: string, ids: string[], revises?: string) => rooms.addProposal(room.id, {
+    agentId: "sketcher", kind: "mockup", title, summary: "s", basedOn: [], notes: [], revises,
+    elements: ids.map((i) => ({ type: "rectangle", id: i, x: 0, y: 0 })),
+    before: revises ? room.canvas.filter((e) => room.drawings!.find((d) => d.id === revises)!.elementIds.includes(e.id!)) : undefined,
+  });
+  rooms.vote(room.id, draw("Home", ["a1", "a2"]).id, a.id, "approve");
+  rooms.vote(room.id, draw("Other", ["o1"]).id, a.id, "approve");
+  assert.deepEqual(room.drawings!.map((d) => [d.id, d.title, d.version, d.elementIds]), [["d1", "Home", 1, ["a1", "a2"]], ["d2", "Other", 1, ["o1"]]]);
+  const rev = draw("Home v2", ["b1", "b2", "b3"], "d1");
+  assert.deepEqual(rev.before!.map((e) => e.id), ["a1", "a2"]);
+  rooms.vote(room.id, rev.id, a.id, "approve");
+  assert.deepEqual(room.canvas.map((e) => e.id), ["o1", "b1", "b2", "b3"]);
+  assert.deepEqual(room.drawings!.map((d) => [d.id, d.title, d.version, d.proposalId]), [["d1", "Home v2", 2, rev.id], ["d2", "Other", 1, room.drawings![1].proposalId]]);
+  const no = draw("Home v3", ["c1"], "d1");
+  rooms.vote(room.id, no.id, a.id, "reject");
+  assert.deepEqual(room.canvas.map((e) => e.id), ["o1", "b1", "b2", "b3"], "rejecting leaves the drawing alone");
+  assert.equal(room.drawings![0].version, 2);
+});
+
+test("#93: a stale revision is rejected as overtaken; elements without ids get one", () => {
+  const { rooms, room, a } = setup();
+  rooms.vote(room.id, rooms.addProposal(room.id, { agentId: "architect", kind: "flow", title: "F", summary: "", basedOn: [], notes: [], elements: [{ type: "rectangle", x: 0, y: 0 }] }).id, a.id, "approve");
+  const d1 = room.drawings![0];
+  assert.ok(d1.elementIds[0], "pushed element got an id");
+  const before = room.canvas.slice();
+  const stale = rooms.addProposal(room.id, { agentId: "architect", kind: "flow", title: "F2", summary: "", basedOn: [], notes: [], revises: "d1", before, elements: [{ type: "rectangle", id: "x", x: 0, y: 0 }] });
+  const fresh = rooms.addProposal(room.id, { agentId: "sketcher", kind: "mockup", title: "F3", summary: "", basedOn: [], notes: [], revises: "d1", before, elements: [{ type: "rectangle", id: "y", x: 0, y: 0 }] });
+  rooms.vote(room.id, fresh.id, a.id, "approve");
+  assert.equal(stale.status, "rejected");
+  assert.equal(stale.summary, "Overtaken by a newer version");
+  assert.deepEqual([d1.version, room.canvas.map((e) => e.id)], [2, ["y"]]);
+});
+
+test("#93: a revision proposed against an outdated version is rejected on arrival", () => {
+  const { rooms, room, a } = setup();
+  rooms.vote(room.id, rooms.addProposal(room.id, { agentId: "sketcher", kind: "mockup", title: "H", summary: "", basedOn: [], notes: [], elements: [{ type: "rectangle", id: "h", x: 0, y: 0 }] }).id, a.id, "approve");
+  const p = rooms.addProposal(room.id, { agentId: "sketcher", kind: "mockup", title: "H2", summary: "", basedOn: [], notes: [], revises: "d1", before: [], elements: [{ type: "rectangle", id: "k", x: 0, y: 0 }] });
+  assert.deepEqual([p.status, p.summary, room.canvas.map((e) => e.id)], ["rejected", "Overtaken by a newer version", ["h"]]);
+});

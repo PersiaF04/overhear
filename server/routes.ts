@@ -41,6 +41,8 @@ export interface RouteDeps {
   recap?: (roomId: string) => Promise<Recap | undefined>;
   /** #121: todos to GitHub issues (server/recap/issues.ts). */
   exportIssues?: (roomId: string, repo: string, todoIds?: string[]) => Promise<ExportedIssue[]>;
+  /** #122: the landing page's waitlist (server/waitlist.ts); absent = 404. */
+  waitlist?: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 }
 
 const digest = (s: string) => createHash("sha256").update(s).digest();
@@ -230,6 +232,7 @@ export function createRoutes(deps: RouteDeps) {
     try {
       const url = new URL(req.url ?? "/", "http://x");
       const path = url.pathname;
+      if (path === "/api/waitlist" && deps.waitlist) return await deps.waitlist(req, res);
       if (path === "/api/rooms" && req.method === "POST") {
         if (deps.createToken && !sameSecret(req.headers["x-overhear-create-token"], deps.createToken)) {
           throw new RoomError(403, "Only this server's owner can start rooms here. Ask them for a room link.");

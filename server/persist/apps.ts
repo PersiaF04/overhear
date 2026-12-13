@@ -55,14 +55,17 @@ export function loadAppFiles(dir: string, log: (line: string) => void = console.
       const idx = JSON.parse(readFileSync(join(d, "index.json"), "utf8")) as { live?: string; built?: string; pages?: string[]; versions?: number };
       // First layout (#124): live.html, built.html, v<n>.html and { versions: n }; read as is, rewritten on the next save.
       if (typeof idx.versions === "number") Object.assign(idx, { live: "live.html", built: "built.html", pages: Array.from({ length: idx.versions }, (_, i) => `v${i + 1}.html`) });
+      // Each page loads on its own: one unreadable file doesn't hide the room's other pages.
       const page = (name: string) => {
-        if (!/^([0-9a-f]+|live|built|v\d+)\.html$/.test(name)) throw new Error(`bad page name ${name}`);
-        return existsSync(join(d, name)) || !["live.html", "built.html"].includes(name) ? readFileSync(join(d, name), "utf8") : undefined;
+        try {
+          if (!/^([0-9a-f]+|live|built|v\d+)\.html$/.test(name)) throw new Error(`bad page name ${name}`);
+          return readFileSync(join(d, name), "utf8");
+        } catch (e) { if (typeof idx.versions !== "number" || /^v/.test(name)) log(`apps: ${roomId}: couldn't read ${name} (${(e as Error).message})`); }
       };
       const live = idx.live && page(idx.live), code = idx.built && page(idx.built);
       if (live !== undefined) apps.set(roomId, live);
       if (code !== undefined) built.set(roomId, code);
-      if (idx.pages?.length) history.set(roomId, idx.pages.map((n) => page(n)!));
+      if (idx.pages?.length) history.set(roomId, idx.pages.map((n) => page(n) ?? ""));
     } catch (e) { log(`apps: skipped ${roomId} (${(e as Error).message})`); }
   }
   type Room = { live?: string; code?: string; pages?: string[] };

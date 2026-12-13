@@ -1,6 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appPages, loadAppFiles, publish } from "./apps.ts";
@@ -137,4 +137,17 @@ test("apps saved in the first layout (live.html, v<n>.html, { versions }) still 
   mkdirSync(join(dir, "R"), { recursive: true });
   for (const [f, t] of [["live.html", "v2"], ["built.html", "v2"], ["v1.html", "v1"], ["v2.html", "v2"], ["index.json", '{"versions":2}']]) writeFileSync(join(dir, "R", f), t);
   check(loadAppFiles(dir), "v2", ["v1", "v2"], "legacy");
+});
+
+test("one unreadable page doesn't hide the room's other pages", async () => {
+  const dir = fresh();
+  const a = loadAppFiles(dir);
+  await publish("R", "code", { ...a, deploy: async (id) => { a.apps.set(id, "live page"); return ""; } });
+  const { built: name } = JSON.parse(readFileSync(join(dir, "R", "index.json"), "utf8")) as { built: string };
+  rmSync(join(dir, "R", name));
+  const lines: string[] = [];
+  const b = loadAppFiles(dir, (l) => lines.push(l));
+  assert.equal(b.apps.get("R"), "live page");
+  assert.equal(b.built.get("R"), undefined);
+  assert.equal(lines.length, 2); // the code and version 1 (the same file)
 });

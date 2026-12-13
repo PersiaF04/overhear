@@ -13,7 +13,7 @@ externalSystems:
     description: Web Speech API in Chrome, one mic per laptop
   - id: claude
     name: Claude (claude -p)
-    description: Headless Claude Code runs each agent turn
+    description: Headless Claude Code runs each agent turn; hosted, OVERHEAR_MODEL=api calls the Anthropic Messages API instead
   - id: elevenlabs
     name: ElevenLabs
     description: Speech-to-text diarisation for shared mics and text-to-speech for spoken replies
@@ -66,7 +66,7 @@ relations:
   - { from: voiceagent, to: server, description: Joins the room and talks like a person }
   - { from: server, to: elevenlabs, description: Speaks replies aloud, technology: ElevenLabs TTS }
   - { from: server, to: coordinator, description: New lines and directives }
-  - { from: coordinator, to: claude, description: One prompt per agent turn, technology: claude -p JSON }
+  - { from: coordinator, to: claude, description: One prompt per agent turn, technology: claude -p JSON or streamed Messages API }
   - { from: coordinator, to: server, description: Notes and proposals }
   - { from: replay, to: server, description: Plays the demo conversation }
   - { from: ui, to: vault, description: Tokens once, write-only, technology: HTTPS JSON }

@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AccountKind, Participant, Recap, RoomState } from "../src/shared/contract.ts";
 import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
-import { toMarkdown } from "./recap/recap.ts";
+import { toMarkdown, withOrigin } from "./recap/recap.ts";
 
 export type Replay = (roomId: string, script: string) => void | Promise<void>;
 
@@ -246,7 +246,9 @@ export function createRoutes(deps: RouteDeps) {
         if (!rooms.get(rm[1])!.participants.some((p) => p.id === pid) || !rooms.keyMatches(pid, typeof key === "string" ? key : undefined)) {
           return send(res, 403, { error: "join the room first" });
         }
-        const recap = await deps.recap?.(rm[1]);
+        const made = await deps.recap?.(rm[1]);
+        const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+        const recap = made && withOrigin(made, process.env.PUBLIC_URL || `${proto}://${req.headers.host ?? "localhost"}`);
         if (!recap) return send(res, 501, { error: "recap not available" });
         if (url.searchParams.get("format") !== "md") return send(res, 200, recap);
         res.writeHead(200, { "content-type": "text/markdown; charset=utf-8", "cache-control": "no-store" });

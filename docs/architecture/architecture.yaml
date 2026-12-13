@@ -13,7 +13,7 @@ externalSystems:
     description: Web Speech API in Chrome, one mic per laptop
   - id: claude
     name: Claude (claude -p)
-    description: Headless Claude Code runs each agent turn
+    description: Headless Claude Code runs each agent turn; hosted, OVERHEAR_MODEL=api calls the Anthropic Messages API instead
 containers:
   - id: ui
     name: Room UI
@@ -36,7 +36,7 @@ relations:
   - { from: ui, to: webspeech, description: Transcribes own mic, technology: Web Speech API }
   - { from: ui, to: server, description: Sends lines and votes; receives room state, technology: HTTPS JSON + SSE }
   - { from: server, to: coordinator, description: New lines and directives }
-  - { from: coordinator, to: claude, description: One prompt per agent turn, technology: claude -p JSON }
+  - { from: coordinator, to: claude, description: One prompt per agent turn, technology: claude -p JSON or streamed Messages API }
   - { from: coordinator, to: server, description: Notes and proposals }
   - { from: replay, to: server, description: Plays the demo conversation }
 flows:

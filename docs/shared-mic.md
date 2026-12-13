@@ -6,7 +6,8 @@ these participants are voices, not people with their own browser (`Participant.k
 
 - **Stable speakers** (`voice/speakers.py`): ElevenLabs renumbers speakers in every chunk; with `--batch`, a voice
   embedding per speaker keeps "Speaker 2" the same person all session. Only while the host has voice matching on (#163,
-  [privacy](privacy.md)): with it off, no embeddings are made and each chunk's speakers are just ElevenLabs' numbers.
+  [privacy](privacy.md)): with it off, no embeddings are made, and since a chunk's speaker numbers mean nothing in the next chunk, its lines go
+  to one "Shared mic" speaker (each turn still its own line).
   Embeddings stay in memory and are dropped when matching goes off or the program stops.
 - **Streaming** (`voice/stream_stt.py`): the mic streams to ElevenLabs realtime speech-to-text over a WebSocket
   (`scribe_v3_live`, `commit_strategy=vad`, `diarize=true`, `include_timestamps=true`). After each pause it sends a

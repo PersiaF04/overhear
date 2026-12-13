@@ -26,7 +26,8 @@ so it needs two separate yeses:
   Agreeing sets `Participant.voiceConsentAt`.
 
 While matching is off, `voice/shared_mic.py` keeps no voice embeddings at all: it doesn't even load the voice model, and
-speakers are separated only by ElevenLabs' speaker labels. When matching is on, the embeddings live in the program's
+speakers are separated only by ElevenLabs' speaker labels (with `--batch`, whose labels restart every chunk, the lines
+all go to one "Shared mic" speaker). When matching is on, the embeddings live in the program's
 memory only. They are dropped the moment the host turns matching off and when the program stops, and are never written
 to disk or sent to the server. Overhear never guesses emotion or mood from the sound of anyone's voice.
 

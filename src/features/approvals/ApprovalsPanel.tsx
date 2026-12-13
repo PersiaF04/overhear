@@ -3,7 +3,7 @@ import { useState } from "react";
 import { api } from "../../lib/api.ts";
 import type { ApprovalMode, Participant, Proposal, RoomState, Vote } from "../../shared/contract.ts";
 import type { PanelProps } from "../types.ts";
-import { ProposalPreview } from "./ProposalPreview.tsx";
+import { BeforeAfter, ProposalPreview } from "./ProposalPreview.tsx";
 
 /** Who decides, mirroring the server: the host, or every listening participant (host when nobody listens). */
 function voters(room: RoomState): Participant[] {
@@ -68,6 +68,7 @@ function ProposalCard({ proposal: p, room, me }: { proposal: Proposal; room: Roo
   });
   const colour = (speakerId?: string, name?: string) =>
     room.participants.find((x) => x.id === speakerId || x.name === name)?.color ?? "var(--color-ink)";
+  const revised = p.revises ? room.drawings?.find((d) => d.id === p.revises) : undefined;
 
   async function cast(v: Vote) {
     if (!me || busy) return;
@@ -81,7 +82,10 @@ function ProposalCard({ proposal: p, room, me }: { proposal: Proposal; room: Roo
         <span className="font-medium">{agentName(room, p.agentId)}</span>
         <span className="rounded-sm bg-ground px-1.5 text-muted">{p.kind}</span>
       </div>
-      <h3 className="text-[15px] leading-[20px] font-semibold">{p.title}</h3>
+      <h3 className="text-[15px] leading-[20px] font-semibold">
+        {p.revises ? <>Updates {revised?.title ?? p.title}</> : p.title}
+        {revised && <span className="ml-1.5 rounded-sm bg-ground px-1.5 text-[13px] font-normal text-muted">v{revised.version} → v{revised.version + 1}</span>}
+      </h3>
       <p className="line-clamp-2 text-sm text-muted">{p.summary}</p>
       {said.length > 0 && (
         <div className="flex flex-col gap-1 border-l-2 border-line pl-2 text-sm">
@@ -94,7 +98,7 @@ function ProposalCard({ proposal: p, room, me }: { proposal: Proposal; room: Roo
           ))}
         </div>
       )}
-      <ProposalPreview proposal={p} />
+      {p.revises && p.before ? <BeforeAfter proposal={p} /> : <ProposalPreview proposal={p} />}
       {room.approvalMode === "everyone" && who.length > 1 && (
         <p className="text-sm text-muted">
           <span className="font-medium text-ink">{approvals} of {who.length} approved</span>

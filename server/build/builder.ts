@@ -2,7 +2,7 @@
 import type { BuildState } from "../../src/shared/contract.ts";
 import type { RoomOps, RunModel } from "../ports.ts";
 import type { Deploy } from "./deploy.ts";
-import { makeBrief } from "./brief.ts";
+import { currentDesigns, makeBrief } from "./brief.ts";
 import { ONESHOT_RULES } from "./kit.ts";
 import type { BuildMode } from "../../src/shared/contract.ts";
 
@@ -56,8 +56,8 @@ export function describeProgress(html: string): string {
 }
 
 /** Titles of approved designs and the decisions noted so far: what the build reads from. */
-export function buildInputs(room: { proposals: { status: string; title: string }[]; notes: { kind: string; text: string }[] }): string[] {
-  const designs = room.proposals.filter((p) => p.status === "approved").map((p) => p.title);
+export function buildInputs(room: { proposals: { id: string; status: string; title: string; elements?: unknown[] }[]; drawings?: { proposalId: string }[]; notes: { kind: string; text: string }[] }): string[] {
+  const designs = currentDesigns(room).map((p) => p.title);
   const decisions = room.notes.filter((n) => n.kind === "decision").map((n) => n.text.length > 60 ? n.text.slice(0, 57) + "…" : n.text);
   return [...designs, ...decisions].slice(0, 12);
 }
@@ -128,7 +128,7 @@ export function createBuilder({ rooms, run, deploy, built, previews = new Map(),
         previews.set(roomId, soFar.slice(start));
         rooms.setBuild(roomId, { previewRev: ++rev, step: describeProgress(soFar) });
       };
-      const text = await run({ system: mode === "oneshot" ? `${BUILD_SYSTEM}\n\n${ONESHOT_RULES}` : BUILD_SYSTEM, prompt: brief, timeoutMs: BUILD_TIMEOUT_MS, onText, signal: ac.signal });
+      const text = await run({ system: mode === "oneshot" ? `${BUILD_SYSTEM}\n\n${ONESHOT_RULES}` : BUILD_SYSTEM, prompt: brief, timeoutMs: BUILD_TIMEOUT_MS, onText, signal: ac.signal, roomId });
       if (ac.signal.aborted) return; // replaced by a newer run (a change restarted it)
       rooms.setBuild(roomId, { stage: "checking", step: "Making sure the page is complete" });
       const html = extractHtml(text);

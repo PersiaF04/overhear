@@ -69,8 +69,9 @@ test("route: POST /repo is host only, 202 then ready; remove: true clears it (20
   const post = (path: string, body: Record<string, unknown>, key = "") => fetch(base + path,
     { method: "POST", headers: { "content-type": "application/json", "x-overhear-key": key }, body: JSON.stringify(body) });
   try {
-    const id = (await (await post("", {})).json()).roomId;
-    const host = await (await post(`/${id}/join`, { name: "Ana" })).json(), guest = await (await post(`/${id}/join`, { name: "Ben" })).json();
+    const id = ((await (await post("", {})).json()) as { roomId: string }).roomId;
+    type Who = { id: string; key: string };
+    const host = await (await post(`/${id}/join`, { name: "Ana" })).json() as Who, guest = await (await post(`/${id}/join`, { name: "Ben" })).json() as Who;
     assert.equal((await post(`/${id}/repo`, { participantId: guest.id, url: "acme/shop" }, guest.key)).status, 403);
     assert.equal((await post(`/${id}/repo`, { participantId: host.id, url: "ftp://x" }, host.key)).status, 400);
     assert.equal((await post(`/${id}/repo`, { participantId: host.id, url: "https://github.com/acme/shop" }, host.key)).status, 202);

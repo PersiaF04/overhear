@@ -5,6 +5,7 @@ import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import "@excalidraw/excalidraw/index.css";
 import type { SkeletonElement } from "../../shared/contract.ts";
 import type { PanelProps } from "../types.ts";
+import { reconcileScene } from "./reconcile.ts";
 
 type Skeletons = Parameters<typeof convertToExcalidrawElements>[0];
 
@@ -36,11 +37,13 @@ function toElements(skeletons: unknown[]) {
 export function SharedCanvas({ room }: PanelProps) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   // Excalidraw loads initialData after the API is ready, so the canvas present at mount goes in there.
-  const applied = useRef(room.canvas.length);
   const [initialData] = useState(() => ({
     elements: toElements(room.canvas),
     appState: { viewBackgroundColor: "#F4F4F1", currentItemFontFamily: 1 },
   }));
+  // Ids of the server elements currently on the scene; anything else on the scene is local and stays.
+  const applied = useRef(new Set(initialData.elements.map((e) => e.id)));
+  const lastSnapshot = useRef(JSON.stringify(room.canvas));
 
   useEffect(() => {
     if (!api || !initialData.elements.length) return;
@@ -50,14 +53,16 @@ export function SharedCanvas({ room }: PanelProps) {
 
   useEffect(() => {
     if (!api) return;
-    const total = room.canvas.length;
-    if (total === applied.current) return;
-    const fresh = total < applied.current ? room.canvas : room.canvas.slice(applied.current);
-    const keep = total < applied.current ? [] : api.getSceneElements();
-    const added = toElements(fresh);
+    const snapshot = JSON.stringify(room.canvas);
+    if (snapshot === lastSnapshot.current) return;
+    lastSnapshot.current = snapshot;
+    // Convert the whole snapshot so arrow bindings resolve; reconcile by id so approved
+    // revisions replace in place (equal/greater/fewer counts all work) and local elements stay.
+    const next = toElements(room.canvas);
+    const { elements, added } = reconcileScene(api.getSceneElements(), applied.current, next);
+    applied.current = new Set(next.map((e) => e.id));
     // Never part of local undo history: approved drawings belong to the room.
-    api.updateScene({ elements: [...keep, ...added], captureUpdate: CaptureUpdateAction.NEVER });
-    applied.current = total;
+    api.updateScene({ elements, captureUpdate: CaptureUpdateAction.NEVER });
     if (added.length) api.scrollToContent(added, { fitToContent: true, animate: true });
   }, [api, room.version, room.canvas]);
 

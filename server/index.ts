@@ -4,7 +4,7 @@ import { health } from "./health.ts";
 import { createRooms, RoomError } from "./room.ts";
 import { createRoutes, type RouteDeps } from "./routes.ts";
 import { createCoordinator } from "./agents/coordinator.ts";
-import { runClaude } from "./agents/runClaude.ts";
+import { pickRunModel } from "./agents/runApi.ts";
 import { createReplay } from "./replay/player.ts";
 import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
@@ -13,6 +13,7 @@ import { createSteer, voiceChange } from "./build/steer.ts";
 import type { Coordinator } from "./ports.ts";
 import { createFileStore } from "./backends/store.ts";
 import { createDataRoutes } from "./backends/routes.ts";
+import { createSecretRoutes } from "./backends/secrets.ts";
 import { injectKit, MEMORY_KIT } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
@@ -27,7 +28,13 @@ const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_C
 export const rooms = createRooms();
 const replay = createReplay(rooms);
 // One shared limiter: a build waits for agent turns instead of spawning another claude process.
-const run = limitConcurrency(runClaude, maxClaude());
+// A room that connected an Anthropic key runs on it (#52); the server's own login or key otherwise.
+// OVERHEAR_MODEL=api calls the Anthropic API directly (hosting, #118); the claude CLI is the default.
+const runModel = pickRunModel();
+const run = limitConcurrency((input) => {
+  const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
+  return runModel(apiKey ? { ...input, apiKey } : input);
+}, maxClaude());
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = new Map<string, string>();
 const built = new Map<string, string>();
@@ -45,6 +52,8 @@ const vault = createVault({
   publish: (roomId, a) => { if (rooms.get(roomId)) rooms.setAccounts(roomId, a); },
   defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: true }), // builds always have the server's claude CLI; OVERHEAR_AGENTS only stops the listening agents
 });
+// App keys never reach the page (#52): one-shot apps call /apps/:room/secret/:name and the server adds the key.
+const secretRoutes = createSecretRoutes(vault);
 const ownDeploy = createDeploy(process.env, { apps });
 // A room that connected Vercel deploys to its own account (#52); otherwise the server's (or /apps hosting).
 const roomVercel = (roomId: string) => vault.token(roomId, "vercel");
@@ -113,6 +122,7 @@ const connectSrc = (roomId: string) => rooms.get(roomId)?.build.mode !== "onesho
 export const server = createServer((req, res) => {
   if (req.url === "/api/health") return health(req, res);
   if (/^\/apps\/[^/]+\/db\//.test(req.url ?? "")) return void dataRoutes(req, res);
+  if (/^\/apps\/[^/]+\/secret\//.test(req.url ?? "")) return void secretRoutes(req, res);
   const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/(?:v\/(\d+)\/?)?(?:\?.*)?$/.exec(req.url ?? "") ?? /^\/apps\/([^/?#]+)(?:\?.*)?$/.exec(req.url ?? "") : null;
   const page = app && (app[2] ? versionPage(app[1], Number(app[2])) : apps.get(app[1]));
   if (app && page) {

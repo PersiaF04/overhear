@@ -223,3 +223,17 @@ test("a transcript wipe is on disk before it answers: a crash right after doesn'
     assert.deepEqual(back.transcript, []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("a restart's accounts refresh doesn't count as activity: an expired room is still swept", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overhear-ret-"));
+  try {
+    let t = 0;
+    const a = createRooms({ store: createJsonRoomStore(dir, () => {}), now: () => t });
+    const room = a.createRoom("t");
+    a.flush();
+    t = (serverRetentionDays() + 1) * 86_400_000; // the server was off past the room's retention
+    const b = createRooms({ store: createJsonRoomStore(dir, () => {}), now: () => t });
+    b.setAccounts(room.id, { appKeys: [], serverDefaults: { vercel: false, github: false, builder: true } }); // as index.ts does at start
+    assert.deepEqual(sweepExpired(b, () => t), [room.id]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

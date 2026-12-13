@@ -13,6 +13,8 @@ export interface AppFiles {
   history: Map<string, string[]>;
   /** Runs `fn` with the room's saves held back, then saves the room once; if either fails, every map is put back. */
   atomic?: Atomic;
+  /** #119: forgets a deleted room's app, in memory and on disk; a publish still in flight for it then saves nothing. */
+  remove?: (roomId: string) => void;
 }
 export type Atomic = <T>(roomId: string, fn: () => Promise<T>) => Promise<T>;
 
@@ -78,7 +80,7 @@ export function loadAppFiles(dir: string, log: (line: string) => void = console.
       built: r.code === undefined ? undefined : put(r.code), pages: (r.pages ?? []).map(put) }));
   };
   const saveOrThrow = (roomId: string, r: Room) => { try { save(roomId, r); } catch (e) { throw new Error(`couldn't save the app (${(e as Error).message})`); } };
-  const held = new Set<string>();
+  const held = new Set<string>(), gone = new Set<string>();
   const raws: { set: (id: string, v: never) => unknown; delete: (id: string) => boolean }[] = [];
   // The maps only take a value once it's saved; a failed save throws and keeps the old value, so nothing goes live unsaved.
   const through = <V>(m: Map<string, V>, field: keyof Room) => {
@@ -93,18 +95,19 @@ export function loadAppFiles(dir: string, log: (line: string) => void = console.
     held.add(roomId);
     try {
       const out = await fn();
+      if (gone.has(roomId)) throw new Error("the room was deleted");
       saveOrThrow(roomId, now(roomId));
       return out;
     } catch (e) {
-      [before.live, before.code, before.pages].forEach((v, i) => v === undefined ? raws[i].delete(roomId) : raws[i].set(roomId, v as never));
+      [before.live, before.code, before.pages].forEach((v, i) => v === undefined || gone.has(roomId) ? raws[i].delete(roomId) : raws[i].set(roomId, v as never));
       throw e;
-    } finally { held.delete(roomId); }
+    } finally { held.delete(roomId); gone.delete(roomId); }
   };
-  return { apps, built, history, atomic };
-}
-
-/** #119: a deleted room's saved pages go too, so a restart can't bring its app back. Throws if the disk refuses. */
-export function removeAppFiles(dir: string, roomId: string): void {
-  const d = safe(roomId);
-  if (d) rmSync(join(dir, d), { recursive: true, force: true });
+  const remove = (roomId: string) => {
+    const d = safe(roomId);
+    if (d) rmSync(join(dir, d), { recursive: true, force: true }); // first: if the disk refuses, nothing else changed
+    for (const r of raws) r.delete(roomId); // not the saving delete, which would write an index again
+    if (held.has(roomId)) gone.add(roomId);
+  };
+  return { apps, built, history, atomic, remove };
 }

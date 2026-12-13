@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appPages, loadAppFiles, publish, removeAppFiles } from "./apps.ts";
+import { appPages, loadAppFiles, publish } from "./apps.ts";
 
 const root = mkdtempSync(join(tmpdir(), "overhear-apps-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -157,9 +157,26 @@ test("a deleted room's saved app is gone after a restart; other rooms keep their
   const a = loadAppFiles(dir);
   a.apps.set("ROOM1", "<p>one</p>");
   a.apps.set("ROOM2", "<p>two</p>");
-  removeAppFiles(dir, "ROOM1");
-  removeAppFiles(dir, "../"); // never leaves the folder
+  a.remove!("ROOM1");
+  a.remove!("../"); // never leaves the folder
+  assert.equal(a.apps.get("ROOM1"), undefined);
+  assert.deepEqual(readdirSync(dir), ["ROOM2"]);
   const b = loadAppFiles(dir);
   assert.equal(b.apps.get("ROOM1"), undefined);
   assert.equal(b.apps.get("ROOM2"), "<p>two</p>");
+});
+
+test("a room deleted while its publish waits on the deploy: nothing is saved or kept afterwards (#119)", async () => {
+  const dir = fresh();
+  const a = loadAppFiles(dir);
+  a.apps.set("ROOM1", "<p>v1</p>");
+  let finish!: (url: string) => void;
+  const deploying = new Promise<string>((r) => { finish = r; });
+  const p = publish("ROOM1", "<p>v2</p>", { built: a.built, history: a.history, atomic: a.atomic, deploy: async () => deploying });
+  a.remove!("ROOM1");
+  finish("https://v2");
+  await assert.rejects(p, /deleted/);
+  assert.deepEqual(readdirSync(dir), []);
+  assert.equal(a.built.get("ROOM1"), undefined);
+  assert.equal(a.history.get("ROOM1"), undefined);
 });

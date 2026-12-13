@@ -86,8 +86,8 @@ const deploy: typeof deployPage = (roomId, html) =>
   deployPage(roomId, oneshot(roomId) && onVercel(roomId) ? injectKit(html, kitBase(roomId)) : html);
 // Laptop-hosted apps: every version keeps its own link, /apps/:room/v/:n/ (Vercel deploys already have one each).
 const versionUrl = (roomId: string, n: number, url: string) => onVercel(roomId) ? url : `${kitBase(roomId)}v/${n}/`;
-const buildApp = createBuilder({ rooms: watched, run, built, previews, running, jobs, history, deploy, versionUrl });
-const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl }));
+const buildApp = createBuilder({ rooms: watched, run, built, previews, running, jobs, history, deploy, versionUrl, atomic: saved?.atomic });
+const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl, atomic: saved?.atomic }));
 /** "Build it" from the route: refused in plain words once the room is capped, else counted (#120). */
 const build: typeof buildApp = (roomId, opts) => { usage.startBuild(roomId); return buildApp(roomId, opts); };
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.

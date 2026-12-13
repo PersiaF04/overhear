@@ -1,6 +1,6 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { appPages, loadAppFiles, publish } from "./apps.ts";
@@ -130,4 +130,11 @@ test("a first publish that fails leaves nothing behind", async () => {
   const a = loadAppFiles(dir);
   await assert.rejects(publish("R", "v1", { ...a, deploy: async () => { throw new Error("vercel down"); } }), /vercel down/);
   for (const b of [a, loadAppFiles(dir)]) assert.equal(b.apps.size + b.built.size + b.history.size, 0);
+});
+
+test("apps saved in the first layout (live.html, v<n>.html, { versions }) still load", () => {
+  const dir = fresh();
+  mkdirSync(join(dir, "R"), { recursive: true });
+  for (const [f, t] of [["live.html", "v2"], ["built.html", "v2"], ["v1.html", "v1"], ["v2.html", "v2"], ["index.json", '{"versions":2}']]) writeFileSync(join(dir, "R", f), t);
+  check(loadAppFiles(dir), "v2", ["v1", "v2"], "legacy");
 });

@@ -52,14 +52,17 @@ export function loadAppFiles(dir: string, log: (line: string) => void = console.
   for (const roomId of names) {
     const d = join(dir, roomId);
     try {
-      const idx = JSON.parse(readFileSync(join(d, "index.json"), "utf8")) as { live?: string; built?: string; pages?: string[] };
+      const idx = JSON.parse(readFileSync(join(d, "index.json"), "utf8")) as { live?: string; built?: string; pages?: string[]; versions?: number };
+      // First layout (#124): live.html, built.html, v<n>.html and { versions: n }; read as is, rewritten on the next save.
+      if (typeof idx.versions === "number") Object.assign(idx, { live: "live.html", built: "built.html", pages: Array.from({ length: idx.versions }, (_, i) => `v${i + 1}.html`) });
       const page = (name: string) => {
-        if (!/^[0-9a-f]+\.html$/.test(name)) throw new Error(`bad page name ${name}`);
-        return readFileSync(join(d, name), "utf8");
+        if (!/^([0-9a-f]+|live|built|v\d+)\.html$/.test(name)) throw new Error(`bad page name ${name}`);
+        return existsSync(join(d, name)) || !["live.html", "built.html"].includes(name) ? readFileSync(join(d, name), "utf8") : undefined;
       };
-      if (idx.live) apps.set(roomId, page(idx.live));
-      if (idx.built) built.set(roomId, page(idx.built));
-      if (idx.pages?.length) history.set(roomId, idx.pages.map(page));
+      const live = idx.live && page(idx.live), code = idx.built && page(idx.built);
+      if (live !== undefined) apps.set(roomId, live);
+      if (code !== undefined) built.set(roomId, code);
+      if (idx.pages?.length) history.set(roomId, idx.pages.map((n) => page(n)!));
     } catch (e) { log(`apps: skipped ${roomId} (${(e as Error).message})`); }
   }
   type Room = { live?: string; code?: string; pages?: string[] };

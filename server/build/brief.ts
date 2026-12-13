@@ -1,5 +1,6 @@
 // Turns a room's notes and approved designs into a plain markdown brief for the app builder.
 import type { Note, NoteKind, Proposal, RoomState, SkeletonElement } from "../../src/shared/contract.ts";
+import { repoContext } from "../repo/context.ts";
 
 const labelOf = (e: SkeletonElement): string => String(e.label?.text ?? e.text ?? "").replace(/\s+/g, " ").trim();
 const isLink = (e: SkeletonElement) => e.type === "arrow" || e.type === "line";
@@ -50,5 +51,6 @@ export function makeBrief(room: RoomState): string {
     `## Approved designs (${approved.length})`, "",
     ...approved.flatMap(design),
     ...said(room),
+    ...(room.repo?.status === "ready" ? ["## Existing repo (context only: build a new app, don't assume its code is present)", ...repoContext(room.repo), ""] : []),
   ].join("\n").trimEnd() + "\n";
 }

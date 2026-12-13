@@ -18,6 +18,7 @@ import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault } from "./accounts.ts";
 import { createRepoReader } from "./repo/reader.ts";
+import { proposeCurrent } from "./repo/context.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -98,7 +99,7 @@ deps.saveRepo = createRepoSave(rooms, built, (app) => {
 });
 void githubEnabled(process.env).then((on) => { githubDefault = on; });
 // #92: "Add a repo" reads it with the room's GitHub token when connected (anonymous otherwise) and maps it.
-deps.repo = createRepoReader({ rooms, run, token: (roomId) => vault.token(roomId, "github") });
+deps.repo = createRepoReader({ rooms, run, token: (roomId) => vault.token(roomId, "github"), onReady: proposeCurrent(rooms) });
 const routes = createRoutes(deps);
 const serveUi = createStatic();
 

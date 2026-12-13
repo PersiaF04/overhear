@@ -1,5 +1,6 @@
 // The three agents as data, the prompt they see and a tolerant parser for what they send back.
 import type { NoteKind, ProposalKind, RoomState, SkeletonElement, Utterance } from "../../src/shared/contract.ts";
+import { repoContext } from "../repo/context.ts";
 
 export interface AgentDef { id: string; name: string; role: string; output: "notes" | "drawing"; kinds: ProposalKind[]; system: string }
 
@@ -43,6 +44,7 @@ export function buildPrompt(agent: AgentDef, room: RoomState, directives: Uttera
     "Transcript:", ...lines.map((u) => `[${u.id}] ${u.speakerName}: ${u.text}`),
     "Notes:", ...(room.notes.length ? room.notes.slice(-30).map((n) => `- (${n.kind}) ${n.text}`) : ["none"]),
     `Canvas: ${canvasSummary(room.canvas)}`,
+    ...repoContext(room.repo), // #92: draw against the team's real system
     pending ? `Your pending proposal: ${pending.title} (replace it only with something better)` : "",
     agent.output === "drawing" ? `Origin: x=${origin.x}, y=${origin.y}` : "",
   ].filter(Boolean).join("\n");

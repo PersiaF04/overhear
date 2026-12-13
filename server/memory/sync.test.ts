@@ -65,7 +65,24 @@ test("the Architect hears what earlier rooms decided about the repo's parts, cap
   assert.match(ctx[1], /Payments retry webhooks three times \(about .+; "Payments review", 2026-12-01\)/);
   assert.ok(!ctx.join("\n").includes("in this room"));
   assert.ok(ctx.join("\n").length <= 1500);
-  assert.deepEqual(memory.context(before.id).length > 0, false); // nothing earlier than its own room
+  // A change in one room reaches the other's next turn, though the other room itself didn't change.
+  const p = rooms.join(before.id, "A");
+  rooms.editNote(before.id, "old", p.id, { remove: true });
+  await settle();
+  assert.ok(!memory.context(now.id).join("\n").includes("three times"));
+  assert.match(memory.context(before.id).join("\n"), /Payments in this room/);
+});
+
+test("rooms reusing note ids or map ids keep their own notes and labels", async () => {
+  const { store, rooms, settle } = setup();
+  const a = rooms.createRoom("A"), b = rooms.createRoom("B");
+  rooms.setRepo(a.id, repo);
+  rooms.setRepo(b.id, { ...repo, map: { ...repo.map!, nodes: [{ id: "pay", kind: "service", label: "Gateway" }] } });
+  rooms.addNotes(a.id, [note("r1-n1", "decision", "Payments need a queue")]);
+  rooms.addNotes(b.id, [note("r1-n1", "decision", "Gateway rate limits")]);
+  await settle();
+  const about = await store.match("acme", { from: { kind: "Decision" }, edge: "ABOUT" });
+  assert.deepEqual(about.map((m) => `${m.from.props.text} -> ${m.to.props.label}`).sort(), ["Gateway rate limits -> Gateway", "Payments need a queue -> Payments"]);
 });
 
 test("forgetting a deleted room removes its Room node, notes and edges, keeping the shared repo", async () => {

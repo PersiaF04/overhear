@@ -22,7 +22,7 @@ export function roomGraph(team: string, room: RoomState): { nodes: GraphNode[]; 
     edges.push({ team, from: `team:${team}`, to: id, kind: "OWNS" }, { team, from: rid, to: id, kind: "MENTIONS" });
     parts.push({ id, label: repo.fullName.split("/")[1] });
     for (const c of repo.map?.nodes ?? []) {
-      const cid = `component:${repo.fullName}:${c.id}`;
+      const cid = `component:${repo.fullName}:${c.label.toLowerCase()}`; // map ids differ per read; labels name the part
       nodes.push({ team, id: cid, kind: "Component", props: { label: c.label, kind: c.kind, repo: repo.fullName, ...c.path && { path: c.path } } });
       edges.push({ team, from: id, to: cid, kind: "OWNS" });
       parts.push({ id: cid, label: c.label });
@@ -34,7 +34,7 @@ export function roomGraph(team: string, room: RoomState): { nodes: GraphNode[]; 
   }
   for (const n of room.notes) {
     const kind = KINDS[n.kind]; if (!kind) continue;
-    const id = `note:${n.id}`;
+    const id = `note:${room.id}:${n.id}`; // note ids are only unique within a room (replays reuse them)
     nodes.push({ team, id, kind, props: { text: n.text, at: n.at, room: room.id, roomTitle: room.title } });
     edges.push({ team, from: id, to: rid, kind: "DECIDED_IN" });
     for (const p of parts) if (names(n.text, p.label)) edges.push({ team, from: id, to: p.id, kind: "ABOUT" });
@@ -54,7 +54,7 @@ const signature = (r: RoomState) => JSON.stringify([r.title, r.notes.map((n) => 
 export function createMemorySync(opts: { store: GraphStore; team: string; delayMs?: number; log?: (e: unknown) => void }) {
   const { store, team, delayMs = 2000, log = (e: unknown) => console.warn("team memory:", e) } = opts;
   const timers = new Map<string, ReturnType<typeof setTimeout>>(), seen = new Map<string, string>();
-  const contexts = new Map<string, string[]>();
+  const contexts = new Map<string, string[]>(), tracked = new Map<string, RoomState>(), repoOf = new Map<string, string>();
   let chain: Promise<void> = Promise.resolve();
   /** One write at a time, so a room's rewrite and its deletion never interleave. */
   const queue = (job: () => Promise<void>) => (chain = chain.then(job).catch(log));
@@ -64,13 +64,19 @@ export function createMemorySync(opts: { store: GraphStore; team: string; delayM
     await store.removeRoom(team, room.id);
     await store.upsertNodes(g.nodes);
     await store.upsertEdges(g.edges);
-    contexts.set(room.id, await decidedBefore(room));
+    const was = repoOf.get(room.id); tracked.set(room.id, room);
+    if (room.repo?.status === "ready") repoOf.set(room.id, room.repo.fullName); else repoOf.delete(room.id);
+    await refresh(was, repoOf.get(room.id));
+  }
+  /** Every room on these repos gets a fresh block, so an edit or removal in one room reaches the others' next turn. */
+  async function refresh(...repos: (string | undefined)[]): Promise<void> {
+    for (const [id, r] of tracked) if (repos.includes(repoOf.get(id))) contexts.set(id, await decidedBefore(r));
   }
   /** Decisions from the team's other rooms about this room's repo and its parts, newest first, within ~1,500 chars. */
   async function decidedBefore(room: RoomState): Promise<string[]> {
     if (room.repo?.status !== "ready") return [];
     const hits = await store.match(team, { from: { kind: "Decision" }, edge: "ABOUT", to: { where: { repo: room.repo.fullName } } }, 100);
-    const out = ["What the team decided before about these parts (from earlier rooms):"], done = new Set<string>();
+    const out = ["What the team decided before about these parts (from the team's other rooms):"], done = new Set<string>();
     for (const m of hits) {
       if (m.from.props.room === room.id || done.has(m.from.id)) continue;
       const line = `- ${m.from.props.text} (about ${m.to.props.label ?? m.to.props.fullName}; "${m.from.props.roomTitle}", ${new Date(Number(m.from.props.at)).toISOString().slice(0, 10)})`;
@@ -92,8 +98,9 @@ export function createMemorySync(opts: { store: GraphStore; team: string; delayM
     },
     /** #119: the room is being deleted: its Room node, notes, drawings and their edges go too. */
     forget(roomId: string): Promise<void> {
-      clearTimeout(timers.get(roomId)); timers.delete(roomId); seen.delete(roomId); contexts.delete(roomId);
-      return queue(() => store.removeRoom(team, roomId));
+      clearTimeout(timers.get(roomId)); timers.delete(roomId); seen.delete(roomId); contexts.delete(roomId); tracked.delete(roomId);
+      const was = repoOf.get(roomId); repoOf.delete(roomId);
+      return queue(async () => { await store.removeRoom(team, roomId); await refresh(was); });
     },
     /** The Architect's block for this room (empty until its repo is ready and the team decided something about it). */
     context: (roomId: string): string[] => contexts.get(roomId) ?? [],

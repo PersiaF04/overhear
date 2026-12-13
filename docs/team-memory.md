@@ -39,8 +39,9 @@ Every node and edge carries its team, and every query is scoped to one team: one
 
 ## Teams before accounts
 
-Until accounts carry teams (#94), a team is just an id: `OVERHEAR_TEAM` (default `default`), one per server. Every
-room on the server writes into that team's graph. `GET /api/teams/:team/memory?about=` (`TeamMemory`) answers only for
+Until accounts carry teams (#94), a team is just an id: `OVERHEAR_TEAM`, one per server. Team memory is **off unless it
+is set**, because every room on the server then shares what it decided with every other room (and their guests): set
+it only on a server that one team uses. `GET /api/teams/:team/memory?about=` (`TeamMemory`) answers only for
 that team and only with the `x-overhear-team-key` header equal to `OVERHEAR_TEAM_KEY`; while either is unset it is a 404.
 
 ## What goes in, and what never does

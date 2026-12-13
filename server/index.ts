@@ -39,9 +39,11 @@ const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_C
 // Rooms and built apps survive a restart (#94): data/rooms and data/apps. OVERHEAR_PERSIST=0 keeps everything in memory (as tests do).
 const persist = process.env.OVERHEAR_PERSIST !== "0" && !process.env.NODE_TEST_CONTEXT;
 // Team memory (#95, docs/team-memory.md): rooms write their notes, drawings and repo map through to the team's graph.
-const memory = createMemorySync({ store: graphFromEnv(process.env), team: process.env.OVERHEAR_TEAM || "default" });
-export const rooms = createRooms({ ...persist && { store: createJsonRoomStore("data/rooms") }, onChange: memory.onChange });
-for (const id of rooms.ids()) memory.onChange(rooms.get(id)!);
+// Only on a server that is one team's (OVERHEAR_TEAM set): every room on it shares what it decided with the others.
+const team = process.env.OVERHEAR_TEAM;
+const memory = team ? createMemorySync({ store: graphFromEnv(process.env), team }) : undefined;
+export const rooms = createRooms({ ...persist && { store: createJsonRoomStore("data/rooms") }, onChange: memory?.onChange });
+for (const id of rooms.ids()) memory?.onChange(rooms.get(id)!);
 const saved = persist ? loadAppFiles("data/apps") : undefined;
 // Failed builds, agent errors and crashes: scrubbed JSON log lines plus GET /api/health/errors (docs/errors.md).
 const errors = createErrorLog();
@@ -117,7 +119,7 @@ const steerByVoice = (inner: Coordinator): Coordinator => ({
 });
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
-  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run), { memory: memory.context })), replay.isReplaying)));
+  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run), { memory: memory?.context })), replay.isReplaying)));
 }
 export const deps: RouteDeps = {
   rooms,

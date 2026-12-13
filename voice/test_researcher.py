@@ -70,6 +70,14 @@ class ResearcherTest(unittest.TestCase):
         bot.drop_muted({"transcript": [line("1", "Helper, research cats", ignored=True), line("2", "Helper, research dogs")]})
         self.assertEqual([t for t, _ in bot.queue], ["research dogs"])
 
+    def test_muted_slots_free_up_in_the_same_poll(self):
+        bot = rs.Researcher(self.room, runner=lambda t: {})
+        old = [line(str(i), f"Helper, research old{i}") for i in range(rs.MAX_QUEUE)]
+        bot.poll({"transcript": old})
+        muted = [dict(u, ignored=True) for u in old[:2]]
+        bot.poll({"transcript": muted + old[2:] + [line("n1", "Helper, research new1"), line("n2", "Helper, research new2")]})
+        self.assertEqual([t for t, _ in bot.queue], [f"research old{rs.MAX_QUEUE - 1}", "research new1", "research new2"])
+
     def test_posts_report_lines(self):
         tasks = []
         bot = rs.Researcher(self.room, runner=lambda t: tasks.append(t) or {"ok": True, "result": "A - $5 - https://a.com/x\n\nB - https://b.com"})

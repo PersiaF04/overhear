@@ -38,6 +38,11 @@ class Researcher:
     def prime(self, state):
         self.seen.update(u["id"] for u in state.get("transcript", []))
 
+    def poll(self, state):
+        """One look at the room: forget muted requests first so their slots go to new ones."""
+        self.drop_muted(state)
+        self.new_tasks(state)
+
     def new_tasks(self, state):
         """Queue tasks from utterances not seen before, skipping ignored lines and our own."""
         for u in state.get("transcript", []):
@@ -146,8 +151,7 @@ def main():
     while True:
         r = room.call("GET", "")
         if r["ok"]:
-            bot.new_tasks(r["data"])
-            bot.drop_muted(r["data"])
+            bot.poll(r["data"])
         if not bot.run_next():
             time.sleep(2)
 

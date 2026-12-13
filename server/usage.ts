@@ -112,3 +112,17 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
   };
 }
 export type Usage = ReturnType<typeof createUsage>;
+
+/** OVERHEAR_MAX_RUNS_PER_DAY (docs/hosting.md): model calls per UTC day on the server's own key, across all rooms.
+ * Unset means no daily cap. Rooms on their own Anthropic key don't count. In memory: a restart starts the day again. */
+export function createDailyCap(env: Record<string, string | undefined> = process.env, now = () => Date.now()) {
+  const max = whole(env.OVERHEAR_MAX_RUNS_PER_DAY, Infinity);
+  let day = "", used = 0;
+  /** Counts one run, or returns the plain-words 429 once today's runs are used up. */
+  return function take(): RoomError | undefined {
+    const today = new Date(now()).toISOString().slice(0, 10);
+    if (today !== day) { day = today; used = 0; }
+    if (used >= max) return new RoomError(429, `This server has used its ${max} AI runs for today. The host can connect their own Anthropic key in Accounts to keep going.`);
+    used++;
+  };
+}

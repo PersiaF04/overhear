@@ -18,7 +18,7 @@ import { injectKit, MEMORY_KIT } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault, KINDS } from "./accounts.ts";
-import { createUsage } from "./usage.ts";
+import { createDailyCap, createUsage } from "./usage.ts";
 import { createRepoReader } from "./repo/reader.ts";
 import { proposeCurrent } from "./repo/context.ts";
 import { createRecapper } from "./recap/recap.ts";
@@ -48,8 +48,11 @@ const replay = createReplay(rooms);
 // Per-room usage counters and caps (#120, docs/usage.md): every call is counted (and refused once capped) before it queues.
 const runModel = pickRunModel();
 const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic") });
+const dailyRun = createDailyCap(); // a public server's whole-day guard on its own key (docs/hosting.md)
 const run = usage.wrap(limitConcurrency(usage.recheck((input) => {
   const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
+  const over = apiKey ? undefined : dailyRun();
+  if (over) return Promise.reject(over);
   return runModel(apiKey ? { ...input, apiKey } : input);
 }), maxClaude()));
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
@@ -88,8 +91,8 @@ const deploy: typeof deployPage = (roomId, html) =>
   deployPage(roomId, oneshot(roomId) && onVercel(roomId) ? injectKit(html, kitBase(roomId)) : html);
 // Laptop-hosted apps: every version keeps its own link, /apps/:room/v/:n/ (Vercel deploys already have one each).
 const versionUrl = (roomId: string, n: number, url: string) => onVercel(roomId) ? url : `${kitBase(roomId)}v/${n}/`;
-const buildApp = createBuilder({ rooms: watched, run, built, previews, running, jobs, history, deploy, versionUrl });
-const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl }));
+const buildApp = createBuilder({ rooms: watched, run, built, previews, running, jobs, history, deploy, versionUrl, atomic: saved?.atomic });
+const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl, atomic: saved?.atomic }));
 /** "Build it" from the route: refused in plain words once the room is capped, else counted (#120). */
 const build: typeof buildApp = (roomId, opts) => { usage.startBuild(roomId); return buildApp(roomId, opts); };
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
@@ -114,6 +117,7 @@ export const deps: RouteDeps = {
   build,
   steer,
   usage,
+  createToken: process.env.OVERHEAR_CREATE_TOKEN || undefined,
   speak: createTts(),
   previews,
   recap: createRecapper((id) => rooms.get(id), run),

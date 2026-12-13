@@ -10,8 +10,8 @@ const LANG: Record<string, string> = {
   ts: "TypeScript", tsx: "TypeScript", js: "JavaScript", jsx: "JavaScript", mjs: "JavaScript", py: "Python", go: "Go", rs: "Rust",
   java: "Java", kt: "Kotlin", rb: "Ruby", php: "PHP", cs: "C#", swift: "Swift", c: "C", cpp: "C++", vue: "Vue", svelte: "Svelte", dart: "Dart",
 };
-const STORES: [RegExp, string][] = [[/\bpostgres(ql)?\b|"pg"|\bpsycopg/i, "Postgres"], [/\bmysql2?\b/i, "MySQL"], [/\bmongo(db|ose)?\b/i, "MongoDB"],
-  [/\b(io)?redis\b/i, "Redis"], [/\bsqlite3?\b/i, "SQLite"]];
+const STORES: [RegExp, string][] = [[/\bpostgres(ql)?\b|["']pg["']|\bpsycopg/i, "Postgres"], [/\bmysql2?\b/i, "MySQL"], [/\bmongo(db|ose)?\b/i, "MongoDB"],
+  [/\b(io|p)?redis\b/i, "Redis"], [/\b(aio)?sqlite3?\b/i, "SQLite"]];
 export const MAP_TIMEOUT_MS = 90_000;
 
 /** Main languages by file count, most used first (at most 5). */
@@ -40,7 +40,7 @@ export function fallbackMap(repo: RepoFiles): RepoMap {
   const deps = repo.files.filter((f) => !/(^|\/)readme(\.\w+)?$/i.test(f.path));
   /** The service whose folder holds the file (deepest match), else the first service. */
   const owner = (path: string) => nodes.filter((n) => n.kind === "service" && (!n.path || path.startsWith(`${n.path}/`)))
-    .sort((a, b) => (b.path?.length ?? 0) - (a.path?.length ?? 0))[0]?.id ?? nodes[0]?.id;
+    .sort((a, b) => (b.path?.length ?? 0) - (a.path?.length ?? 0))[0]?.id ?? nodes.find((n) => n.kind !== "datastore")?.id;
   for (const [re, label] of STORES) for (const f of deps) if (re.test(f.text)) {
     add({ id: `db:${label}`, kind: "datastore", label });
     const from = owner(f.path);

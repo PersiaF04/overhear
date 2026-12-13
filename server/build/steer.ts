@@ -4,6 +4,7 @@ import type { BuildChange, BuildState, RoomState } from "../../src/shared/contra
 import type { RunModel } from "../ports.ts";
 import type { Deploy } from "./deploy.ts";
 import { ONESHOT_RULES } from "./kit.ts";
+import { publish } from "../persist/apps.ts";
 import { BUILD_TIMEOUT_MS, PHONE_READY, describeProgress, extractHtml, type BuildOptions } from "./builder.ts";
 import { RoomError } from "../room.ts";
 
@@ -69,9 +70,7 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, p
       const out = extractHtml(text);
       previews.set(roomId, out);
       rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: "Putting your change online", previewRev: ++rev });
-      const url = await deploy(roomId, out);
-      built.set(roomId, out);
-      history.set(roomId, [...history.get(roomId) ?? [], out]);
+      const url = await publish(roomId, out, { built, history, deploy });
       const versions = room(roomId).build.versions ?? [];
       rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url,
         versions: [...versions, { n: versions.length + 1, url: versionUrl(roomId, versions.length + 1, url), at: now(), change: what }] });
@@ -141,9 +140,7 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, p
       const job = (jobs.get(roomId) ?? Promise.resolve()).catch(() => {}).then(async () => {
         rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: `Going back to version ${to}` });
         try {
-          const url = await deploy(roomId, back);
-          built.set(roomId, back);
-          history.set(roomId, [...history.get(roomId) ?? [], back]);
+          const url = await publish(roomId, back, { built, history, deploy });
           const vs = room(roomId).build.versions ?? [];
           rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url, versions: [...vs, { n: vs.length + 1, url: versionUrl(roomId, vs.length + 1, url), at: now(), change: `Back to version ${to}` }] });
         } catch (e) {

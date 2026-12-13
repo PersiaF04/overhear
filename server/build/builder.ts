@@ -4,6 +4,7 @@ import type { RoomOps, RunModel } from "../ports.ts";
 import type { Deploy } from "./deploy.ts";
 import { makeBrief } from "./brief.ts";
 import { ONESHOT_RULES } from "./kit.ts";
+import { publish } from "../persist/apps.ts";
 import type { BuildMode } from "../../src/shared/contract.ts";
 
 /** People open built apps on their phones from the QR code: every build and change must work there. */
@@ -132,12 +133,10 @@ export function createBuilder({ rooms, run, deploy, built, previews = new Map(),
       if (ac.signal.aborted) return; // replaced by a newer run (a change restarted it)
       rooms.setBuild(roomId, { stage: "checking", step: "Making sure the page is complete" });
       const html = extractHtml(text);
-      built?.set(roomId, html);
       previews.set(roomId, html);
       rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: "Putting it online", previewRev: ++rev });
-      const url = await deploy(roomId, html);
+      const url = await publish(roomId, html, { built, history, deploy, keep });
       const old = keep ? rooms.get(roomId)!.build.versions ?? [] : [];
-      history.set(roomId, [...(keep ? history.get(roomId) ?? [] : []), html]);
       rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url,
         versions: [...old, { n: old.length + 1, url: versionUrl(roomId, old.length + 1, url), at: now(), ...(keep ? { change: opts.changes!.at(-1) } : {}) }] });
     } catch (e) {

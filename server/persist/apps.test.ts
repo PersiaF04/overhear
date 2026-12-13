@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appPages, loadAppFiles } from "./apps.ts";
+import { appPages, loadAppFiles, publish } from "./apps.ts";
 
 const root = mkdtempSync(join(tmpdir(), "overhear-apps-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -78,4 +78,30 @@ test("one-shot pages are saved without the kit and get today's base URL when ser
   assert.match(pages.version("R", 1)!, /new\.example.*v1/s);
   assert.equal(appPages(a, () => false, () => base).live("R"), "<html><head></head><body>app</body></html>");
   assert.equal(pages.version("R", 2), undefined);
+});
+
+test("a publish is all-or-nothing: a failure at any write leaves page, code and history at the previous version (#135)", async () => {
+  for (const step of ["history", "built", "live"] as const) {
+    const dir = fresh();
+    const a = loadAppFiles(dir);
+    const deploy = async (id: string, html: string) => { a.apps.set(id, html); return `/apps/${id}/`; };
+    await publish("R", "v1", { ...a, deploy });
+    // The next write to `step` fails once (a full disk between two writes of one publish).
+    const map = step === "live" ? a.apps : a[step] as Map<string, unknown>;
+    const set = map.set.bind(map);
+    map.set = (id, v) => { map.set = set; throw new Error(`disk full (${step})`); };
+    await assert.rejects(publish("R", "v2", { ...a, deploy }), new RegExp(`disk full \\(${step}\\)`));
+    for (const b of [a, loadAppFiles(dir)]) {
+      assert.equal(b.apps.get("R"), "v1", step);
+      assert.equal(b.built.get("R"), "v1", step);
+      assert.deepEqual(b.history.get("R"), ["v1"], step);
+    }
+  }
+});
+
+test("a first publish that fails leaves nothing behind", async () => {
+  const dir = fresh();
+  const a = loadAppFiles(dir);
+  await assert.rejects(publish("R", "v1", { ...a, deploy: async () => { throw new Error("vercel down"); } }), /vercel down/);
+  for (const b of [a, loadAppFiles(dir)]) assert.equal(b.apps.size + b.built.size + b.history.size, 0);
 });

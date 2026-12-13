@@ -84,5 +84,7 @@ export function debouncedSaver(store: RoomStore, keyHashes: (room: RoomState) =>
       pending.set(room.id, { room, timer: arm(room.id, delay) });
     },
     flush() { for (const roomId of [...pending.keys()]) write(roomId); },
+    /** Writes this room now: used when a build goes live, so a hard kill right after can't restore it as failed. */
+    now(room: RoomState) { this.schedule(room); write(room.id); },
   };
 }

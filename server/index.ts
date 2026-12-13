@@ -22,6 +22,7 @@ import { createUsage } from "./usage.ts";
 import { createRepoReader } from "./repo/reader.ts";
 import { proposeCurrent } from "./repo/context.ts";
 import { createRecapper } from "./recap/recap.ts";
+import { createErrorLog, errorsRoute } from "./ops/errors.ts";
 import { createIssueExporter } from "./recap/issues.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 
@@ -30,6 +31,9 @@ const port = Number(process.env.PORT ?? 8787);
 const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_CLAUDE)) || 1);
 
 export const rooms = createRooms();
+// Failed builds, agent errors and crashes: scrubbed JSON log lines plus GET /api/health/errors (docs/errors.md).
+const errors = createErrorLog();
+const watched = errors.watchBuilds(rooms);
 const replay = createReplay(rooms);
 // One shared limiter: a build waits for agent turns instead of spawning another claude process.
 // A room that connected an Anthropic key runs on it (#52); the server's own login or key otherwise.
@@ -72,8 +76,8 @@ const deploy: typeof deployPage = (roomId, html) =>
   deployPage(roomId, rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, kitBase(roomId)) : html);
 // Laptop-hosted apps: every version keeps its own link, /apps/:room/v/:n/ (Vercel deploys already have one each).
 const versionUrl = (roomId: string, n: number, url: string) => process.env.VERCEL_TOKEN || roomVercel(roomId) ? url : `${kitBase(roomId)}v/${n}/`;
-const buildApp = createBuilder({ rooms, run, built, previews, running, jobs, history, deploy, versionUrl });
-const steer = usage.guardSteer(createSteer({ rooms, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl }));
+const buildApp = createBuilder({ rooms: watched, run, built, previews, running, jobs, history, deploy, versionUrl });
+const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl }));
 /** "Build it" from the route: refused in plain words once the room is capped, else counted (#120). */
 const build: typeof buildApp = (roomId, opts) => { usage.startBuild(roomId); return buildApp(roomId, opts); };
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
@@ -90,7 +94,7 @@ const steerByVoice = (inner: Coordinator): Coordinator => ({
 });
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
-  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, run)), replay.isReplaying)));
+  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run))), replay.isReplaying)));
 }
 export const deps: RouteDeps = {
   rooms,
@@ -131,8 +135,10 @@ const versionPage = (roomId: string, n: number) => {
 /** Sandboxed apps may only call their own one-shot data routes (and nothing at all if they are plain pages). */
 const connectSrc = (roomId: string) => rooms.get(roomId)?.build.mode !== "oneshot" ? "'none'"
   : ["'self'", process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL).origin : ""].filter(Boolean).join(" ");
+const errorsPage = errorsRoute(errors);
 export const server = createServer((req, res) => {
   if (req.url === "/api/health") return health(req, res);
+  if (req.url?.split("?")[0] === "/api/health/errors") return errorsPage(req, res);
   if (/^\/apps\/[^/]+\/db\//.test(req.url ?? "")) return void dataRoutes(req, res);
   if (/^\/apps\/[^/]+\/secret\//.test(req.url ?? "")) return void secretRoutes(req, res);
   const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/(?:v\/(\d+)\/?)?(?:\?.*)?$/.exec(req.url ?? "") ?? /^\/apps\/([^/?#]+)(?:\?.*)?$/.exec(req.url ?? "") : null;
@@ -151,8 +157,8 @@ if (import.meta.main) {
   server.on("error", (e) => { console.error("server failed to start:", e); process.exit(1); });
   server.listen(port, () => {
     // Once serving, a demo must not die on one bad request or agent turn: log it and keep going.
-    process.on("uncaughtException", (e) => console.error("uncaught:", e));
-    process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e));
+    process.on("uncaughtException", (e) => errors.capture("server", e));
+    process.on("unhandledRejection", (e) => errors.capture("server", e));
     console.log(`overhear server on :${port}`);
   });
 }

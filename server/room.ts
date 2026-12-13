@@ -128,9 +128,20 @@ export function createRooms(opts: RoomsOptions = {}) {
     return !!want && !!key && timingSafeEqual(want, sha(key));
   }
 
-  function setListening(roomId: string, participantId: string, listening: boolean): void {
+  /** #189: one signed-in person on two devices is one participant, so listening is tracked per device (memory only). */
+  const devices = new Map<string, Set<string>>();
+  /** With a deviceId, only that device starts or stops, and the person listens while any device does.
+   * Without one (older clients), the flag is set outright, as before #189. */
+  function setListening(roomId: string, participantId: string, listening: boolean, deviceId?: string): void {
     const room = must(roomId);
-    member(room, participantId).listening = listening;
+    const p = member(room, participantId);
+    const key = `${roomId}/${participantId}`;
+    const set = devices.get(key) ?? new Set<string>();
+    if (deviceId === undefined) set.clear();
+    else if (listening) set.add(deviceId);
+    else set.delete(deviceId);
+    if (set.size) devices.set(key, set); else devices.delete(key);
+    p.listening = deviceId === undefined ? listening : set.size > 0;
     settle(room);
     changed(room);
   }

@@ -96,7 +96,8 @@ export function createRoutes(deps: RouteDeps) {
     },
     listening: (id, b, res) => {
       if (typeof b.listening !== "boolean") throw new RoomError(400, "listening must be a boolean");
-      rooms.setListening(id, str(b, "participantId"), b.listening);
+      if (b.deviceId !== undefined && typeof b.deviceId !== "string") throw new RoomError(400, "deviceId must be a string");
+      rooms.setListening(id, str(b, "participantId"), b.listening, b.deviceId === undefined ? undefined : str(b, "deviceId", 64));
       send(res, 204);
     },
     utterances: (id, b) => {
@@ -210,8 +211,9 @@ export function createRoutes(deps: RouteDeps) {
 
   const streams = new Map<string, number>();
 
-  /** Optional ?participantId= ties the stream to a person: when their last stream closes they stop listening. */
-  function events(req: IncomingMessage, res: ServerResponse, roomId: string, pid: string | null): void {
+  /** Optional ?participantId= ties the stream to a person: when their last stream closes they stop listening.
+   * Optional &deviceId= (#189): when this stream closes, that device stops listening even if another device stays. */
+  function events(req: IncomingMessage, res: ServerResponse, roomId: string, pid: string | null, device: string | null): void {
     // no-transform + x-accel-buffering ask proxies not to compress or buffer; the UI also polls if the stream stalls.
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", connection: "keep-alive" });
     const push = (s: RoomState) => res.write(`event: state\ndata: ${JSON.stringify(s)}\n\n`);
@@ -224,6 +226,7 @@ export function createRoutes(deps: RouteDeps) {
       clearInterval(beat);
       unsubscribe();
       if (!key) return;
+      if (device && rooms.get(roomId)?.participants.find((p) => p.id === pid)?.listening) rooms.setListening(roomId, pid!, false, device.slice(0, 64));
       const left = streams.get(key)! - 1;
       if (left > 0) return void streams.set(key, left);
       streams.delete(key);
@@ -319,7 +322,7 @@ export function createRoutes(deps: RouteDeps) {
       const state = rooms.get(roomId);
       if (!state) return send(res, 404, { error: "room not found" });
       if (req.method === "GET" && !section) return send(res, 200, state);
-      if (req.method === "GET" && section === "events") return events(req, res, roomId, url.searchParams.get("participantId"));
+      if (req.method === "GET" && section === "events") return events(req, res, roomId, url.searchParams.get("participantId"), url.searchParams.get("deviceId"));
       const key = voteSeg ? (section === "proposals" ? "vote" : "") : ghSeg ? (section === "build" ? "saveRepo" : "")
         : section === "vote" || section === "saveRepo" ? "" : section;
       const h = req.method === "POST" && key && Object.hasOwn(post, key) ? post[key] : undefined;

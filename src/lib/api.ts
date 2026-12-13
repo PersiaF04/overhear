@@ -17,6 +17,9 @@ function createToken(): string | undefined {
   return fromUrl ?? (typeof localStorage === "undefined" ? undefined : localStorage.getItem("overhear:create-token") ?? undefined);
 }
 
+/** #189: random per tab, so a person on two devices starts and stops listening per device. */
+export const deviceId = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2);
+
 async function call<T>(url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, body === undefined ? undefined : {
     method: "POST", headers: authHeaders(url), body: JSON.stringify(body),
@@ -41,7 +44,7 @@ export const api = {
   room: (roomId: string) => call<RoomState>(API.room(roomId)),
   join: (roomId: string, name: string) => call<Participant & { key?: string }>(API.join(roomId), { name }),
   listening: (roomId: string, participantId: string, listening: boolean) =>
-    call<void>(API.listening(roomId), { participantId, listening }),
+    call<void>(API.listening(roomId), { participantId, listening, deviceId }),
   utterance: (roomId: string, participantId: string, text: string) =>
     call<Utterance>(API.utterance(roomId), { participantId, text }),
   vote: (roomId: string, proposalId: string, participantId: string, vote: Vote) =>

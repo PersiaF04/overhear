@@ -14,6 +14,14 @@ async function call<T>(url: string, body?: unknown): Promise<T> {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
+    // #132: the server lost this room's key hashes — the saved identity is dead; clear it and re-prompt.
+    if (res.status === 403 && /join the room again/i.test(String(err.error))) {
+      const room = /\/api\/rooms\/([^/]+)\//.exec(url)?.[1];
+      if (room) {
+        localStorage.removeItem(key(decodeURIComponent(room)));
+        dispatchEvent(new Event("overhear:rejoin"));
+      }
+    }
     throw Object.assign(new Error(err.error ?? `HTTP ${res.status}`), { status: res.status });
   }
   return res.status === 204 || res.status === 202 ? (undefined as T) : res.json();

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createUsers } from "./users.ts";
@@ -43,4 +43,29 @@ test("odd input: blank names, non-https avatars and a corrupt file are handled",
   assert.equal(createUsers(file, { log: (l) => lines.push(l) }).get(u.id), undefined);
   assert.match(lines[0], /couldn't read/);
   assert.equal(readFileSync(`${file}.broken`, "utf8"), "{not json");
+});
+
+test("valid JSON of the wrong shape, or odd rows, is kept aside before the next save", (t) => {
+  const file = tmp(t);
+  const good = createUsers(file).upsert({ provider: "github", subject: "1", name: "Ana" });
+  const odd = JSON.stringify({ users: [JSON.parse(readFileSync(file, "utf8")).users[0], { id: 5 }] });
+  for (const text of ['{"users":{}}', "null", odd]) {
+    writeFileSync(file, text);
+    const users = createUsers(file, { log: () => {} });
+    assert.equal(readFileSync(`${file}.broken`, "utf8"), text);
+    assert.equal(users.get(good.id)?.name, text === odd ? "Ana" : undefined);
+  }
+});
+
+test("a failed write changes nothing in memory, so delete can be retried", (t) => {
+  const file = tmp(t);
+  const users = createUsers(file);
+  const a = users.upsert({ provider: "github", subject: "1", name: "Ana" });
+  mkdirSync(`${file}.${process.pid}.tmp`); // the temp file can't be written: like a full disk
+  assert.throws(() => users.remove(a.id));
+  assert.throws(() => users.upsert({ provider: "github", subject: "2", name: "Bo" }));
+  assert.throws(() => users.upsert({ provider: "github", subject: "1", name: "Renamed" }));
+  assert.deepEqual(users.get(a.id), a);
+  rmSync(`${file}.${process.pid}.tmp`, { recursive: true });
+  assert.equal(users.remove(a.id), true);
 });

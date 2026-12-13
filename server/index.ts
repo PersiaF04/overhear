@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import { health } from "./health.ts";
 import { createRooms, RoomError } from "./room.ts";
 import { createRoutes, type RouteDeps } from "./routes.ts";
+import { createWaitlist } from "./waitlist.ts";
 import { createCoordinator } from "./agents/coordinator.ts";
 import { pickRunModel } from "./agents/runApi.ts";
 import { createReplay } from "./replay/player.ts";
@@ -10,7 +11,7 @@ import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
 import { createTts } from "./tts.ts";
 import { createSteer, voiceChange } from "./build/steer.ts";
-import type { Coordinator } from "./ports.ts";
+import type { Coordinator, RunModel } from "./ports.ts";
 import { createFileStore } from "./backends/store.ts";
 import { createDataRoutes } from "./backends/routes.ts";
 import { createSecretRoutes } from "./backends/secrets.ts";
@@ -22,11 +23,12 @@ import { createDailyCap, createUsage } from "./usage.ts";
 import { createRepoReader } from "./repo/reader.ts";
 import { proposeCurrent } from "./repo/context.ts";
 import { createRecapper } from "./recap/recap.ts";
-import { createErrorLog, errorsRoute } from "./ops/errors.ts";
+import { clientErrorsRoute, createErrorLog, errorsRoute } from "./ops/errors.ts";
 import { createIssueExporter } from "./recap/issues.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 import { createJsonRoomStore } from "./persist/rooms.ts";
 import { appPages, loadAppFiles } from "./persist/apps.ts";
+import { authFromEnv, createAuthRoutes, isAuthPath, signedIn } from "./auth/routes.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
@@ -46,13 +48,16 @@ const replay = createReplay(rooms);
 // Per-room usage counters and caps (#120, docs/usage.md): every call is counted (and refused once capped) before it queues.
 const runModel = pickRunModel();
 const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic") });
-const dailyRun = createDailyCap(); // a public server's whole-day guard on its own key (docs/hosting.md)
-const run = usage.wrap(limitConcurrency(usage.recheck((input) => {
+// A public server's whole-day guard on its own key (docs/hosting.md): checked before a room is charged, counted at dispatch.
+const daily = createDailyCap();
+const dailyCheck = (roomId?: string) => roomId && vault.token(roomId, "anthropic") ? undefined : daily.check();
+const admitted = (inner: RunModel): RunModel => (input) => { const over = dailyCheck(input.roomId); return over ? Promise.reject(over) : inner(input); };
+const run = admitted(usage.wrap(limitConcurrency(usage.recheck((input) => {
   const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
-  const over = apiKey ? undefined : dailyRun();
+  const over = apiKey ? undefined : daily.take();
   if (over) return Promise.reject(over);
   return runModel(apiKey ? { ...input, apiKey } : input);
-}), maxClaude()));
+}), maxClaude())));
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = saved?.apps ?? new Map<string, string>();
 const built = saved?.built ?? new Map<string, string>();
@@ -92,7 +97,7 @@ const versionUrl = (roomId: string, n: number, url: string) => onVercel(roomId) 
 const buildApp = createBuilder({ rooms: watched, run, built, previews, running, jobs, history, deploy, versionUrl, atomic: saved?.atomic });
 const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl, atomic: saved?.atomic }));
 /** "Build it" from the route: refused in plain words once the room is capped, else counted (#120). */
-const build: typeof buildApp = (roomId, opts) => { usage.startBuild(roomId); return buildApp(roomId, opts); };
+const build: typeof buildApp = (roomId, opts) => { const over = dailyCheck(roomId); if (over) throw over; usage.startBuild(roomId); return buildApp(roomId, opts); };
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
 const steerByVoice = (inner: Coordinator): Coordinator => ({
   nudge: (roomId) => inner.nudge(roomId),
@@ -116,6 +121,7 @@ export const deps: RouteDeps = {
   steer,
   usage,
   createToken: process.env.OVERHEAR_CREATE_TOKEN || undefined,
+  waitlist: createWaitlist({ file: "data/waitlist.json", adminToken: process.env.OVERHEAR_ADMIN_TOKEN || undefined, trustProxy: process.env.OVERHEAR_TRUST_PROXY === "1" }),
   speak: createTts(),
   previews,
   recap: createRecapper((id) => rooms.get(id), run),
@@ -139,6 +145,10 @@ void githubEnabled(process.env).then((on) => { githubDefault = on; });
 // #92: "Add a repo" reads it with the room's GitHub token when connected (anonymous otherwise) and maps it.
 deps.repo = createRepoReader({ rooms, run, token: (roomId) => vault.token(roomId, "github"), onReady: proposeCurrent(rooms) });
 const routes = createRoutes(deps);
+// Optional sign-in (#94, docs/accounts-signin.md): off unless OVERHEAR_SESSION_SECRET and a provider are set.
+const auth = authFromEnv(process.env);
+const authRoutes = createAuthRoutes(auth, rooms);
+deps.signedIn = signedIn(auth);
 const serveUi = createStatic();
 
 /** Laptop-hosted apps: the live page and each exact version (one-shot pages get the kit as they are served). */
@@ -147,9 +157,11 @@ const pages = appPages({ apps, history }, oneshot, kitBase);
 const connectSrc = (roomId: string) => rooms.get(roomId)?.build.mode !== "oneshot" ? "'none'"
   : ["'self'", process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL).origin : ""].filter(Boolean).join(" ");
 const errorsPage = errorsRoute(errors);
+const clientErrors = clientErrorsRoute(errors);
 export const server = createServer((req, res) => {
   if (req.url === "/api/health") return health(req, res);
   if (req.url?.split("?")[0] === "/api/health/errors") return errorsPage(req, res);
+  if (req.url === "/api/client-errors") return clientErrors(req, res);
   if (/^\/apps\/[^/]+\/db\//.test(req.url ?? "")) return void dataRoutes(req, res);
   if (/^\/apps\/[^/]+\/secret\//.test(req.url ?? "")) return void secretRoutes(req, res);
   const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/(?:v\/(\d+)\/?)?(?:\?.*)?$/.exec(req.url ?? "") ?? /^\/apps\/([^/?#]+)(?:\?.*)?$/.exec(req.url ?? "") : null;
@@ -161,6 +173,7 @@ export const server = createServer((req, res) => {
   }
   if (app) { res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }); return void res.end("This app (or version) isn't built yet."); }
   if (!req.url?.startsWith("/api/") && req.method === "GET" && serveUi(req, res)) return;
+  if (isAuthPath(req.url)) return void authRoutes(req, res);
   void routes(req, res);
 });
 

@@ -1,7 +1,7 @@
 import array
 import unittest
 
-from shared_mic import stable_lines
+from shared_mic import Matching, stable_lines
 from speakers import SpeakerBank, cosine, speaker_audio
 
 RATE = 100  # tiny sample rate keeps the fake audio small
@@ -65,8 +65,37 @@ class SpeakerBankTest(unittest.TestCase):
                              bank, RATE)
         self.assertEqual(lines, [("voice_2", "Mm."), ("voice_1", "As I said.")])
 
-    def test_without_a_bank_chunk_numbers_pass_through(self):
-        self.assertEqual(stable_lines(*chunk([("speaker_1", ALICE, "Hi.", 1)]), None, RATE), [("speaker_1", "Hi.")])
+    def test_without_a_bank_lines_go_to_the_shared_mic_not_a_reused_chunk_number(self):  # Devin Review #183
+        # speaker_0 is Alice in one chunk and Bob in the next: neither may land on the other's participant.
+        self.assertEqual(stable_lines(*chunk([("speaker_0", ALICE, "Hi.", 1)]), None, RATE), [("mic", "Hi.")])
+        self.assertEqual(stable_lines(*chunk([("speaker_0", BOB, "Yo.", 1)]), None, RATE), [("mic", "Yo.")])
+
+    def test_forget_drops_every_embedding_and_new_voices_get_new_ids(self):  # #163
+        bank = SpeakerBank(FakeEmbedder(), threshold=0.75)
+        stable_lines(*chunk([("speaker_0", ALICE, "One.", 2)]), bank, RATE)
+        bank.forget()
+        self.assertEqual(bank.voices, {})
+        self.assertEqual(stable_lines(*chunk([("speaker_0", BOB, "Two.", 2)]), bank, RATE), [("voice_2", "Two.")])
+
+
+class MatchingTest(unittest.TestCase):  # #163: no embeddings unless the host turned voice matching on
+    def test_off_never_loads_the_model_or_embeds(self):
+        loads = []
+        m = Matching(lambda: loads.append(1))
+        self.assertIsNone(m.bank_for(False))
+        self.assertEqual(loads, [])
+        self.assertEqual(stable_lines(*chunk([("speaker_0", ALICE, "Hi.", 2)]), m.bank_for(False), RATE),
+                         [("mic", "Hi.")])
+
+    def test_turning_it_off_and_ending_drop_the_bank(self):
+        m = Matching(lambda: SpeakerBank(FakeEmbedder(), threshold=0.75))
+        stable_lines(*chunk([("speaker_0", ALICE, "Hi.", 2)]), m.bank_for(True), RATE)
+        self.assertEqual(len(m.bank.voices), 1)
+        self.assertIsNone(m.bank_for(False))
+        self.assertEqual(m.bank.voices, {})
+        stable_lines(*chunk([("speaker_0", BOB, "Yo.", 2)]), m.bank_for(True), RATE)
+        m.drop()
+        self.assertEqual(m.bank.voices, {})
 
 
 if __name__ == "__main__":

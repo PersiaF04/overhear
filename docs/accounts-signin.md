@@ -6,6 +6,8 @@ with GitHub or Google only adds two things:
 - **You stay you across devices.** Join a room signed in and your participant is linked to your account
   (`Participant.userId`). On your phone, signed in to the same account, `POST /api/me/rooms/:id/key` gives you the
   same participant and key, so you are not a second person in the room.
+  Listening is tracked per device (#189): each tab sends a random `deviceId` with `POST /listening` and on its
+  event stream, and you count as listening while any of your devices is. Requests without one behave as before.
 - **My rooms.** `GET /api/me/rooms` lists the rooms you hosted or joined while signed in, newest first.
 
 Nothing else changes: hosts are still the first to join, guests can do everything members can, and nothing asks
@@ -25,7 +27,8 @@ Sign-in is off unless the server has a session secret and at least one provider.
 
 A provider is offered only when both its id and secret are set. The redirect (callback) URL to register with each
 provider is `<PUBLIC_URL>/api/auth/github/callback` and `<PUBLIC_URL>/api/auth/google/callback`; for local work,
-also register `http://localhost:8787/api/auth/<provider>/callback` (use `localhost`, which browsers treat as secure).
+set `PUBLIC_URL=http://localhost:5173` (the Vite dev server, which proxies `/api`) and register
+`http://localhost:5173/api/auth/<provider>/callback`. Use `localhost`, which browsers treat as secure for the cookie.
 Google scopes: `openid email profile`. GitHub scope: `read:user`.
 
 ## How sign-in works

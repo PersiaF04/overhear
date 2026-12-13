@@ -6,6 +6,7 @@ import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 import { DemoMenu } from "./features/demo/DemoMenu.tsx";
 import { JoinQr } from "./features/share/JoinQr.tsx";
 import { PrivacyMenu } from "./features/privacy/PrivacyMenu.tsx";
+import { RecapView } from "./features/recap/RecapView.tsx";
 
 export function TopBar({ room, me }: PanelProps) {
   const [copied, setCopied] = useState<string | null>(null);
@@ -27,6 +28,7 @@ export function TopBar({ room, me }: PanelProps) {
       <div id="agents-slot" className="min-w-0 flex-1 max-[900px]:hidden"><AgentsStrip room={room} me={me} /></div>
       <AccountsMenu room={room} me={me} />
       <PrivacyMenu room={room} me={me} />
+      <RecapView room={room} me={me} />
       <People room={room} me={me} />
       <div className="max-[900px]:hidden"><DemoMenu room={room} me={me} /></div>
     </header>
@@ -37,6 +39,7 @@ export function TopBar({ room, me }: PanelProps) {
 function People({ room, me }: PanelProps) {
   const [open, setOpen] = useState(false);
   const [claimErr, setClaimErr] = useState<string | null>(null);
+  const [consentFor, setConsentFor] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -49,12 +52,19 @@ function People({ room, me }: PanelProps) {
   const people = room.participants;
   const live = people.filter((p) => p.listening).length;
   const iAmAPerson = me && me.kind !== "shared-mic-speaker";
-  function claim(speakerId: string, remove: boolean) {
+  // #163: claims only while the host's voice matching is on; the first claim asks for voice consent.
+  const matching = !!room.voiceMatching;
+  function claim(speakerId: string, remove: boolean, voiceConsent = false) {
     if (!me) return;
-    api.claimSpeaker(room.id, me.id, speakerId, remove).then(
-      () => setClaimErr(null),
+    api.claimSpeaker(room.id, me.id, speakerId, remove, voiceConsent).then(
+      () => { setClaimErr(null); setConsentFor(null); },
       (e) => setClaimErr(e instanceof Error ? e.message : "That didn't work"),
     );
+  }
+  function startClaim(speakerId: string) {
+    setClaimErr(null);
+    if (me?.voiceConsentAt) claim(speakerId, false, true);
+    else setConsentFor(speakerId);
   }
   return (
     <div ref={box} className="relative shrink-0 max-[900px]:ml-auto">
@@ -89,9 +99,9 @@ function People({ room, me }: PanelProps) {
                   {p.muted ? "muted" : "mute"}
                 </button>
               )}
-              {voice && iAmAPerson && !claimer && (
+              {voice && iAmAPerson && matching && !claimer && (
                 <button className="shrink-0 rounded px-1.5 text-xs font-medium text-ink underline decoration-line underline-offset-2 hover:decoration-ink"
-                  onClick={() => claim(p.id, false)}>That’s me</button>
+                  onClick={() => startClaim(p.id)}>That’s me</button>
               )}
               {voice && iAmAPerson && claimer && (claimer.id === me.id || room.hostId === me.id) && (
                 <button className="shrink-0 rounded px-1.5 text-xs text-muted hover:text-ink"
@@ -100,6 +110,16 @@ function People({ room, me }: PanelProps) {
             </li>
             );
           })}
+          {consentFor && (
+            <li className="mx-1 mt-1 rounded-md border border-line bg-ground p-2.5 text-xs">
+              <p className="text-ink">Overhear will recognise your voice on the shared mic for this session. Your voice data stays in memory only and is never saved.</p>
+              <p className="mt-2 flex gap-2">
+                <button className="rounded-md bg-air px-2.5 py-1 font-medium text-white"
+                  onClick={() => claim(consentFor, false, true)}>Agree — that’s me</button>
+                <button className="rounded-md border border-line px-2.5 py-1" onClick={() => setConsentFor(null)}>Not now</button>
+              </p>
+            </li>
+          )}
           {claimErr && <li className="px-2 py-1 text-xs text-air">{claimErr}</li>}
         </ul>
       )}

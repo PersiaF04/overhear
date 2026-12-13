@@ -93,6 +93,26 @@ class RoomTest(unittest.TestCase):
         ])
         self.assertEqual(FakeServer.keys, [None, "k1", "k1", None, "k4", "k4", "k1"])
 
+    def test_shared_mic_lines_join_once_as_shared_mic(self):  # Devin Review #183
+        FakeServer.calls, FakeServer.keys = [], []
+        srv = HTTPServer(("127.0.0.1", 0), FakeServer)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            room = Room(f"http://127.0.0.1:{srv.server_port}", "ABCDE")
+            room.post_lines([("mic", "one"), ("voice_1", "two"), ("mic", "three")])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        joins = [b["name"] for path, b in FakeServer.calls if path.endswith("/join")]
+        self.assertEqual(joins, ["Shared mic", "Speaker 1"])
+
+    def test_voice_matching_is_off_unless_the_room_says_on(self):  # #163
+        room = Room("http://127.0.0.1:1", "ABCDE")
+        self.assertFalse(room.matching())  # unreachable: off
+        for state, want in [({"voiceMatching": True}, True), ({"voiceMatching": False}, False), ({}, False)]:
+            room.state = lambda s=state: s
+            self.assertEqual(room.matching(), want)
+
 
 class FakeSocket:
     """Stands in for the ElevenLabs realtime WebSocket: replays canned messages, records what was sent."""

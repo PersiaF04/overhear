@@ -1,6 +1,6 @@
 // Signed-in people (#94, docs/accounts-signin.md): data/users.json. Never holds provider tokens: only who someone is.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AuthProvider, User } from "../../src/shared/contract.ts";
 
@@ -25,8 +25,11 @@ export function createUsers(file: string, opts: { now?: () => number; log?: (lin
   const now = opts.now ?? Date.now, log = opts.log ?? console.warn;
   const byId = new Map<string, Stored>();
   try {
-    const data = JSON.parse(readFileSync(file, "utf8")) as { users?: unknown };
-    for (const u of Array.isArray(data.users) ? data.users : []) if (isStored(u)) byId.set(u.id, u);
+    const data = JSON.parse(readFileSync(file, "utf8")) as { users?: unknown } | null;
+    if (!Array.isArray(data?.users)) throw new Error("no users list");
+    for (const u of data.users) if (isStored(u)) byId.set(u.id, u);
+    // Some rows didn't look like users: keep the whole original aside before a save drops them (Devin Review, #172).
+    if (byId.size !== data.users.length) { log(`users: skipped ${data.users.length - byId.size} odd entries; the original is in ${file}.broken`); copyFileSync(file, `${file}.broken`); }
   } catch (e) {
     // Kept aside, not overwritten by the next save, so a person can repair it by hand.
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") { log(`users: couldn't read ${file}, moved it to ${file}.broken (${(e as Error).message})`); renameSync(file, `${file}.broken`); }
@@ -39,19 +42,25 @@ export function createUsers(file: string, opts: { now?: () => number; log?: (lin
     renameSync(tmp, file);
   }
 
+  /** Memory changes only if the file does: a failed write (full disk) is undone and thrown, so a retry still works (Devin Review, #176). */
+  function commit(change: () => void): void {
+    const before = new Map(byId);
+    change();
+    try { save(); } catch (e) { byId.clear(); for (const [k, v] of before) byId.set(k, v); throw e; }
+  }
+
   return {
     get: (id) => { const u = byId.get(id); return u && pub(u); },
     upsert(p) {
       const clean = { name: p.name.trim().slice(0, 80) || "Someone", email: p.email?.slice(0, 200) || undefined, avatarUrl: /^https:\/\//.test(p.avatarUrl ?? "") ? p.avatarUrl!.slice(0, 500) : undefined };
-      let u = [...byId.values()].find((x) => x.provider === p.provider && x.subject === p.subject);
-      if (u) Object.assign(u, clean);
-      else byId.set((u = { id: `u_${randomBytes(12).toString("base64url")}`, provider: p.provider, subject: p.subject, createdAt: now(), ...clean }).id, u);
-      save();
+      const was = [...byId.values()].find((x) => x.provider === p.provider && x.subject === p.subject);
+      const u: Stored = was ? { ...was, ...clean } : { id: `u_${randomBytes(12).toString("base64url")}`, provider: p.provider, subject: p.subject, createdAt: now(), ...clean };
+      commit(() => byId.set(u.id, u));
       return pub(u);
     },
     remove(id) {
-      if (!byId.delete(id)) return false;
-      save();
+      if (!byId.has(id)) return false;
+      commit(() => byId.delete(id));
       return true;
     },
   };

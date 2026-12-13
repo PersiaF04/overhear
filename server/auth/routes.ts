@@ -1,0 +1,105 @@
+// HTTP for sign-in (#94, docs/accounts-signin.md): /api/auth/* and /api/me*. Off (no providers) unless env configures it.
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { AuthProvider, MyRoom, RoomState } from "../../src/shared/contract.ts";
+import { clientsFromEnv, createOAuth, type Fetch, type OAuth } from "./oauth.ts";
+import { createSessions, type Sessions } from "./session.ts";
+import { createUsers, type Users } from "./users.ts";
+
+export interface AuthRooms {
+  ids(): string[];
+  get(roomId: string): RoomState | undefined;
+  /** Drops userId from every participant linked to this user (they stay in the room as a guest). */
+  unlinkUser?(userId: string): void;
+  /** This user's participant in the room with their key, (re)registered so it works; undefined if they never joined signed in. */
+  keyFor?(roomId: string, userId: string, key: (participantId: string) => string): { participantId: string; key: string } | undefined;
+}
+export interface Auth { sessions: Sessions; users: Users; oauth: OAuth }
+
+/** Sign-in needs OVERHEAR_SESSION_SECRET and at least one provider; otherwise undefined (sign-in hidden). */
+export function authFromEnv(env: Record<string, string | undefined>, usersFile = "data/users.json", fetch?: Fetch): Auth | undefined {
+  const clients = clientsFromEnv(env), secret = env.OVERHEAR_SESSION_SECRET ?? "";
+  if (!Object.keys(clients).length) return undefined;
+  if (secret.length < 32) { console.warn("auth: sign-in is off: set OVERHEAR_SESSION_SECRET (32+ characters)"); return undefined; }
+  const sessions = createSessions(secret), users = createUsers(usersFile);
+  return { sessions, users, oauth: createOAuth({ clients, sessions, users, fetch }) };
+}
+
+/** For RouteDeps.signedIn: the signed-in user on a request (a deleted account counts as a guest) and their key per room. */
+export const signedIn = (auth: Auth | undefined) => (req: IncomingMessage) => {
+  const uid = auth?.sessions.userId(req.headers.cookie);
+  if (!auth || !uid || !auth.users.get(uid)) return undefined;
+  return { id: uid, key: (roomId: string, participantId: string) => auth.sessions.joinKey(roomId, participantId, uid) };
+};
+
+export const isAuthPath = (url = "") => /^\/api\/(auth\/|me(\/|$|\?))/.test(url);
+
+function send(res: ServerResponse, status: number, data?: unknown, headers: Record<string, string | string[]> = {}): void {
+  res.writeHead(status, { "cache-control": "no-store", ...(data === undefined ? {} : { "content-type": "application/json" }), ...headers });
+  res.end(data === undefined ? undefined : JSON.stringify(data));
+}
+async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+  let raw = "";
+  for await (const c of req) { raw += c; if (raw.length > 10_000) return {}; }
+  try { const b = JSON.parse(raw || "{}"); return b && typeof b === "object" ? b : {}; } catch { return {}; }
+}
+
+export function createAuthRoutes(auth: Auth | undefined, rooms: AuthRooms, publicUrl = process.env.PUBLIC_URL) {
+  const originOf = (req: IncomingMessage) => publicUrl?.replace(/\/+$/, "")
+    || `${req.headers["x-forwarded-proto"] === "https" ? "https" : "http"}://${req.headers.host ?? "localhost"}`;
+
+  const hostOf = (u: string) => { try { return new URL(u).hostname; } catch { return "?"; } };
+
+  function mine(userId: string): MyRoom[] {
+    const out: MyRoom[] = [];
+    for (const roomId of rooms.ids()) {
+      const r = rooms.get(roomId), p = r?.participants.find((x) => x.userId === userId);
+      if (r && p) out.push({ roomId, title: r.title, participantId: p.id, host: r.hostId === p.id, joinedAt: p.joinedAt, ...(r.lastActivityAt ? { lastActivityAt: r.lastActivityAt } : {}) });
+    }
+    return out.sort((a, b) => (b.lastActivityAt ?? b.joinedAt) - (a.lastActivityAt ?? a.joinedAt));
+  }
+
+  return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try { await route(req, res); } catch (e) {
+      console.error("auth:", e);
+      if (res.headersSent) res.end(); else send(res, 500, { error: "Something went wrong. Try again." });
+    }
+  };
+
+  async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const url = new URL(req.url ?? "/", "http://x"), path = url.pathname, post = req.method === "POST";
+    if (path === "/api/auth/providers" && req.method === "GET") return send(res, 200, { providers: auth?.oauth.providers() ?? [] });
+    if (!auth) return send(res, path.startsWith("/api/me") ? 401 : 404, { error: path.startsWith("/api/me") ? "not signed in" : "sign-in is off on this server" });
+    // Cookies are SameSite=Lax; also refuse a POST that says it comes from another site (host only: the dev proxy changes ports).
+    if (post && req.headers.origin && hostOf(req.headers.origin) !== hostOf(originOf(req))) return send(res, 403, { error: "wrong origin" });
+    const flow = /^\/api\/auth\/(github|google)\/(start|callback)$/.exec(path);
+    if (flow && req.method === "GET") {
+      const p = flow[1] as AuthProvider;
+      if (flow[2] === "start") {
+        const s = auth.oauth.start(p, url.searchParams.get("returnTo"), originOf(req));
+        return s ? send(res, 302, undefined, { location: s.location, "set-cookie": s.cookie }) : send(res, 404, { error: `${p} sign-in isn't set up here` });
+      }
+      const r = await auth.oauth.callback(p, url.searchParams, req.headers.cookie, originOf(req));
+      return send(res, 302, undefined, { location: r.location, "set-cookie": r.cookies });
+    }
+    if (path === "/api/auth/logout" && post) return send(res, 204, undefined, { "set-cookie": auth.sessions.clear() });
+    const uid = auth.sessions.userId(req.headers.cookie), user = uid ? auth.users.get(uid) : undefined;
+    if (!path.startsWith("/api/me")) return send(res, 404, { error: "not found" });
+    if (!uid || !user) return send(res, 401, { error: "not signed in" });
+    if (path === "/api/me" && req.method === "GET") return send(res, 200, user);
+    if (path === "/api/me" && post) {
+      if ((await body(req)).delete !== true) return send(res, 400, { error: "send { delete: true } to delete your account" });
+      auth.users.remove(uid); // first: if the write fails, nothing has changed and a retry works
+      rooms.unlinkUser?.(uid);
+      return send(res, 204, undefined, { "set-cookie": auth.sessions.clear() });
+    }
+    if (path === "/api/me/rooms" && req.method === "GET") return send(res, 200, { rooms: mine(uid) });
+    const km = /^\/api\/me\/rooms\/([^/]+)\/key$/.exec(path);
+    if (km && post) {
+      const derive = (pid: string) => auth.sessions.joinKey(km[1], pid, uid);
+      const p = rooms.get(km[1])?.participants.find((x) => x.userId === uid);
+      const out = rooms.keyFor ? rooms.keyFor(km[1], uid, derive) : p && { participantId: p.id, key: derive(p.id) };
+      return out ? send(res, 200, out) : send(res, 404, { error: "you haven't joined that room signed in" });
+    }
+    send(res, 404, { error: "not found" });
+  }
+}

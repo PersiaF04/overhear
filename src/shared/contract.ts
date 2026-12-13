@@ -20,6 +20,8 @@ export interface Participant {
   /** #119: when they accepted "This room turns what you say into text and notes" (docs/privacy.md).
    * Absent = not yet: they can see the room but can't start listening or post lines (403). */
   consentedAt?: number;
+  /** #163: when they agreed to have their voice matched ("That's me"), separate from consentedAt. Set by their first claim. */
+  voiceConsentAt?: number;
   /** #94: set when they joined while signed in (User.id). Absent = a guest, who is just as welcome. */
   userId?: string;
 }
@@ -322,6 +324,28 @@ export interface Recap {
 /** #121: one todo after "Export to GitHub issues". created false = it was already exported; url is the existing issue. */
 export interface ExportedIssue { noteId: string; url: string; created: boolean }
 
+/** #95: one thing a room of the team decided, planned or imagined, from team memory (docs/team-memory.md). Note text only, never transcript. */
+export interface MemoryEntry {
+  /** The Decision, Todo or Idea node's id. */
+  id: string;
+  kind: "decision" | "todo" | "idea";
+  text: string;
+  /** When the note was made. */
+  at: number;
+  /** The room it came from: its id and title. */
+  room: { id: string; title: string };
+  /** What it is about: labels of the repo parts (RepoMap nodes) and repos ("owner/name") it names. */
+  about: string[];
+}
+
+/** #95: GET API.teamMemory: what the team decided before, newest first (at most 50). */
+export interface TeamMemory {
+  team: string;
+  /** The ?about= asked for (a part's label or "owner/name"); absent = everything the team remembers. */
+  about?: string;
+  entries: MemoryEntry[];
+}
+
 export interface RoomState {
   id: string;
   title: string;
@@ -348,6 +372,9 @@ export interface RoomState {
   retentionDays?: number;
   /** #119: last time anything happened in the room; the retention clock counts from here. */
   lastActivityAt?: number;
+  /** #163: the host lets the shared mic match voices and people claim them ("That's me"). Absent or false = off (the default):
+   * the shared mic only separates speakers, keeps no voice embeddings, and claims are refused (docs/privacy.md). */
+  voiceMatching?: boolean;
   /** Increments on every change. */
   version: number;
 }
@@ -400,13 +427,17 @@ export const API = {
    * One GitHub issue per todo (all todos when todoIds is absent), with the room's GitHub connection; a todo already
    * exported is not created again. 400 "Connect GitHub in Accounts first" without one; 502 { error } if GitHub refuses. */
   exportGithubIssues: (roomId: string) => `/api/rooms/${roomId}/export/github-issues`,
-  /** POST { participantId } -> 200 Participant (the speaker, with claimedBy): "That's me" on a shared-mic speaker (#104).
-   * Its past lines and every later one become the claimer's. 400 if either side is the wrong kind; 409 if someone else
-   * has claimed it. POST { participantId, remove: true } -> 204 (the claimer or the host) gives the lines back. */
+  /** POST { participantId, voiceConsent: true } -> 200 Participant (the speaker, with claimedBy): "That's me" on a shared-mic speaker (#104).
+   * Its past lines and every later one become the claimer's. 400 if either side is the wrong kind, or without voiceConsent: true
+   * (#163, plain-words error; the first claim sets the claimer's voiceConsentAt); 403 while RoomState.voiceMatching is off;
+   * 409 if someone else has claimed it. POST { participantId, remove: true } -> 204 (the claimer or the host) gives the lines back. */
   claimSpeaker: (roomId: string, speakerId: string) => `/api/rooms/${roomId}/speakers/${speakerId}/claim`,
   /** #119 POST { participantId } -> 204: this person accepts that the room turns speech into text. Needed before
    * listening or utterances (403 "accept ... first" without it). Anyone in the room, for themselves only. */
   consent: (roomId: string) => `/api/rooms/${roomId}/consent`,
+  /** #163 POST { participantId, on: boolean } -> 204 (host only): turns voice matching (RoomState.voiceMatching) on or off.
+   * Turning it off also undoes every claim, so each voice's lines go back to "Speaker N". */
+  voiceMatching: (roomId: string) => `/api/rooms/${roomId}/voice-matching`,
   /** #119 POST { participantId, retentionDays } -> 204 (host only). Whole days, 1..the server's limit; 400 otherwise. */
   privacy: (roomId: string) => `/api/rooms/${roomId}/privacy`,
   /** #119 POST { participantId, what: "transcript" | "room" } -> 204 (host only).
@@ -433,6 +464,13 @@ export const API = {
   /** #94 POST -> { participantId, key }: your join key for a room you joined while signed in, on any device;
    * store it like a join reply. 401 when not signed in, 404 if you haven't joined that room signed in. */
   myKey: (roomId: string) => `/api/me/rooms/${roomId}/key`,
+  /** #122 POST { email, note? } with content-type: application/json (415 otherwise) -> 204 (also 204 if already on the list). email max 254 chars, note max 280.
+   * 400 { error } in plain words for a bad email or note; 429 { error } after 5 sign-ups an hour from one IP. */
+  waitlist: "/api/waitlist",
+  /** #95 GET ?about=<part label | owner/name> -> TeamMemory: what this team decided before, in which room and when.
+   * Until accounts carry teams (#94), the team is the server's OVERHEAR_TEAM (docs/team-memory.md); 404 for any other team.
+   * Needs the x-overhear-team-key header equal to OVERHEAR_TEAM_KEY (403 otherwise); 404 while either is unset. */
+  teamMemory: (team: string) => `/api/teams/${encodeURIComponent(team)}/memory`,
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change;
    * event "deleted" (#119) just before the server closes the stream because the room was deleted. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,

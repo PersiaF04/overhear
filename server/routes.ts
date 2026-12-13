@@ -38,17 +38,21 @@ export interface RouteDeps {
   heartbeatMs?: number;
   /** OVERHEAR_CREATE_TOKEN (docs/hosting.md): when set, starting a room needs it in the x-overhear-create-token header. */
   createToken?: string;
+  /** #94: who is signed in on this request (server/auth/routes.ts); absent or undefined = a guest. */
+  signedIn?: (req: IncomingMessage) => { id: string; key(roomId: string, participantId: string): string } | undefined;
   /** #121: the room's recap (server/recap/recap.ts). */
   recap?: (roomId: string) => Promise<Recap | undefined>;
   /** #121: todos to GitHub issues (server/recap/issues.ts). */
   exportIssues?: (roomId: string, repo: string, todoIds?: string[]) => Promise<ExportedIssue[]>;
+  /** #122: the landing page's waitlist (server/waitlist.ts); absent = 404. */
+  waitlist?: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 }
 
 const digest = (s: string) => createHash("sha256").update(s).digest();
 /** Constant-time compare of a header with a secret (hashing first makes the lengths equal). */
 const sameSecret = (got: unknown, want: string) => typeof got === "string" && timingSafeEqual(digest(got), digest(want));
 
-type Handler = (roomId: string, body: Record<string, unknown>, res: ServerResponse, extra: string) => unknown;
+type Handler = (roomId: string, body: Record<string, unknown>, res: ServerResponse, extra: string, req: IncomingMessage) => unknown;
 
 function send(res: ServerResponse, status: number, data?: unknown): void {
   if (data === undefined) { res.writeHead(status); res.end(); return; }
@@ -86,15 +90,17 @@ export function createRoutes(deps: RouteDeps) {
   const privacy = privacyActions(rooms, (b) => str(b, "participantId"));
 
   const post: Record<string, Handler> = {
-    join: (id, b) => {
+    join: (id, b, _res, _extra, req) => {
       if (b.kind !== undefined && b.kind !== "person" && b.kind !== "shared-mic-speaker") throw new RoomError(400, "kind must be person or shared-mic-speaker");
-      const p = rooms.join(id, str(b, "name", 40), b.kind as Participant["kind"]);
+      const u = deps.signedIn?.(req);
+      const p = rooms.join(id, str(b, "name", 40), b.kind as Participant["kind"], u && { id: u.id, key: (pid) => u.key(id, pid) });
       return { ...p, key: rooms.keyOf(p.id) };
     },
     listening: (id, b, res) => {
       if (typeof b.listening !== "boolean") throw new RoomError(400, "listening must be a boolean");
       if (b.listening) mustConsent(rooms.get(id)!, str(b, "participantId"));
-      rooms.setListening(id, str(b, "participantId"), b.listening);
+      if (b.deviceId !== undefined && typeof b.deviceId !== "string") throw new RoomError(400, "deviceId must be a string");
+      rooms.setListening(id, str(b, "participantId"), b.listening, b.deviceId === undefined ? undefined : str(b, "deviceId", 64));
       send(res, 204);
     },
     utterances: (id, b) => {
@@ -212,8 +218,9 @@ export function createRoutes(deps: RouteDeps) {
 
   const streams = new Map<string, number>();
 
-  /** Optional ?participantId= ties the stream to a person: when their last stream closes they stop listening. */
-  function events(req: IncomingMessage, res: ServerResponse, roomId: string, pid: string | null): void {
+  /** Optional ?participantId= ties the stream to a person: when their last stream closes they stop listening.
+   * Optional &deviceId= (#189): when this stream closes, that device stops listening even if another device stays. */
+  function events(req: IncomingMessage, res: ServerResponse, roomId: string, pid: string | null, device: string | null): void {
     // no-transform + x-accel-buffering ask proxies not to compress or buffer; the UI also polls if the stream stalls.
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", connection: "keep-alive" });
     const push = (s: RoomState) => res.write(`event: state\ndata: ${JSON.stringify(s)}\n\n`);
@@ -230,6 +237,7 @@ export function createRoutes(deps: RouteDeps) {
       clearInterval(beat);
       unsubscribe();
       if (!key) return;
+      if (device && rooms.get(roomId)?.participants.find((p) => p.id === pid)?.listening) rooms.setListening(roomId, pid!, false, device.slice(0, 64));
       const left = streams.get(key)! - 1;
       if (left > 0) return void streams.set(key, left);
       streams.delete(key);
@@ -242,6 +250,7 @@ export function createRoutes(deps: RouteDeps) {
     try {
       const url = new URL(req.url ?? "/", "http://x");
       const path = url.pathname;
+      if (path === "/api/waitlist" && deps.waitlist) return await deps.waitlist(req, res);
       if (path === "/api/rooms" && req.method === "POST") {
         if (deps.createToken && !sameSecret(req.headers["x-overhear-create-token"], deps.createToken)) {
           throw new RoomError(403, "Only this server's owner can start rooms here. Ask them for a room link.");
@@ -277,8 +286,16 @@ export function createRoutes(deps: RouteDeps) {
         if (!rooms.get(cm[1])) return send(res, 404, { error: "room not found" });
         const b = await readAs(req, cm[1]);
         const remove = b.remove === true;
-        const speaker = rooms.claimSpeaker(cm[1], str(b, "participantId"), cm[2], remove);
+        const speaker = rooms.claimSpeaker(cm[1], str(b, "participantId"), cm[2], remove, b.voiceConsent === true);
         return remove ? send(res, 204) : send(res, 200, speaker);
+      }
+      const vm = /^\/api\/rooms\/([^/]+)\/voice-matching$/.exec(path);
+      if (vm && req.method === "POST") { // #163: the host's voice matching switch
+        if (!rooms.get(vm[1])) return send(res, 404, { error: "room not found" });
+        const b = await readAs(req, vm[1]);
+        if (typeof b.on !== "boolean") throw new RoomError(400, "on must be true or false");
+        rooms.setVoiceMatching(vm[1], str(b, "participantId"), b.on);
+        return send(res, 204);
       }
       const rm = /^\/api\/rooms\/([^/]+)\/recap$/.exec(path);
       if (rm && req.method === "GET") {
@@ -325,12 +342,12 @@ export function createRoutes(deps: RouteDeps) {
       const state = rooms.get(roomId);
       if (!state) return send(res, 404, { error: "room not found" });
       if (req.method === "GET" && !section) return send(res, 200, state);
-      if (req.method === "GET" && section === "events") return events(req, res, roomId, url.searchParams.get("participantId"));
+      if (req.method === "GET" && section === "events") return events(req, res, roomId, url.searchParams.get("participantId"), url.searchParams.get("deviceId"));
       const key = voteSeg ? (section === "proposals" ? "vote" : "") : ghSeg ? (section === "build" ? "saveRepo" : "")
         : section === "vote" || section === "saveRepo" ? "" : section;
       const h = req.method === "POST" && key && Object.hasOwn(post, key) ? post[key] : undefined;
       if (!h) return send(res, 404, { error: "not found" });
-      const out = await h(roomId, await readAs(req, roomId), res, proposalId ?? "");
+      const out = await h(roomId, await readAs(req, roomId), res, proposalId ?? "", req);
       if (!res.headersSent) send(res, 200, out);
     } catch (err) {
       if (res.headersSent) { res.end(); return; }

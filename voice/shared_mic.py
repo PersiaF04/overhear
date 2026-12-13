@@ -68,7 +68,7 @@ class Room:
     def participant(self, speaker_id):
         if speaker_id not in self.ids:
             name = speaker_name(speaker_id, self.names)
-            joined = self._post("/join", {"name": name})
+            joined = self._post("/join", {"name": name, "kind": "shared-mic-speaker"})  # a voice, not a person (#104)
             self.ids[speaker_id] = joined["id"]
             self.keys[joined["id"]] = joined.get("key")
             self.names[speaker_id] = name

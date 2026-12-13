@@ -1,6 +1,7 @@
 import { api } from "./lib/api.ts";
 import { useEffect, useRef, useState } from "react";
 import type { PanelProps } from "./features/types.ts";
+import { AccountsMenu } from "./features/accounts/AccountsMenu.tsx";
 import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 import { DemoMenu } from "./features/demo/DemoMenu.tsx";
 import { JoinQr } from "./features/share/JoinQr.tsx";
@@ -23,6 +24,7 @@ export function TopBar({ room, me }: PanelProps) {
       </button>
       <JoinQr roomId={room.id} />
       <div id="agents-slot" className="min-w-0 flex-1 max-[900px]:hidden"><AgentsStrip room={room} me={me} /></div>
+      <AccountsMenu room={room} me={me} />
       <People room={room} me={me} />
       <div className="max-[900px]:hidden"><DemoMenu room={room} me={me} /></div>
     </header>

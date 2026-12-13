@@ -166,6 +166,33 @@ export interface BuildState {
 }
 
 /** The whole room, sent to every browser on every change. */
+// Bring your own accounts (#52, docs/accounts.md). Secrets stay on the server: RoomState only says what is connected.
+export type AccountKind = "vercel" | "github" | "anthropic";
+export interface ConnectedAccount {
+  /** Who the token belongs to, as the service reports it ("persia3", "PersiaF04"); "API key" when it can't say. */
+  who: string;
+  at: number;
+}
+/** A key the built app may use (One shot). Only its name and the one site it may be sent to are public. */
+export interface AppKey {
+  /** Upper-case letters, digits and _ (e.g. OPENAI_API_KEY). */
+  name: string;
+  /** The only host the server will send it to, e.g. "api.openai.com". */
+  host: string;
+  /** How it is sent: "bearer" = Authorization: Bearer <key>; otherwise the header name, e.g. "x-api-key". */
+  header: string;
+  at: number;
+}
+export interface AccountsState {
+  /** Connected by the host for this room; used instead of the server's own. */
+  vercel?: ConnectedAccount;
+  github?: ConnectedAccount;
+  anthropic?: ConnectedAccount;
+  appKeys: AppKey[];
+  /** What the server can do when the room connects nothing (its owner's accounts). false = that feature needs a connection. */
+  serverDefaults: { vercel: boolean; github: boolean; builder: boolean };
+}
+
 export interface RoomState {
   id: string;
   title: string;
@@ -179,6 +206,8 @@ export interface RoomState {
   proposals: Proposal[];
   agents: AgentStatus[];
   build: BuildState;
+  /** Absent on servers older than #52. */
+  accounts?: AccountsState;
   /** Increments on every change. */
   version: number;
 }
@@ -210,6 +239,12 @@ export const API = {
   /** POST { participantId } -> 202 (host only): save the live built app to a new private GitHub repo.
    * 409 unless the build is live or while a save runs; 501 if no GitHub saver is configured. */
   saveRepo: (roomId: string) => `/api/rooms/${roomId}/build/github`,
+  /** POST { participantId, kind: AccountKind, token } -> 200 ConnectedAccount (host only). The server checks the token with the
+   * service first: 400 { error } in plain words if it is wrong. POST { participantId, kind, remove: true } -> 204 disconnects. */
+  accounts: (roomId: string) => `/api/rooms/${roomId}/accounts`,
+  /** POST { participantId, name, host, header?, value } -> 200 AppKey (host only; header defaults to "bearer").
+   * POST { participantId, name, remove: true } -> 204. Built apps call it via window.secrets (docs/accounts.md). */
+  appKeys: (roomId: string) => `/api/rooms/${roomId}/appkeys`,
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,
 } as const;

@@ -2,15 +2,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { RunInput } from "../ports.ts";
 import type { RepoFiles } from "./github.ts";
-import { fallbackMap, languagesOf, mapPrompt, mapRepo, parseMap } from "./map.ts";
+import { entryPointsOf, fallbackMap, languagesOf, mapPrompt, mapRepo, parseMap } from "./map.ts";
 
 const repo: RepoFiles = {
-  fullName: "acme/shop", branch: "main",
+  fullName: "acme/shop", branch: "main", truncated: false,
   tree: ["README.md", "package.json", "server/index.ts", "server/db.ts", "web/src/main.tsx", "web/package.json", "scripts/seed.py"],
   files: [
-    { path: "README.md", text: "# Shop\nA tiny shop." },
+    { path: "README.md", text: "# Shop\nA tiny shop. Free to redistribute; see mongo-free docs." },
     { path: "package.json", text: '{"name":"shop","dependencies":{"pg":"8"}}' },
-    { path: "web/package.json", text: '{"name":"web"}' },
+    { path: "web/package.json", text: '{"name":"web","dependencies":{"ioredis":"5"}}' },
   ],
 };
 
@@ -20,9 +20,11 @@ test("languagesOf counts files per language, most used first", () => {
 
 test("fallbackMap: services from manifests, folders as modules or screens, data stores the files mention", () => {
   const m = fallbackMap(repo);
-  assert.deepEqual(m.nodes.map((n) => `${n.kind}:${n.label}`), ["service:shop", "service:web", "module:server", "module:scripts", "datastore:Postgres"]);
-  assert.deepEqual(m.edges, [{ from: "svc:.", to: "db:Postgres" }]);
+  assert.deepEqual(m.nodes.map((n) => `${n.kind}:${n.label}`),
+    ["service:shop", "service:web", "module:server", "module:scripts", "datastore:Postgres", "datastore:Redis"]);
+  assert.deepEqual(m.edges, [{ from: "svc:.", to: "db:Postgres" }, { from: "svc:web", to: "db:Redis" }]);
   assert.deepEqual(m.entryPoints, ["server/index.ts", "web/src/main.tsx"]);
+  assert.deepEqual(entryPointsOf(["src/main.jsx", "src/deep/a/b/index.js"]), ["src/main.jsx"]);
 });
 
 test("parseMap keeps valid nodes and edges, drops unknown kinds and dangling edges; null when unusable", () => {

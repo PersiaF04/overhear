@@ -74,9 +74,10 @@ export function createRooms(opts: RoomsOptions = {}) {
     if (!p) throw new RoomError(400, "unknown participant");
     return p;
   }
-  function changed(room: RoomState): void {
+  /** activity=false: a server-side refresh (accounts view), not something happening in the room, so retention (#119) doesn't restart. */
+  function changed(room: RoomState, activity = true): void {
     room.version++;
-    room.lastActivityAt = now();
+    if (activity) room.lastActivityAt = now();
     for (const fn of subs.get(room.id) ?? []) fn(room);
     saver?.schedule(room);
     opts.onChange?.(room);
@@ -269,7 +270,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   function setAccounts(roomId: string, accounts: RoomState["accounts"]): void {
     const room = must(roomId);
     room.accounts = accounts;
-    changed(room);
+    changed(room, false); // index.ts refreshes every room's view at startup: that mustn't reset retention
   }
 
   /** #120: the room's usage counters and caps (server/usage.ts works them out). */
@@ -419,7 +420,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    update, removeRoom, saveNow, setVoiceMatching,
+    update, removeRoom, saveNow, setVoiceMatching, list: () => [...rooms.values()],
     createRoom, join, claimSpeaker, keyOf, keyFor, keyMatches, setListening, dropDevice, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,

@@ -47,3 +47,31 @@ test("routes: CORS, CRUD over HTTP, unknown apps and bad bodies", async () => {
     assert.equal((await fetch(u("/apps/R1/"))).status, 418, "not a db path: left to the caller");
   } finally { srv.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("store: drop deletes everything an app saved, on disk and in memory (#119)", () => {
+  const dir = tmp();
+  try {
+    const s = createFileStore(dir);
+    s.add("R1", "orders", { name: "desk" });
+    s.add("R2", "orders", { name: "lamp" });
+    assert.deepEqual(s.apps().map((a) => a.app).sort(), ["R1", "R2"]);
+    s.drop("R1");
+    assert.deepEqual(s.apps().map((a) => a.app), ["R2"]);
+    assert.deepEqual(s.list("R1", "orders"), []);
+    assert.deepEqual(createFileStore(dir).list("R1", "orders"), []);
+    assert.equal(createFileStore(dir).list("R2", "orders").length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("routes: a room deleted while a save uploads stays deleted (#119)", async () => {
+  const dir = tmp(); const s = createFileStore(dir);
+  let checks = 0;
+  const handle = createDataRoutes(s, () => ++checks === 1); // exists when the request starts, gone once the body is in
+  const srv = createServer(async (req, res) => { await handle(req, res); });
+  await new Promise<void>((ok) => srv.listen(0, ok));
+  try {
+    const res = await fetch(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/apps/R1/db/todos`, { method: "POST", body: JSON.stringify({ text: "x" }) });
+    assert.equal(res.status, 404);
+    assert.deepEqual(s.apps(), []);
+  } finally { srv.close(); rmSync(dir, { recursive: true, force: true }); }
+});

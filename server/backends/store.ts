@@ -1,6 +1,6 @@
 // The built-in data provider behind the one-shot kit: per-app collections, saved as JSON on the Overhear server.
 // Other providers (Vercel, Supabase: #52) implement the same DataBackend.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -17,6 +17,10 @@ export interface DataBackend {
   remove(app: string, col: string, id: string): void;
   /** Collections with item counts, for "What it saves". */
   summary(app: string): { collection: string; count: number }[];
+  /** #119: deletes everything the app saved (its room was deleted). */
+  drop(app: string): void;
+  /** #119: every app with saved data and when it last saved, for the retention sweep. */
+  apps(): { app: string; savedAt: number }[];
 }
 
 export const LIMITS = { collections: 30, items: 500, itemBytes: 8_000 };
@@ -72,6 +76,12 @@ export function createFileStore(dir: string, onChange: (app: string) => void = (
       const items = col(app, name, false); const i = items.findIndex((x) => x.id === id);
       if (i < 0) throw new DataError(404, "item not found");
       items.splice(i, 1); save(app);
+    },
+    drop(app) { rmSync(file(app), { force: true }); cache.delete(app); },
+    apps() {
+      let names: string[] = [];
+      try { names = readdirSync(dir).filter((n) => n.endsWith(".json")); } catch { /* nothing saved yet */ }
+      return names.map((n) => ({ app: n.slice(0, -5), savedAt: statSync(join(dir, n)).mtimeMs }));
     },
     summary: (app) => Object.entries(load(app)).map(([collection, items]) => ({ collection, count: items.length })),
   };

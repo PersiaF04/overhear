@@ -25,9 +25,13 @@ export function createDataRoutes(store: DataBackend, appExists: (app: string) =>
     try {
       if (req.method === "OPTIONS") return send(204), true;
       if (!appExists(app)) throw new DataError(404, "app not found");
+      const writes = (req.method === "POST" && !id) || (req.method === "PATCH" && !!id);
+      const fields = writes ? await body(req) : {};
+      // #119: check again after the upload, with no await before the write, so a room deleted meanwhile stays deleted.
+      if (writes && !appExists(app)) throw new DataError(404, "app not found");
       if (req.method === "GET" && !id) send(200, { items: store.list(app, col) });
-      else if (req.method === "POST" && !id) send(201, store.add(app, col, await body(req)));
-      else if (req.method === "PATCH" && id) send(200, store.update(app, col, id, await body(req)));
+      else if (req.method === "POST" && !id) send(201, store.add(app, col, fields));
+      else if (req.method === "PATCH" && id) send(200, store.update(app, col, id, fields));
       else if (req.method === "DELETE" && id) { store.remove(app, col, id); send(204); }
       else send(405, { error: "method not allowed" });
     } catch (e) {

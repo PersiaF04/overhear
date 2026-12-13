@@ -4,7 +4,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { AccountKind, ExportedIssue, Participant, Recap, RoomState } from "../src/shared/contract.ts";
 import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
-import { mustConsent, privacyActions } from "./privacy.ts";
+import { exportRoom, mustConsent, privacyActions } from "./privacy.ts";
 import { toMarkdown, withOrigin } from "./recap/recap.ts";
 
 export type Replay = (roomId: string, script: string) => void | Promise<void>;
@@ -342,6 +342,12 @@ export function createRoutes(deps: RouteDeps) {
       const state = rooms.get(roomId);
       if (!state) return send(res, 404, { error: "room not found" });
       if (req.method === "GET" && !section) return send(res, 200, state);
+      if (req.method === "GET" && section === "export") {
+        const hk = req.headers["x-overhear-key"];
+        const room = exportRoom(rooms, roomId, url.searchParams.get("participantId"), typeof hk === "string" ? hk : url.searchParams.get("key") ?? undefined);
+        res.writeHead(200, { "content-type": "application/json", "content-disposition": `attachment; filename="overhear-${roomId}.json"`, "cache-control": "no-store" });
+        return void res.end(JSON.stringify(room, null, 2));
+      }
       if (req.method === "GET" && section === "events") return events(req, res, roomId, url.searchParams.get("participantId"), url.searchParams.get("deviceId"));
       const key = voteSeg ? (section === "proposals" ? "vote" : "") : ghSeg ? (section === "build" ? "saveRepo" : "")
         : section === "vote" || section === "saveRepo" ? "" : section;

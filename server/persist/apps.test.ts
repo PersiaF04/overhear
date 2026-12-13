@@ -151,3 +151,32 @@ test("one unreadable page doesn't hide the room's other pages", async () => {
   assert.equal(b.built.get("R"), undefined);
   assert.equal(lines.length, 2); // the code and version 1 (the same file)
 });
+
+test("a deleted room's saved app is gone after a restart; other rooms keep theirs (#119)", () => {
+  const dir = fresh();
+  const a = loadAppFiles(dir);
+  a.apps.set("ROOM1", "<p>one</p>");
+  a.apps.set("ROOM2", "<p>two</p>");
+  a.remove!("ROOM1");
+  a.remove!("../"); // never leaves the folder
+  assert.equal(a.apps.get("ROOM1"), undefined);
+  assert.deepEqual(readdirSync(dir), ["ROOM2"]);
+  const b = loadAppFiles(dir);
+  assert.equal(b.apps.get("ROOM1"), undefined);
+  assert.equal(b.apps.get("ROOM2"), "<p>two</p>");
+});
+
+test("a room deleted while its publish waits on the deploy: nothing is saved or kept afterwards (#119)", async () => {
+  const dir = fresh();
+  const a = loadAppFiles(dir);
+  a.apps.set("ROOM1", "<p>v1</p>");
+  let finish!: (url: string) => void;
+  const deploying = new Promise<string>((r) => { finish = r; });
+  const p = publish("ROOM1", "<p>v2</p>", { built: a.built, history: a.history, atomic: a.atomic, deploy: async () => deploying });
+  a.remove!("ROOM1");
+  finish("https://v2");
+  await assert.rejects(p, /deleted/);
+  assert.deepEqual(readdirSync(dir), []);
+  assert.equal(a.built.get("ROOM1"), undefined);
+  assert.equal(a.history.get("ROOM1"), undefined);
+});

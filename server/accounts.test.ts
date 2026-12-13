@@ -5,6 +5,8 @@ import type { AddressInfo } from "node:net";
 import { checkToken, createVault, type Fetcher } from "./accounts.ts";
 import { createRooms } from "./room.ts";
 import { createRoutes } from "./routes.ts";
+import { json, type Joined } from "./testing.ts";
+import type { ConnectedAccount, RoomState } from "../src/shared/contract.ts";
 
 const reply = (status: number, body: unknown): Fetcher => async () => ({ ok: status < 300, status, json: async () => body });
 
@@ -24,11 +26,11 @@ test("two rooms keep their own tokens; RoomState shows who, never the value", as
   const post = (path: string, body: Record<string, unknown>, key?: string) => fetch(base + path,
     { method: "POST", headers: { "content-type": "application/json", "x-overhear-key": key ?? "" }, body: JSON.stringify(body) });
   try {
-    const a = (await (await post("", {})).json()).roomId, b = (await (await post("", {})).json()).roomId;
-    const ha = await (await post(`/${a}/join`, { name: "Ana" })).json(), hb = await (await post(`/${b}/join`, { name: "Ben" })).json();
-    const guest = await (await post(`/${a}/join`, { name: "Cy" })).json();
+    const a = (await json<{ roomId: string }>(await post("", {}))).roomId, b = (await json<{ roomId: string }>(await post("", {}))).roomId;
+    const ha = await json<Joined>(await post(`/${a}/join`, { name: "Ana" })), hb = await json<Joined>(await post(`/${b}/join`, { name: "Ben" }));
+    const guest = await json<Joined>(await post(`/${a}/join`, { name: "Cy" }));
     assert.equal((await post(`/${a}/accounts`, { participantId: guest.id, kind: "vercel", token: "aaa-token" }, guest.key)).status, 403);
-    assert.equal((await (await post(`/${a}/accounts`, { participantId: ha.id, kind: "vercel", token: "aaa-token" }, ha.key)).json()).who, "who-aaa");
+    assert.equal((await json<ConnectedAccount>(await post(`/${a}/accounts`, { participantId: ha.id, kind: "vercel", token: "aaa-token" }, ha.key))).who, "who-aaa");
     await post(`/${b}/accounts`, { participantId: hb.id, kind: "vercel", token: "bbb-token" }, hb.key);
     assert.equal(vault.token(a, "vercel"), "aaa-token");
     assert.equal(vault.token(b, "vercel"), "bbb-token");
@@ -39,7 +41,7 @@ test("two rooms keep their own tokens; RoomState shows who, never the value", as
     assert.equal((await post(`/${a}/appkeys`, { participantId: ha.id, name: long, remove: true }, ha.key)).status, 400);
     assert.equal((await post(`/${a}/appkeys`, { participantId: ha.id, name: "BIG", host: "api.openai.com", value: "v".repeat(2001) }, ha.key)).status, 400);
     assert.equal(vault.appKey(a, "OPENAI_API_KEY")?.value, "sk-zzz");
-    const state = JSON.stringify(await (await fetch(`${base}/${a}`)).json());
+    const state = JSON.stringify(await json<RoomState>(await fetch(`${base}/${a}`)));
     assert.match(state, /"who":"who-aaa"/);
     assert.match(state, /"host":"api.openai.com"/);
     assert.match(state, /"serverDefaults":\{"vercel":false,"github":true/);

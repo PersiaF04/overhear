@@ -51,7 +51,8 @@ that team and only with the `x-overhear-team-key` header equal to `OVERHEAR_TEAM
 - **Write-through**: whenever a room's notes, drawings or repo change, its part of the graph is rewritten from
   `RoomState` (a note edited or removed in the room changes or leaves the graph too).
 - **Deleting a room** (#119) deletes its Room node, every node made from it and their edges. Repos and components
-  stay: other rooms may use them.
+  stay: other rooms may use them. If the store is down, the removal is retried every 30 seconds, and at every start
+  the server removes any Room whose room no longer exists.
 
 ## Agents
 

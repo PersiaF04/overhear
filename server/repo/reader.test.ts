@@ -7,7 +7,7 @@ import { createRoutes } from "../routes.ts";
 import { RepoError, type RepoFiles } from "./github.ts";
 import { createRepoReader } from "./reader.ts";
 
-const files: RepoFiles = { fullName: "acme/shop", branch: "main", tree: ["package.json", "server/index.ts"],
+const files: RepoFiles = { fullName: "acme/shop", branch: "main", truncated: false, tree: ["package.json", "server/index.ts"],
   files: [{ path: "package.json", text: "SECRET_FILE_CONTENT pg" }] };
 const MAP = '{"summary":"A shop.","nodes":[{"id":"api","kind":"service","label":"API"}],"edges":[]}';
 

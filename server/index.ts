@@ -25,12 +25,17 @@ import { createRecapper } from "./recap/recap.ts";
 import { createErrorLog, errorsRoute } from "./ops/errors.ts";
 import { createIssueExporter } from "./recap/issues.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
+import { createJsonRoomStore } from "./persist/rooms.ts";
+import { appPages, loadAppFiles } from "./persist/apps.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
 const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_CLAUDE)) || 1);
 
-export const rooms = createRooms();
+// Rooms and built apps survive a restart (#94): data/rooms and data/apps. OVERHEAR_PERSIST=0 keeps everything in memory (as tests do).
+const persist = process.env.OVERHEAR_PERSIST !== "0" && !process.env.NODE_TEST_CONTEXT;
+export const rooms = createRooms(persist ? { store: createJsonRoomStore("data/rooms") } : {});
+const saved = persist ? loadAppFiles("data/apps") : undefined;
 // Failed builds, agent errors and crashes: scrubbed JSON log lines plus GET /api/health/errors (docs/errors.md).
 const errors = createErrorLog();
 const watched = errors.watchBuilds(rooms);
@@ -46,12 +51,12 @@ const run = usage.wrap(limitConcurrency(usage.recheck((input) => {
   return runModel(apiKey ? { ...input, apiKey } : input);
 }), maxClaude()));
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
-const apps = new Map<string, string>();
-const built = new Map<string, string>();
+const apps = saved?.apps ?? new Map<string, string>();
+const built = saved?.built ?? new Map<string, string>();
 const previews = new Map<string, string>();
 const running = new Map<string, AbortController>();
 const jobs = new Map<string, Promise<void>>();
-const history = new Map<string, string[]>();
+const history = saved?.history ?? new Map<string, string[]>();
 // One shot: every built app can have its own saved, shared data (docs/one-shot.md). Built-in provider: JSON files in data/apps-db.
 const store = createFileStore("data/apps-db", (app) => { if (rooms.get(app)) rooms.setBuild(app, { data: store.summary(app) }); });
 const dataRoutes = createDataRoutes(store, (app) => apps.has(app) || rooms.get(app)?.build.mode === "oneshot");
@@ -62,6 +67,8 @@ const vault = createVault({
   publish: (roomId, a) => { if (rooms.get(roomId)) { rooms.setAccounts(roomId, a); usage.refresh(roomId); } },
   defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: true }), // builds always have the server's claude CLI; OVERHEAR_AGENTS only stops the listening agents
 });
+// Tokens are never saved, so a reloaded room shows only the server's defaults until its host reconnects.
+for (const roomId of rooms.ids()) rooms.setAccounts(roomId, vault.view(roomId));
 // App keys never reach the page (#52): one-shot apps call /apps/:room/secret/:name and the server adds the key.
 const secretRoutes = createSecretRoutes(vault);
 const ownDeploy = createDeploy(process.env, { apps });
@@ -71,11 +78,14 @@ const deployPage: typeof ownDeploy = (roomId, html) => {
   const token = roomVercel(roomId);
   return token ? createDeploy({ VERCEL_TOKEN: token, PUBLIC_URL: process.env.PUBLIC_URL })(roomId, html) : ownDeploy(roomId, html);
 };
-/** One-shot pages get the kit at deploy time, so edits and Undo always start from the app's own code. */
+const onVercel = (roomId: string) => !!(process.env.VERCEL_TOKEN || roomVercel(roomId));
+const oneshot = (roomId: string) => rooms.get(roomId)?.build.mode === "oneshot";
+/** One-shot pages get the kit at deploy time, so edits and Undo always start from the app's own code.
+ * Laptop-hosted pages get it when served instead (appPages), with the current PUBLIC_URL. */
 const deploy: typeof deployPage = (roomId, html) =>
-  deployPage(roomId, rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, kitBase(roomId)) : html);
+  deployPage(roomId, oneshot(roomId) && onVercel(roomId) ? injectKit(html, kitBase(roomId)) : html);
 // Laptop-hosted apps: every version keeps its own link, /apps/:room/v/:n/ (Vercel deploys already have one each).
-const versionUrl = (roomId: string, n: number, url: string) => process.env.VERCEL_TOKEN || roomVercel(roomId) ? url : `${kitBase(roomId)}v/${n}/`;
+const versionUrl = (roomId: string, n: number, url: string) => onVercel(roomId) ? url : `${kitBase(roomId)}v/${n}/`;
 const buildApp = createBuilder({ rooms: watched, run, built, previews, running, jobs, history, deploy, versionUrl });
 const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl }));
 /** "Build it" from the route: refused in plain words once the room is capped, else counted (#120). */
@@ -127,11 +137,8 @@ deps.repo = createRepoReader({ rooms, run, token: (roomId) => vault.token(roomId
 const routes = createRoutes(deps);
 const serveUi = createStatic();
 
-/** One exact version of a laptop-hosted app (history holds each version's own code; one-shot pages get the kit). */
-const versionPage = (roomId: string, n: number) => {
-  const html = history.get(roomId)?.[n - 1];
-  return html && rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, kitBase(roomId)) : html;
-};
+/** Laptop-hosted apps: the live page and each exact version (one-shot pages get the kit as they are served). */
+const pages = appPages({ apps, history }, oneshot, kitBase);
 /** Sandboxed apps may only call their own one-shot data routes (and nothing at all if they are plain pages). */
 const connectSrc = (roomId: string) => rooms.get(roomId)?.build.mode !== "oneshot" ? "'none'"
   : ["'self'", process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL).origin : ""].filter(Boolean).join(" ");
@@ -142,7 +149,7 @@ export const server = createServer((req, res) => {
   if (/^\/apps\/[^/]+\/db\//.test(req.url ?? "")) return void dataRoutes(req, res);
   if (/^\/apps\/[^/]+\/secret\//.test(req.url ?? "")) return void secretRoutes(req, res);
   const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/(?:v\/(\d+)\/?)?(?:\?.*)?$/.exec(req.url ?? "") ?? /^\/apps\/([^/?#]+)(?:\?.*)?$/.exec(req.url ?? "") : null;
-  const page = app && (app[2] ? versionPage(app[1], Number(app[2])) : apps.get(app[1]));
+  const page = app && (app[2] ? pages.version(app[1], Number(app[2])) : pages.live(app[1]));
   if (app && page) {
     // Sandboxed: generated code runs in an opaque origin and cannot fetch or post to the room API.
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `sandbox allow-scripts allow-forms allow-modals allow-popups; connect-src ${connectSrc(app[1])}; form-action 'none'` });
@@ -160,5 +167,8 @@ if (import.meta.main) {
     process.on("uncaughtException", (e) => errors.capture("server", e));
     process.on("unhandledRejection", (e) => errors.capture("server", e));
     console.log(`overhear server on :${port}`);
+    // Write pending room saves before exiting.
+    process.on("beforeExit", () => rooms.flush());
+    for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { rooms.flush(); process.exit(0); });
   });
 }

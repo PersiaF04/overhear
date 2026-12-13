@@ -25,6 +25,11 @@ export function chooseOrigin(occupied: SkeletonElement[]): { x: number; y: numbe
   return { x: Math.floor(right / COLUMN + 1) * COLUMN, y: 0 };
 }
 
+/** #93: top-left corner of a drawing already on the canvas, where its next version goes. */
+export function topLeft(elements: SkeletonElement[]): { x: number; y: number } {
+  return { x: Math.min(...elements.map((e) => bbox(e).x)), y: Math.min(...elements.map((e) => bbox(e).y)) };
+}
+
 /** Shifts a drawing so its top-left sits at origin and prefixes every id; arrow bindings follow. */
 export function placeElements(elements: SkeletonElement[], origin: { x: number; y: number }, prefix: string): SkeletonElement[] {
   if (!elements.length) return [];

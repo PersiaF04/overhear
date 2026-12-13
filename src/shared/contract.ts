@@ -251,6 +251,23 @@ export interface RoomRepo {
   at: number;
 }
 
+/** #120: what the room has spent so far, and its caps (docs/usage.md). Chars stand in for tokens (about 4 chars a token). */
+export interface RoomUsage {
+  /** Model calls of any kind: agent turns, builds, changes, repo mapping. */
+  runs: number;
+  /** "Build it" presses that started. */
+  builds: number;
+  /** "Change something…" requests that started applying. */
+  changes: number;
+  /** Characters sent to and received from the model. */
+  inputChars: number;
+  outputChars: number;
+  /** The caps in force for this room (server default, lowered by the host, or raised by the room's own Anthropic key). */
+  limits: { runs: number; builds: number };
+  /** Set once a cap is hit: builds and changes are refused and the agents stop. */
+  capped?: "runs" | "builds";
+}
+
 /** #121: what the meeting left behind, for the recap page and exports (docs/recap.md). Built from RoomState. */
 export interface Recap {
   roomId: string;
@@ -299,6 +316,8 @@ export interface RoomState {
   accounts?: AccountsState;
   /** #92: the existing repo this room works on, if the host added one. */
   repo?: RoomRepo;
+  /** #120: usage counters and caps. Absent on older servers. */
+  usage?: RoomUsage;
   /** #119: the room and everything in it is deleted after this many days without activity (docs/privacy.md).
    * Starts at the server's OVERHEAR_RETENTION_DAYS (default 30); the host can lower it, never raise it. */
   retentionDays?: number;
@@ -344,6 +363,9 @@ export const API = {
   /** POST { participantId, url } -> 202 (host only): read a GitHub repo and map it; RoomState.repo shows progress.
    * 400 { error } for a URL that isn't a GitHub repo. POST { participantId, remove: true } -> 204 clears it. */
   repo: (roomId: string) => `/api/rooms/${roomId}/repo`,
+  /** POST { participantId, runs?, builds? } -> 200 RoomUsage (host only, #120): lower the room's caps.
+   * Never above the server's max (higher with the room's own Anthropic key); 400 { error } in plain words otherwise. */
+  limits: (roomId: string) => `/api/rooms/${roomId}/limits`,
   /** #121, members only: GET ?participantId=&format=json|md with the x-overhear-key header -> Recap (json, the default)
    * or text/markdown. 403 for someone not in the room. */
   recap: (roomId: string) => `/api/rooms/${roomId}/recap`,

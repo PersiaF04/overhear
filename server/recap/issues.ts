@@ -15,8 +15,11 @@ export interface IssueDeps {
 /** GitHub titles stay short; a longer todo keeps its full text at the top of the body. */
 export const TITLE_MAX = 250;
 
+/** Cuts by code point, so an emoji at the cut is never split in half. */
+const short = (t: string) => { const cp = [...t]; return cp.length > TITLE_MAX ? `${cp.slice(0, TITLE_MAX - 1).join("")}…` : t; };
+
 export function issueBody(n: Note, room: RoomState): string {
-  return [n.text.length > TITLE_MAX ? `${n.text}\n` : "", `From the Overhear meeting "${room.title}".`, "", n.by ? `Raised by: ${n.by}` : "", `Priority: ${n.priority ?? "normal"}`]
+  return [short(n.text) !== n.text ? `${n.text}\n` : "", `From the Overhear meeting "${room.title}".`, "", n.by ? `Raised by: ${n.by}` : "", `Priority: ${n.priority ?? "normal"}`]
     .filter((l, i) => i === 1 || i === 2 || l).join("\n");
 }
 
@@ -40,7 +43,7 @@ export function createIssueExporter(deps: IssueDeps) {
         if (!room || !n) continue;
         if (n.exported?.github) { out.push({ noteId: n.id, url: n.exported.github, created: false }); continue; }
         const res = await fetcher(`https://api.github.com/repos/${repo}/issues`, {
-          method: "POST", headers, body: JSON.stringify({ title: n.text.length > TITLE_MAX ? `${n.text.slice(0, TITLE_MAX - 1)}…` : n.text, body: issueBody(n, room) }),
+          method: "POST", headers, body: JSON.stringify({ title: short(n.text), body: issueBody(n, room) }),
         });
         const data = (await res.json().catch(() => ({}))) as { message?: string; html_url?: string };
         if (!res.ok || !data.html_url) throw new RoomError(502, `GitHub said ${res.status}${data.message ? `: ${data.message}` : ""}`.slice(0, 200));

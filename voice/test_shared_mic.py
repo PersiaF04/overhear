@@ -3,7 +3,7 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from shared_mic import Room, group_lines
+from shared_mic import Room, group_lines, stream
 
 
 def w(text, spk, kind="word"):
@@ -66,6 +66,53 @@ class RoomTest(unittest.TestCase):
             ("/api/rooms/ABCDE/utterances", {"participantId": "p1", "text": "three"}),
         ])
         self.assertEqual(FakeServer.keys, [None, "k1", None, "k3", "k1"])
+
+
+class FakeSocket:
+    """Stands in for the ElevenLabs realtime WebSocket: replays canned messages, records what was sent."""
+
+    def __init__(self, messages):
+        self.messages, self.sent, self.url, self.headers = messages, [], None, None
+
+    def connect(self, url, additional_headers):
+        self.url, self.headers = url, additional_headers
+        return self
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def __iter__(self):
+        return iter(json.dumps(m) for m in self.messages)
+
+    def send(self, data):
+        self.sent.append(json.loads(data))
+
+
+class StreamTest(unittest.TestCase):
+    def test_streams_audio_and_posts_each_diarized_segment(self):
+        words = [{"text": "Hi", "type": "word", "speaker_id": "speaker_0", "start": 0.0, "end": 0.1}]
+        ws = FakeSocket([{"message_type": "partial_transcript", "text": "H"},
+                         {"message_type": "diarized_transcript", "segment_index": 0, "text": "Hi", "words": words}])
+        posted, reads = [], iter([b"\x00\x00" * 4000, b"\x00\x00" * 4000])
+
+        class FakeRoom:
+            def post_lines(self, lines):
+                posted.append(lines)
+
+        def read():
+            chunk = next(reads, None)
+            if chunk is None:
+                raise KeyboardInterrupt
+            return chunk
+
+        stream(ws.connect, "secret", FakeRoom(), None, read, wait=2)
+        self.assertEqual(ws.headers, {"xi-api-key": "secret"})
+        self.assertIn("scribe_v2_realtime", ws.url)
+        self.assertEqual([m["commit"] for m in ws.sent], [False, False, True])
+        self.assertEqual(posted, [[("speaker_0", "Hi")]])
 
 
 if __name__ == "__main__":

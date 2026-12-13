@@ -29,10 +29,10 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
 
   /** One call, plus one retry on an unusable reply unless a directive has made this run stale. */
   async function ask(a: AgentDef, prompt: string, current: () => boolean, roomId?: string): Promise<AgentOutput | null> {
-    const first = parseOutput(a, await run({ system: a.system, prompt, timeoutMs, roomId }));
+    const first = parseOutput(a, await run({ system: a.system, prompt, timeoutMs, roomId, purpose: "agent" }));
     if (first || !current()) return first;
     const retry = `${prompt}\n\nYour last reply was not valid JSON of the required shape. Reply with the JSON object only.`;
-    return parseOutput(a, await run({ system: a.system, prompt: retry, timeoutMs, roomId }));
+    return parseOutput(a, await run({ system: a.system, prompt: retry, timeoutMs, roomId, purpose: "agent" }));
   }
 
   // RunModel has no cancel, so an interrupted call is left to finish (bounded by timeoutMs) and ignored.

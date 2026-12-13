@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import Anthropic from "@anthropic-ai/sdk";
-import { createRunApi, pickRunModel, requestParams, DEFAULT_MODEL, type OpenStream } from "./runApi.ts";
+import { createRunApi, pickRunModel, requestParams, DEFAULT_MODEL, DEFAULT_AGENT_MODEL, type OpenStream } from "./runApi.ts";
 import { runClaude } from "./runClaude.ts";
 
 const delta = (text: string) => ({ type: "content_block_delta", delta: { type: "text_delta", text } });
@@ -87,6 +87,30 @@ test("API errors become plain words and never carry the key", async () => {
 test("a refusal is reported, not returned as text", async () => {
   const { open } = fake([delta("x")], { stop: "refusal" });
   await assert.rejects(createRunApi({ ANTHROPIC_API_KEY: "k" }, open)(input), /declined/);
+});
+
+for (const stop of ["max_tokens", "model_context_window_exceeded"]) {
+  test(`a page cut off by ${stop} fails instead of returning partial HTML`, async () => {
+    const { open } = fake([delta("<html><script>let x =")], { stop });
+    await assert.rejects(createRunApi({ ANTHROPIC_API_KEY: "k" }, open)(input), /length limit/);
+  });
+}
+
+test("effort: the default goes only to models that take it; an operator's setting always goes", () => {
+  assert.equal(requestParams("s", "p", {}).output_config?.effort, "medium");
+  assert.equal(requestParams("s", "p", { OVERHEAR_MODEL_ID: "claude-haiku-4-5" }).output_config, undefined);
+  assert.equal(requestParams("s", "p", { OVERHEAR_MODEL_ID: "claude-haiku-4-5" }).fallbacks, undefined);
+  assert.equal(requestParams("s", "p", { OVERHEAR_MODEL_ID: "claude-opus-4-6", OVERHEAR_MODEL_EFFORT: "high" }).output_config?.effort, "high");
+});
+
+test("agent turns use the faster agent model; builds use OVERHEAR_MODEL_ID", async () => {
+  assert.equal(requestParams("s", "p", {}, "agent").model, DEFAULT_AGENT_MODEL);
+  assert.equal(requestParams("s", "p", { OVERHEAR_MODEL_ID: "x" }, "agent").model, DEFAULT_AGENT_MODEL);
+  assert.equal(requestParams("s", "p", { OVERHEAR_AGENT_MODEL_ID: "claude-haiku-5-5" }, "agent").model, "claude-haiku-5-5");
+  assert.equal(requestParams("s", "p", { OVERHEAR_MODEL_ID: "claude-sonnet-5" }, "build").model, "claude-sonnet-5");
+  const { open, seen } = fake([delta("ok")]);
+  await createRunApi({ ANTHROPIC_API_KEY: "k" }, open)({ ...input, purpose: "agent" });
+  assert.equal(seen.params?.model, DEFAULT_AGENT_MODEL);
 });
 
 test("request: model and effort from env, refusal fallbacks only on models that take them", () => {

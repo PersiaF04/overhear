@@ -72,10 +72,15 @@ test("my rooms and my key: only rooms joined signed in, newest first; the key is
 });
 
 test("delete: removes the user, unlinks rooms, signs out", async (t) => {
-  const { go, unlinked } = await serve(t);
+  const { go, unlinked, auth } = await serve(t);
   const cookie = await signIn(go);
   const uid = ((await (await go("/api/me", { headers: { cookie } })).json()) as User).id;
   assert.equal((await go("/api/me", { method: "POST", headers: { cookie }, body: "{}" })).status, 400);
+  const remove = auth!.users.remove;
+  auth!.users.remove = () => { throw new Error("disk full"); };
+  t.mock.method(console, "error", () => {});
+  assert.equal((await go("/api/me", { method: "POST", headers: { cookie }, body: JSON.stringify({ delete: true }) })).status, 500);
+  auth!.users.remove = remove;
   const del = await go("/api/me", { method: "POST", headers: { cookie }, body: JSON.stringify({ delete: true }) });
   assert.equal(del.status, 204);
   assert.deepEqual(unlinked, [uid]);

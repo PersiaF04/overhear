@@ -76,6 +76,11 @@ class Room:
             self.names[speaker_id] = name
         return self.ids[speaker_id]
 
+    def alias(self, old, new):
+        """ElevenLabs merged speaker old into new: if only old has joined, new keeps its participant (claims, mutes)."""
+        if old in self.ids and new not in self.ids:
+            self.ids[new], self.names[new] = self.ids[old], self.names[old]
+
     def recent_speech(self):
         """What the room may have said out loud lately (echo guard, #104); [] if the room can't be read."""
         try:
@@ -112,29 +117,43 @@ def transcribe(pcm, key):
         return json.loads(r.read()).get("words", [])
 
 
-def stream(connect, key, room, bank, read, wait=3.0):
-    """Realtime path (#104): sends the mic as it comes (read() -> PCM bytes) and posts each finished segment's lines."""
+def stream(connect, key, room, read, wait=3.0):
+    """Realtime path (#104): sends the mic as it comes (read() -> PCM bytes) and posts each finished segment's lines.
+    Returns True when stopped with Ctrl+C, False if ElevenLabs closed the connection (its error is printed).
+    Realtime speaker ids already hold for the whole session, so the voice bank (batch only) isn't used: it would hand
+    a short reply from a new voice to someone already in the room. Its ids get an "rt:" prefix so a later fallback to
+    batch, whose speaker_N restart every chunk, never lands on a realtime voice's participant."""
     seg, lock = Segments(RATE), threading.Lock()
     with connect(realtime_url(RATE), additional_headers={"xi-api-key": key}) as ws:
         def receive():
             for raw in ws:  # ends when the socket closes
+                msg = json.loads(raw)
                 with lock:
-                    got = seg.handle(json.loads(raw))
+                    got = seg.handle(msg)
+                if msg.get("message_type") == "speakers_merged":
+                    room.alias(f"rt:{msg.get('from_speaker_id')}", f"rt:{seg.speaker(msg.get('to_speaker_id'))}")
                 if got and got[0]:
-                    room.post_lines(stable_lines(got[0], got[1], bank))
+                    room.post_lines([(f"rt:{s}", text) for s, text in group_lines(got[0])])
 
         t = threading.Thread(target=receive, daemon=True)
         t.start()
         try:
-            while True:
+            while t.is_alive():
                 pcm = read()
                 with lock:
                     seg.add_audio(pcm)
                 ws.send(audio_message(pcm, RATE))
         except KeyboardInterrupt:
             print("Stopping: finishing the last line...")
-            ws.send(json.dumps({"message_type": "input_audio_chunk", "audio_base_64": "", "commit": True, "sample_rate": RATE}))
-            t.join(wait)
+            try:
+                ws.send(json.dumps({"message_type": "input_audio_chunk", "audio_base_64": "", "commit": True, "sample_rate": RATE}))
+                t.join(wait)
+            except Exception:  # noqa: BLE001 - already closed: nothing left to finish, but still a stop, not a fallback
+                pass
+            return True
+        except Exception as e:  # noqa: BLE001 - the socket closed under us (websockets.ConnectionClosed)
+            print(f"realtime speech-to-text stopped: {e}")
+    return False
 
 
 def main():
@@ -153,7 +172,6 @@ def main():
     import sounddevice as sd
 
     room = Room(args.server, args.room)
-    bank = load_bank()
     if not args.batch:
         try:
             from websockets.sync.client import connect
@@ -161,10 +179,17 @@ def main():
             print("Realtime needs the websockets package (pip install -r voice/requirements.txt); using ~12 s chunks.")
         else:
             print(f"Listening on the default mic for room {args.room} (realtime). Ctrl+C to stop.")
-            with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
-                stream(connect, key, room, bank, lambda: mic.read(RATE // 4)[0].tobytes())
-            print("Stopped.")
-            return
+            try:
+                with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
+                    stopped = stream(connect, key, room, lambda: mic.read(RATE // 4)[0].tobytes())
+            except Exception as e:  # noqa: BLE001 - e.g. a refused key or no network: the batch path still works
+                print(f"could not open realtime speech-to-text: {e}")
+                stopped = False
+            if stopped:
+                print("Stopped.")
+                return
+            print("Realtime is unavailable; using ~12 s chunks.")
+    bank = load_bank()
     frames = int(RATE * args.chunk)
     chunks = queue.Queue()
 
@@ -183,9 +208,9 @@ def main():
     buf = []
     print(f"Listening on the default mic for room {args.room}. Ctrl+C to stop.")
     try:
-        with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as stream:
+        with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
             while True:
-                buf.append(stream.read(RATE // 2)[0])
+                buf.append(mic.read(RATE // 2)[0])
                 if sum(len(b) for b in buf) >= frames:
                     if chunks.qsize() < 3:  # bounded: if ElevenLabs falls behind, drop rather than lag forever
                         chunks.put(np.concatenate(buf))

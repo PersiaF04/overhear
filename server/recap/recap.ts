@@ -21,8 +21,10 @@ export function buildRecap(room: RoomState, now: () => number = Date.now): Recap
   };
 }
 
-/** Room text is literal: "Support List<T>" must not turn into HTML or emphasis. */
-export const esc = (t: string) => t.replace(/[\\`*_[\]<>&#|]/g, (c) => c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : `\\${c}`);
+/** Room text is literal: "Support List<T>" must not turn into HTML or emphasis. Bare links are left as they are. */
+export const esc = (t: string) => t.split(/(https?:\/\/[^\s<>]+)/).map((part, i) => i % 2 ? part : escText(part, i === 0)).join("");
+const escText = (t: string, start: boolean) => start ? escMarks(t).replace(/^(\s*)(\d+)([.)])/, "$1$2\\$3").replace(/^(\s*)([-+=])/, "$1\\$2") : escMarks(t);
+const escMarks = (t: string) => t.replace(/[\\`*_[\]<>&#|~]/g, (c) => c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : `\\${c}`);
 const line = (n: Note) => `- ${n.priority && n.priority !== "normal" ? `**${n.priority}** ` : ""}${esc(n.text)}${n.by ? ` (${esc(n.by)})` : ""}`;
 
 /** Laptop-hosted apps have /apps/... paths; make them full links so a pasted recap still works. */

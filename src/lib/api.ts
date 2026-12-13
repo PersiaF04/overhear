@@ -1,5 +1,5 @@
 // Typed helpers for every route in src/shared/contract.ts.
-import { API, type AccountKind, type AppKey, type ApprovalMode, type BuildMode, type ConnectedAccount, type ExportedIssue, type Note, type NoteKind, type Participant, type Proposal, type Recap, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
+import { API, type AccountKind, type AppKey, type ApprovalMode, type AuthProvider, type BuildMode, type ConnectedAccount, type ExportedIssue, type MyRoom, type Note, type NoteKind, type Participant, type ParticipantId, type Proposal, type Recap, type RoomState, type User, type Utterance, type Vote } from "../shared/contract.ts";
 
 /** Headers for a POST in a room: the secret this browser got when it joined (#54). */
 export function authHeaders(url: string): Record<string, string> {
@@ -120,6 +120,20 @@ export const api = {
     call<{ issues: ExportedIssue[] }>(API.exportGithubIssues(roomId), { participantId, repo }),
   /** #122: join the launch list; 204 even when the email is already on it. */
   waitlist: (email: string) => call<void>(API.waitlist, { email }),
+  // docs/accounts-signin.md (#94): optional accounts; the session is an httpOnly cookie
+  // (same-origin fetches send it automatically). providers: [] = sign-in is off, hide it all.
+  authProviders: () => getJson<{ providers: AuthProvider[] }>(API.authProviders),
+  /** The signed-in User, or null when this browser has no session (401). */
+  me: async (): Promise<User | null> => {
+    const res = await fetch(API.me);
+    return res.ok ? (res.json() as Promise<User>) : null;
+  },
+  myRooms: () => getJson<{ rooms: MyRoom[] }>(API.myRooms),
+  /** Your join key for a room you joined signed in, on any device — store it like a join reply. */
+  myKey: (roomId: string) => call<{ participantId: ParticipantId; key: string }>(API.myKey(roomId), {}),
+  logout: () => call<void>(API.logout, {}),
+  /** Deletes the account (rooms keep the person as a guest) and signs out. */
+  deleteAccount: () => call<void>(API.me, { delete: true }),
 };
 
 async function getJson<T>(url: string): Promise<T> {

@@ -4,7 +4,7 @@ import { health } from "./health.ts";
 import { createRooms, RoomError } from "./room.ts";
 import { createRoutes, type RouteDeps } from "./routes.ts";
 import { createCoordinator } from "./agents/coordinator.ts";
-import { runClaude } from "./agents/runClaude.ts";
+import { pickRunModel } from "./agents/runApi.ts";
 import { createReplay } from "./replay/player.ts";
 import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
@@ -18,6 +18,12 @@ import { injectKit, MEMORY_KIT } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault } from "./accounts.ts";
+import { createUsage } from "./usage.ts";
+import { createRepoReader } from "./repo/reader.ts";
+import { proposeCurrent } from "./repo/context.ts";
+import { createRecapper } from "./recap/recap.ts";
+import { createErrorLog, errorsRoute } from "./ops/errors.ts";
+import { createIssueExporter } from "./recap/issues.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 import { createJsonRoomStore } from "./persist/rooms.ts";
 import { appPages, loadAppFiles } from "./persist/apps.ts";
@@ -30,13 +36,20 @@ const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_C
 const persist = process.env.OVERHEAR_PERSIST !== "0" && !process.env.NODE_TEST_CONTEXT;
 export const rooms = createRooms(persist ? { store: createJsonRoomStore("data/rooms") } : {});
 const saved = persist ? loadAppFiles("data/apps") : undefined;
+// Failed builds, agent errors and crashes: scrubbed JSON log lines plus GET /api/health/errors (docs/errors.md).
+const errors = createErrorLog();
+const watched = errors.watchBuilds(rooms);
 const replay = createReplay(rooms);
 // One shared limiter: a build waits for agent turns instead of spawning another claude process.
-// A room that connected an Anthropic key runs on it (#52); the server's own claude login otherwise.
-const run = limitConcurrency((input) => {
-  const key = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
-  return runClaude(key ? { ...input, env: { ANTHROPIC_API_KEY: key } } : input);
-}, maxClaude());
+// A room that connected an Anthropic key runs on it (#52); the server's own login or key otherwise.
+// OVERHEAR_MODEL=api calls the Anthropic API directly (hosting, #118); the claude CLI is the default.
+// Per-room usage counters and caps (#120, docs/usage.md): every call is counted (and refused once capped) before it queues.
+const runModel = pickRunModel();
+const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic") });
+const run = usage.wrap(limitConcurrency(usage.recheck((input) => {
+  const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
+  return runModel(apiKey ? { ...input, apiKey } : input);
+}), maxClaude()));
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = saved?.apps ?? new Map<string, string>();
 const built = saved?.built ?? new Map<string, string>();
@@ -51,7 +64,7 @@ const kitBase = (roomId: string) => `${process.env.PUBLIC_URL ?? ""}/apps/${room
 // Bring your own accounts (#52): the room's tokens are used instead of the server owner's when connected.
 let githubDefault = false;
 const vault = createVault({
-  publish: (roomId, a) => { if (rooms.get(roomId)) rooms.setAccounts(roomId, a); },
+  publish: (roomId, a) => { if (rooms.get(roomId)) { rooms.setAccounts(roomId, a); usage.refresh(roomId); } },
   defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: true }), // builds always have the server's claude CLI; OVERHEAR_AGENTS only stops the listening agents
 });
 // Tokens are never saved, so a reloaded room shows only the server's defaults until its host reconnects.
@@ -73,30 +86,36 @@ const deploy: typeof deployPage = (roomId, html) =>
   deployPage(roomId, oneshot(roomId) && onVercel(roomId) ? injectKit(html, kitBase(roomId)) : html);
 // Laptop-hosted apps: every version keeps its own link, /apps/:room/v/:n/ (Vercel deploys already have one each).
 const versionUrl = (roomId: string, n: number, url: string) => onVercel(roomId) ? url : `${kitBase(roomId)}v/${n}/`;
-const build = createBuilder({ rooms, run, built, previews, running, jobs, history, deploy, versionUrl, atomic: saved?.atomic });
-const steer = createSteer({ rooms, run, deploy, build, built, jobs, history, previews, versionUrl, atomic: saved?.atomic });
+const buildApp = createBuilder({ rooms: watched, run, built, previews, running, jobs, history, deploy, versionUrl, atomic: saved?.atomic });
+const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl, atomic: saved?.atomic }));
+/** "Build it" from the route: refused in plain words once the room is capped, else counted (#120). */
+const build: typeof buildApp = (roomId, opts) => { usage.startBuild(roomId); return buildApp(roomId, opts); };
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
 const steerByVoice = (inner: Coordinator): Coordinator => ({
   nudge: (roomId) => inner.nudge(roomId),
   onUtterance(roomId, u) {
     const text = voiceChange(u.text); const room = rooms.get(roomId);
     if (text && !u.ignored && room && room.build.status !== "idle" && room.participants.some((p) => p.id === u.speakerId)) {
-      try { steer.change(roomId, u.speakerId, text); return; } catch { /* not steerable now: let the agents hear it */ }
+      // A claimed shared-mic voice steers as that voice, not as its claimer: a mic can't prove who spoke (#104).
+      try { steer.change(roomId, u.voiceId ?? u.speakerId, text); return; } catch { /* not steerable now: let the agents hear it */ }
     }
     inner.onUtterance(roomId, u);
   },
 });
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
-  rooms.setCoordinator(steerByVoice(gateCoordinator(createCoordinator(rooms, run), replay.isReplaying)));
+  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run))), replay.isReplaying)));
 }
 export const deps: RouteDeps = {
   rooms,
   vault,
   build,
   steer,
+  usage,
   speak: createTts(),
   previews,
+  recap: createRecapper((id) => rooms.get(id), run),
+  exportIssues: createIssueExporter({ get: rooms.get, token: (id) => vault.token(id, "github"), setNoteExport: rooms.setNoteExport }),
   previewPage: (roomId, html) => rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, "", MEMORY_KIT) : html,
   replay: (roomId, script) => {
     if (!rooms.get(roomId)) throw new RoomError(404, "room not found");
@@ -113,6 +132,8 @@ deps.saveRepo = createRepoSave(rooms, built, (app) => {
   throw new Error("Connect a GitHub account in Accounts first");
 });
 void githubEnabled(process.env).then((on) => { githubDefault = on; });
+// #92: "Add a repo" reads it with the room's GitHub token when connected (anonymous otherwise) and maps it.
+deps.repo = createRepoReader({ rooms, run, token: (roomId) => vault.token(roomId, "github"), onReady: proposeCurrent(rooms) });
 const routes = createRoutes(deps);
 const serveUi = createStatic();
 
@@ -121,8 +142,10 @@ const pages = appPages({ apps, history }, oneshot, kitBase);
 /** Sandboxed apps may only call their own one-shot data routes (and nothing at all if they are plain pages). */
 const connectSrc = (roomId: string) => rooms.get(roomId)?.build.mode !== "oneshot" ? "'none'"
   : ["'self'", process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL).origin : ""].filter(Boolean).join(" ");
+const errorsPage = errorsRoute(errors);
 export const server = createServer((req, res) => {
   if (req.url === "/api/health") return health(req, res);
+  if (req.url?.split("?")[0] === "/api/health/errors") return errorsPage(req, res);
   if (/^\/apps\/[^/]+\/db\//.test(req.url ?? "")) return void dataRoutes(req, res);
   if (/^\/apps\/[^/]+\/secret\//.test(req.url ?? "")) return void secretRoutes(req, res);
   const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/(?:v\/(\d+)\/?)?(?:\?.*)?$/.exec(req.url ?? "") ?? /^\/apps\/([^/?#]+)(?:\?.*)?$/.exec(req.url ?? "") : null;
@@ -141,8 +164,8 @@ if (import.meta.main) {
   server.on("error", (e) => { console.error("server failed to start:", e); process.exit(1); });
   server.listen(port, () => {
     // Once serving, a demo must not die on one bad request or agent turn: log it and keep going.
-    process.on("uncaughtException", (e) => console.error("uncaught:", e));
-    process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e));
+    process.on("uncaughtException", (e) => errors.capture("server", e));
+    process.on("unhandledRejection", (e) => errors.capture("server", e));
     console.log(`overhear server on :${port}`);
     // Write pending room saves before exiting.
     process.on("beforeExit", () => rooms.flush());

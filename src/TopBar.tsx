@@ -5,6 +5,7 @@ import { AccountsMenu } from "./features/accounts/AccountsMenu.tsx";
 import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 import { DemoMenu } from "./features/demo/DemoMenu.tsx";
 import { JoinQr } from "./features/share/JoinQr.tsx";
+import { PrivacyMenu } from "./features/privacy/PrivacyMenu.tsx";
 
 export function TopBar({ room, me }: PanelProps) {
   const [copied, setCopied] = useState<string | null>(null);
@@ -14,7 +15,7 @@ export function TopBar({ room, me }: PanelProps) {
     setTimeout(() => setCopied(null), 1500);
   }
   return (
-    <header className="col-span-3 flex items-center gap-4 border-b border-line bg-panel px-4">
+    <header className="col-span-3 flex items-center gap-4 border-b border-line bg-panel px-4 max-[900px]:gap-2 max-[900px]:overflow-x-auto">
       <a href="/" className="flex items-center gap-2 text-xl font-semibold tracking-tight">
         <span className="size-2.5 rounded-full bg-air" aria-hidden /><span className="max-[900px]:sr-only">Overhear</span>
       </a>
@@ -25,6 +26,7 @@ export function TopBar({ room, me }: PanelProps) {
       <JoinQr roomId={room.id} />
       <div id="agents-slot" className="min-w-0 flex-1 max-[900px]:hidden"><AgentsStrip room={room} me={me} /></div>
       <AccountsMenu room={room} me={me} />
+      <PrivacyMenu room={room} me={me} />
       <People room={room} me={me} />
       <div className="max-[900px]:hidden"><DemoMenu room={room} me={me} /></div>
     </header>
@@ -34,6 +36,7 @@ export function TopBar({ room, me }: PanelProps) {
 /** Everyone in the room behind one button, so the top bar stays calm however many people and agents join. */
 function People({ room, me }: PanelProps) {
   const [open, setOpen] = useState(false);
+  const [claimErr, setClaimErr] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -45,6 +48,14 @@ function People({ room, me }: PanelProps) {
   }, [open]);
   const people = room.participants;
   const live = people.filter((p) => p.listening).length;
+  const iAmAPerson = me && me.kind !== "shared-mic-speaker";
+  function claim(speakerId: string, remove: boolean) {
+    if (!me) return;
+    api.claimSpeaker(room.id, me.id, speakerId, remove).then(
+      () => setClaimErr(null),
+      (e) => setClaimErr(e instanceof Error ? e.message : "That didn't work"),
+    );
+  }
   return (
     <div ref={box} className="relative shrink-0 max-[900px]:ml-auto">
       <button onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-haspopup="true"
@@ -53,15 +64,22 @@ function People({ room, me }: PanelProps) {
           {people.slice(0, 4).map((p) => <span key={p.id} className="size-2.5 rounded-full ring-2 ring-panel" style={{ background: p.color }} />)}
         </span>
         <span className="font-medium">{people.length} {people.length === 1 ? "person" : "people"}</span>
-        {live > 0 && <span className="text-muted">· {live} listening</span>}
+        {/* #119: nobody is listened to without it showing — a live dot and count while anyone's mic is on. */}
+        {live > 0 && <span className="flex items-center gap-1.5 text-air" role="status" aria-live="polite">
+          <span className="size-2 rounded-full bg-air motion-safe:animate-pulse" aria-hidden />{live} listening
+        </span>}
         <span className="text-muted" aria-hidden>{open ? "▴" : "▾"}</span>
       </button>
       {open && (
         <ul aria-label="Participants" className="absolute right-0 top-full z-50 mt-2 w-72 rounded-md border border-line bg-panel p-1 shadow-lg">
-          {people.map((p) => (
-            <li key={p.id} className="flex items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-ground">
+          {people.map((p) => {
+            const voice = p.kind === "shared-mic-speaker";
+            const claimer = p.claimedBy ? people.find((q) => q.id === p.claimedBy) : undefined;
+            return (
+            <li key={p.id} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded px-2 py-1.5 text-sm hover:bg-ground">
               <span className="size-2.5 shrink-0 rounded-full" style={{ background: p.color }} aria-hidden />
-              <span className="min-w-0 flex-1 truncate font-medium">{p.name}{p.id === me?.id && " (you)"}</span>
+              <span className="min-w-24 flex-1 truncate font-medium">{p.name}{p.id === me?.id && " (you)"}</span>
+              {voice && <span className="max-w-28 shrink-0 truncate text-xs text-muted">{claimer ? (claimer.id === me?.id ? "your voice" : `${claimer.name}’s`) : "voice"}</span>}
               {room.hostId === p.id && <span className="text-muted">host</span>}
               <span title={p.listening ? "Mic on" : "Mic off"} className={`size-2 rounded-full ${p.listening ? "bg-air" : "bg-line"}`} />
               {me && (me.id === p.id || room.hostId === me.id) && (
@@ -71,8 +89,18 @@ function People({ room, me }: PanelProps) {
                   {p.muted ? "muted" : "mute"}
                 </button>
               )}
+              {voice && iAmAPerson && !claimer && (
+                <button className="shrink-0 rounded px-1.5 text-xs font-medium text-ink underline decoration-line underline-offset-2 hover:decoration-ink"
+                  onClick={() => claim(p.id, false)}>That’s me</button>
+              )}
+              {voice && iAmAPerson && claimer && (claimer.id === me.id || room.hostId === me.id) && (
+                <button className="shrink-0 rounded px-1.5 text-xs text-muted hover:text-ink"
+                  onClick={() => claim(p.id, true)}>{claimer.id === me.id ? "Not me" : "Unclaim"}</button>
+              )}
             </li>
-          ))}
+            );
+          })}
+          {claimErr && <li className="px-2 py-1 text-xs text-air">{claimErr}</li>}
         </ul>
       )}
     </div>

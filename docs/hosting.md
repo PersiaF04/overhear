@@ -1,0 +1,46 @@
+# Hosting Overhear off the laptop (#118)
+
+On the laptop, Overhear runs each agent turn and build through the `claude` CLI. Hosted, there is no CLI: the server calls the Anthropic Messages API directly (`OVERHEAR_MODEL=api`, `server/agents/runApi.ts`). One container serves the UI, the API and the live SSE stream on one port.
+
+## Run the container
+
+```sh
+docker build -t overhear .
+docker run -p 8787:8787 -v overhear-data:/app/data \
+  -e ANTHROPIC_API_KEY=... -e PUBLIC_URL=https://overhear.example.com overhear
+```
+
+The image runs as the non-root `node` user, exposes 8787 and checks `GET /api/health` every 30 s.
+
+## Environment
+
+| Variable | Needed | What it does |
+|---|---|---|
+| `OVERHEAR_MODEL` | set to `api` by the image | `api` calls the Anthropic API; anything else uses the `claude` CLI (the local default). |
+| `ANTHROPIC_API_KEY` | yes, unless every room connects its own key | The server's key. A room that connected an Anthropic key (#52) runs on that instead. |
+| `OVERHEAR_MODEL_ID` | no | Model id; default `claude-opus-5-5`. `claude-sonnet-5-5` is faster and cheaper. |
+| `OVERHEAR_MODEL_EFFORT` | no | `low`, `medium` (default), `high`, `xhigh` or `max`. Lower is faster for the listening agents. |
+| `OVERHEAR_MAX_CLAUDE` | no | Model calls at once (default 1). API calls are light, so 3-4 is fine hosted. |
+| `PUBLIC_URL` | yes | The public https address; built apps and QR codes link to it. |
+| `PORT` | no | Defaults to 8787. Most hosts set it for you. |
+| `VERCEL_TOKEN`, `VERCEL_TEAM_ID` | no | Deploy built apps to Vercel; without them they are served at `/apps/:room/`. |
+| `OVERHEAR_GITHUB` | no | The server's "Save to GitHub" needs the `gh` CLI, which is not in the image, so it stays off; rooms can still connect their own GitHub token (#52). |
+| `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | no | Spoken replies. `voice/.env` is never copied into the image. |
+
+Put keys in the host's secret store, never in the image or the repo.
+
+## Persistence
+
+Everything Overhear keeps lives under `data/` (app data in `data/apps-db`; rooms in `data/rooms` once #94 lands). Mount a persistent volume at `/app/data`, or a redeploy starts empty. Run one instance: the files are not shared between machines.
+
+## Where to run it
+
+All three run a long-lived Node server with SSE and a disk. Prices are rough monthly figures for one small always-on instance (about 512 MB-1 GB RAM) plus a 1 GB volume; check each pricing page before choosing.
+
+| Host | Rough cost | Fit |
+|---|---|---|
+| Fly.io | about $4-7 | Deploys this Dockerfile as is (`fly launch`, `fly volumes create data`). Machines can stop when idle; keep one running so SSE rooms stay open. |
+| Railway | $5 plan, covering about that much usage; roughly $5-10 in all | Builds from the Dockerfile on push; add a volume at `/app/data` in the dashboard. Simplest setup. |
+| Render | $7 Starter + about $0.25 for the disk | Docker web service with a persistent disk. The free tier sleeps and has no disk, so it doesn't fit. |
+
+The choice is Persia's. Whichever it is: set `PUBLIC_URL` to its https address, add the keys as secrets, and attach the volume before the first real room.

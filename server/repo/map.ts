@@ -10,7 +10,8 @@ const LANG: Record<string, string> = {
   ts: "TypeScript", tsx: "TypeScript", js: "JavaScript", jsx: "JavaScript", mjs: "JavaScript", py: "Python", go: "Go", rs: "Rust",
   java: "Java", kt: "Kotlin", rb: "Ruby", php: "PHP", cs: "C#", swift: "Swift", c: "C", cpp: "C++", vue: "Vue", svelte: "Svelte", dart: "Dart",
 };
-const STORES: [RegExp, string][] = [[/postgres|\bpg\b|psycopg/i, "Postgres"], [/mysql/i, "MySQL"], [/mongo/i, "MongoDB"], [/redis/i, "Redis"], [/sqlite/i, "SQLite"]];
+const STORES: [RegExp, string][] = [[/\bpostgres(ql)?\b|"pg"|\bpsycopg/i, "Postgres"], [/\bmysql2?\b/i, "MySQL"], [/\bmongo(db|ose)?\b/i, "MongoDB"],
+  [/\b(io)?redis\b/i, "Redis"], [/\bsqlite3?\b/i, "SQLite"]];
 export const MAP_TIMEOUT_MS = 90_000;
 
 /** Main languages by file count, most used first (at most 5). */
@@ -21,7 +22,7 @@ export function languagesOf(tree: string[]): string[] {
 }
 
 export function entryPointsOf(tree: string[]): string[] {
-  return tree.filter((p) => p.split("/").length <= 3 && /(^|\/)(main|index|app|server|cli|__main__|manage)\.(ts|tsx|js|mjs|py|go|rs|java|rb)$/.test(p)).slice(0, 8);
+  return tree.filter((p) => p.split("/").length <= 3 && /(^|\/)(main|index|app|server|cli|__main__|manage)\.(ts|tsx|js|jsx|mjs|py|go|rs|java|rb|kt|cs)$/.test(p)).slice(0, 8);
 }
 
 /** A plain map from manifests, top-level folders and the data stores the key files mention. */
@@ -35,11 +36,15 @@ export function fallbackMap(repo: RepoFiles): RepoMap {
   }
   const top = [...new Set(repo.tree.filter((p) => p.includes("/")).map((p) => p.split("/")[0]))].filter((d) => !d.startsWith("."));
   for (const d of top.slice(0, 12)) if (!nodes.some((n) => n.path === d)) add({ id: `mod:${d}`, kind: /^(pages|screens|app|web|ui|frontend|client)$/i.test(d) ? "screen" : "module", label: d, path: d });
-  const text = repo.files.map((f) => f.text).join("\n");
-  const from = nodes.find((n) => n.kind === "service")?.id ?? nodes[0]?.id;
-  for (const [re, label] of STORES) if (re.test(text)) {
+  // Only manifests and config name dependencies; prose (README, licences) would invent stores.
+  const deps = repo.files.filter((f) => !/(^|\/)readme(\.\w+)?$/i.test(f.path));
+  /** The service whose folder holds the file (deepest match), else the first service. */
+  const owner = (path: string) => nodes.filter((n) => n.kind === "service" && (!n.path || path.startsWith(`${n.path}/`)))
+    .sort((a, b) => (b.path?.length ?? 0) - (a.path?.length ?? 0))[0]?.id ?? nodes[0]?.id;
+  for (const [re, label] of STORES) for (const f of deps) if (re.test(f.text)) {
     add({ id: `db:${label}`, kind: "datastore", label });
-    if (from) edges.push({ from, to: `db:${label}` });
+    const from = owner(f.path);
+    if (from && !edges.some((e) => e.from === from && e.to === `db:${label}`)) edges.push({ from, to: `db:${label}` });
   }
   if (!nodes.length) add({ id: "svc:.", kind: "service", label: repo.fullName.split("/")[1] });
   return { nodes, edges, languages: languagesOf(repo.tree), entryPoints: entryPointsOf(repo.tree) };
@@ -53,7 +58,8 @@ export const MAP_SYSTEM = "You map an existing code repository's architecture fo
   '{"summary":"...","nodes":[{"id":"api","kind":"service","label":"API server","path":"server"}],"edges":[{"from":"api","to":"db","label":"reads and writes"}]}';
 
 export function mapPrompt(repo: RepoFiles, budget = 100_000): string {
-  const out = [`Repository: ${repo.fullName} (branch ${repo.branch})`, `File tree (${repo.tree.length} files):`, ...repo.tree.slice(0, 400)];
+  const out = [`Repository: ${repo.fullName} (branch ${repo.branch})`,
+    `File tree (${repo.tree.length} files${repo.truncated ? "; GitHub listed only part of this large repo" : ""}):`, ...repo.tree.slice(0, 400)];
   let left = budget - out.join("\n").length;
   for (const f of repo.files) {
     const part = `\n--- ${f.path} ---\n${f.text.slice(0, 3000)}`;

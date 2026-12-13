@@ -9,6 +9,7 @@ function fakeGithub(tree: Entry[], opts: { private?: boolean; token?: string; te
   const res = (status: number, body: unknown) => ({ ok: status < 300, status, json: async () => body, text: async () => String(body) });
   const fetch: RepoFetch = async (url, init) => {
     calls.push({ url, headers: init.headers });
+    if (init.headers.authorization === "Bearer expired") return res(401, {});
     if (opts.private && init.headers.authorization !== `Bearer ${opts.token}`) return res(404, {});
     if (url.endsWith("/repos/acme/shop")) return res(200, { default_branch: "main" });
     if (url.includes("/git/trees/main")) return res(200, { tree: tree.map((e) => ({ path: e.path, type: "blob", size: e.size ?? 10 })) });
@@ -27,6 +28,9 @@ test("parseRepoUrl: GitHub links and owner/name; anything else is null", () => {
   assert.equal(parseRepoUrl("https://gitlab.com/acme/shop"), null);
   assert.equal(parseRepoUrl("http://evil.test/acme/shop"), null);
   assert.equal(parseRepoUrl("not a repo"), null);
+  assert.deepEqual(parseRepoUrl("https://GitHub.com/acme/shop"), { owner: "acme", name: "shop" });
+  assert.equal(parseRepoUrl("https://evil/github.com/acme/shop"), null);
+  assert.equal(parseRepoUrl("https://github.com.evil.test/acme/shop"), null);
 });
 
 test("keyScore: README and manifests first, then infra, entry points, routes; plain files score 0", () => {
@@ -54,6 +58,14 @@ test("readRepo: private without a token says so plainly; with the room's token i
   assert.ok(gh.calls.slice(1).every((c) => c.headers.authorization === "Bearer ghp_SECRET"));
   await assert.rejects(readRepo("acme/shop", { fetch: gh.fetch, token: "wrong" }), (e: Error) => /Couldn't find acme\/shop/.test(e.message) && !e.message.includes("wrong"));
   await assert.rejects(readRepo("https://gitlab.com/a/b", { fetch: gh.fetch }), /doesn't look like a GitHub repo/);
+  await assert.rejects(readRepo("acme/shop", { fetch: gh.fetch, token: "expired" }), /token no longer works/);
+});
+
+test("readRepo: an expired token still reads a public repo anonymously", async () => {
+  const gh = fakeGithub([{ path: "README.md" }]);
+  const r = await readRepo("acme/shop", { fetch: gh.fetch, token: "expired" });
+  assert.equal(r.files.length, 1); assert.equal(r.truncated, false);
+  assert.ok(gh.calls.slice(1).every((c) => !c.headers.authorization));
 });
 
 test("readRepo: reads at most MAX_FILES key files and drops files that turn out binary", async () => {

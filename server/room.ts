@@ -1,5 +1,5 @@
 // In-memory room store. Every mutation bumps version and notifies SSE subscribers.
-import { randomUUID, randomInt, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, randomInt, randomBytes, timingSafeEqual } from "node:crypto";
 import { isDirective } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
@@ -44,8 +44,15 @@ export function createRooms(opts: RoomsOptions = {}) {
   let coordinator = opts.coordinator;
   const rooms = new Map<string, RoomState>();
   const subs = new Map<string, Set<(s: RoomState) => void>>();
-  const saver = opts.store && debouncedSaver(opts.store, opts.saveDelayMs);
-  for (const r of opts.store?.loadAll() ?? []) rooms.set(r.id, restored(r, now()));
+  /** participantId -> SHA-256 of the key they got at join. Only the hash is kept and saved; the browser holds the key. */
+  const hashes = new Map<string, Buffer>();
+  const sha = (key: string) => createHash("sha256").update(key).digest();
+  const hashesOf = (room: RoomState) => Object.fromEntries(room.participants.flatMap((p) => hashes.has(p.id) ? [[p.id, hashes.get(p.id)!.toString("hex")]] : []));
+  const saver = opts.store && debouncedSaver(opts.store, hashesOf, opts.saveDelayMs);
+  for (const { room: r, keyHashes } of opts.store?.loadAll() ?? []) {
+    rooms.set(r.id, restored(r, now()));
+    for (const [pid, hex] of Object.entries(keyHashes)) if (/^[0-9a-f]{64}$/.test(hex)) hashes.set(pid, Buffer.from(hex, "hex"));
+  }
 
   function must(roomId: string): RoomState {
     const room = rooms.get(roomId);
@@ -86,19 +93,20 @@ export function createRooms(opts: RoomsOptions = {}) {
     };
     room.participants.push(p);
     if (!room.hostId) room.hostId = p.id;
-    keys.set(p.id, randomBytes(18).toString("base64url"));
+    const key = randomBytes(18).toString("base64url");
+    issued.set(p.id, key);
+    hashes.set(p.id, sha(key));
     changed(room);
     return p;
   }
 
-  /** The secret this participant got at join (never in RoomState, which every browser sees). */
-  const keys = new Map<string, string>();
-  function keyOf(participantId: string): string | undefined { return keys.get(participantId); }
+  /** The secret this participant got at join (never in RoomState, which every browser sees). Memory only, for the join reply. */
+  const issued = new Map<string, string>();
+  function keyOf(participantId: string): string | undefined { return issued.get(participantId); }
+  /** Compares hashes, so a key checks the same before and after a restart. */
   function keyMatches(participantId: string, key: string | undefined): boolean {
-    const want = keys.get(participantId);
-    if (!want || !key) return false;
-    const a = Buffer.from(want), b = Buffer.from(key);
-    return a.length === b.length && timingSafeEqual(a, b);
+    const want = hashes.get(participantId);
+    return !!want && !!key && timingSafeEqual(want, sha(key));
   }
 
   function setListening(roomId: string, participantId: string, listening: boolean): void {

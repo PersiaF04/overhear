@@ -229,6 +229,13 @@ export function createRooms(opts: RoomsOptions = {}) {
     changed(room);
   }
 
+  /** #92: the existing repo the room works on (server/repo/reader.ts); undefined clears it. */
+  function setRepo(roomId: string, repo: RoomState["repo"]): void {
+    const room = must(roomId);
+    if (repo) room.repo = repo; else delete room.repo;
+    changed(room);
+  }
+
   /** Anyone in the room can edit, re-file, prioritise or remove a note. */
   function editNote(roomId: string, noteId: string, participantId: string, patch: { text?: string; kind?: Note["kind"]; priority?: Note["priority"]; remove?: boolean }): Note | null {
     const room = must(roomId);
@@ -319,7 +326,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, editNote, setNoteExport,
+    createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */

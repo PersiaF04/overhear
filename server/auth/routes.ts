@@ -22,6 +22,13 @@ export function authFromEnv(env: Record<string, string | undefined>, usersFile =
   return { sessions, users, oauth: createOAuth({ clients, sessions, users, fetch }) };
 }
 
+/** For RouteDeps.signedIn: the signed-in user on a request (a deleted account counts as a guest) and their key per room. */
+export const signedIn = (auth: Auth | undefined) => (req: IncomingMessage) => {
+  const uid = auth?.sessions.userId(req.headers.cookie);
+  if (!auth || !uid || !auth.users.get(uid)) return undefined;
+  return { id: uid, key: (roomId: string, participantId: string) => auth.sessions.joinKey(roomId, participantId, uid) };
+};
+
 export const isAuthPath = (url = "") => /^\/api\/(auth\/|me(\/|$|\?))/.test(url);
 
 function send(res: ServerResponse, status: number, data?: unknown, headers: Record<string, string | string[]> = {}): void {
@@ -50,6 +57,13 @@ export function createAuthRoutes(auth: Auth | undefined, rooms: AuthRooms, publi
   }
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    try { await route(req, res); } catch (e) {
+      console.error("auth:", e);
+      if (res.headersSent) res.end(); else send(res, 500, { error: "Something went wrong. Try again." });
+    }
+  };
+
+  async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://x"), path = url.pathname, post = req.method === "POST";
     if (path === "/api/auth/providers" && req.method === "GET") return send(res, 200, { providers: auth?.oauth.providers() ?? [] });
     if (!auth) return send(res, path.startsWith("/api/me") ? 401 : 404, { error: path.startsWith("/api/me") ? "not signed in" : "sign-in is off on this server" });
@@ -72,8 +86,8 @@ export function createAuthRoutes(auth: Auth | undefined, rooms: AuthRooms, publi
     if (path === "/api/me" && req.method === "GET") return send(res, 200, user);
     if (path === "/api/me" && post) {
       if ((await body(req)).delete !== true) return send(res, 400, { error: "send { delete: true } to delete your account" });
+      auth.users.remove(uid); // first: if the write fails, nothing has changed and a retry works
       rooms.unlinkUser?.(uid);
-      auth.users.remove(uid);
       return send(res, 204, undefined, { "set-cookie": auth.sessions.clear() });
     }
     if (path === "/api/me/rooms" && req.method === "GET") return send(res, 200, { rooms: mine(uid) });
@@ -84,5 +98,5 @@ export function createAuthRoutes(auth: Auth | undefined, rooms: AuthRooms, publi
       return send(res, 200, { participantId: p.id, key: auth.sessions.joinKey(km[1], p.id, uid) });
     }
     send(res, 404, { error: "not found" });
-  };
+  }
 }

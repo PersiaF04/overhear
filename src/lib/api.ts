@@ -35,6 +35,9 @@ export const api = {
   replay: (roomId: string, script = "demo") => call<void>(API.replay(roomId), { script }),
   mute: (roomId: string, participantId: string, targetId: string, muted: boolean) =>
     call<void>(API.mute(roomId), { participantId, targetId, muted }),
+  /** docs/shared-mic.md: "That's me" — claim a shared-mic voice, or give it back (remove). */
+  claimSpeaker: (roomId: string, participantId: string, speakerId: string, remove = false) =>
+    call<void>(API.claimSpeaker(roomId, speakerId), { participantId, ...(remove ? { remove: true } : {}) }),
   /** docs/room-control.md: any member edits, reprioritises or removes a note; 204 when removed. */
   updateNote: (roomId: string, participantId: string, noteId: string,
     patch: { text?: string; kind?: NoteKind; priority?: Note["priority"]; remove?: true }) =>
@@ -61,6 +64,19 @@ export const api = {
   buildPreview: async (roomId: string) => {
     const res = await fetch(`/api/rooms/${roomId}/build/preview`);
     return res.ok ? res.text() : null;
+  },
+  // docs/privacy.md (#119)
+  consent: (roomId: string, participantId: string) =>
+    call<void>(API.consent(roomId), { participantId }),
+  setRetention: (roomId: string, participantId: string, retentionDays: number) =>
+    call<void>(API.privacy(roomId), { participantId, retentionDays }),
+  deleteData: (roomId: string, participantId: string, what: "transcript" | "room") =>
+    call<void>(API.deleteData(roomId), { participantId, what }),
+  /** Room JSON for download; the join key rides the header, never the URL. */
+  exportData: async (roomId: string): Promise<Blob> => {
+    const res = await fetch(API.exportData(roomId), { headers: authHeaders(API.exportData(roomId)) });
+    if (!res.ok) throw new Error("Couldn't export the room");
+    return res.blob();
   },
 };
 

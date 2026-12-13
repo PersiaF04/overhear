@@ -19,6 +19,7 @@ STATE = {"hostId": "ana", "notes": [{"kind": "idea"}, {"kind": "flag"}],
 
 class Fake(BaseHTTPRequestHandler):
     posts = []
+    no_consent = False
 
     def log_message(self, *a):
         pass
@@ -39,6 +40,8 @@ class Fake(BaseHTTPRequestHandler):
         Fake.posts.append((self.path, body))
         if self.path.endswith("/join"):
             return self.reply(200, {"id": "voice-1", "name": body["name"]})
+        if self.path.endswith("/consent") and Fake.no_consent:
+            return self.reply(404, {"error": "not found"})
         if self.path.endswith("/build"):
             return self.reply(403, {"error": "only the host can build"})
         if self.path.endswith("/vote"):
@@ -82,8 +85,16 @@ class ToolTests(unittest.TestCase):
         self.tools["build_and_deploy"]["function"](confirmed=True)
         self.assertEqual(Fake.posts[-1], ("/api/rooms/ABCDE/build", {"participantId": "ana"}))
 
-    def test_join_does_not_listen(self):
-        self.assertEqual([p for p, _ in Fake.posts], ["/api/rooms/ABCDE/join"])
+    def test_join_accepts_recording_but_does_not_listen(self):
+        self.assertEqual(Fake.posts, [("/api/rooms/ABCDE/join", {"name": "Voice agent"}),
+                                      ("/api/rooms/ABCDE/consent", {"participantId": "voice-1"})])
+
+    def test_join_works_on_a_server_without_consent(self):
+        Fake.no_consent = True
+        try:
+            ov.Overhear(f"http://127.0.0.1:{self.srv.server_port}", "ABCDE").join()
+        finally:
+            Fake.no_consent = False
 
     def test_approve_refuses_ambiguous_title(self):
         out = self.tools["approve"]["function"](proposal_title="screen")

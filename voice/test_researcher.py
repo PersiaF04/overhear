@@ -93,8 +93,9 @@ class ResearcherTest(unittest.TestCase):
         self.assertFalse(bot.run_next())
         self.assertTrue(tasks[0].startswith("find a mic.") and "full URL" in tasks[0])
         self.assertEqual(POSTS[0], ("/api/rooms/ABCDE/join", {"name": "Researcher"}))
-        said = [b["text"] for p, b in POSTS[1:]]
-        self.assertTrue(all(p == "/api/rooms/ABCDE/utterances" and b["participantId"] == "res" for p, b in POSTS[1:]))
+        self.assertEqual(POSTS[1], ("/api/rooms/ABCDE/consent", {"participantId": "res"}))  # #119
+        said = [b["text"] for p, b in POSTS[2:]]
+        self.assertTrue(all(p == "/api/rooms/ABCDE/utterances" and b["participantId"] == "res" for p, b in POSTS[2:]))
         self.assertEqual(said, ["On it: find a mic", "Research: A - $5 - https://a.com/x", "Research: B - https://b.com"])
         self.assertFalse(any(rs.task_of(s) for s in said))
 

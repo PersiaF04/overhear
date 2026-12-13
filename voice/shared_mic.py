@@ -84,6 +84,7 @@ class Room:
         self.names = {}  # speaker_id -> "Speaker N"
         self.ids = {}  # speaker_id -> participant id
         self.keys = {}  # participant id -> join key, sent with each of their lines (#54)
+        self.consented = set()  # participant ids whose consent went through (#119); others retry on their next line
 
     def _post(self, path, body):
         headers = {"content-type": "application/json"}
@@ -94,6 +95,14 @@ class Room:
             raw = r.read()
             return json.loads(raw) if raw else None
 
+    def _consent(self, pid):
+        """#119: the person running the shared mic has asked the table; accept for each voice. 404 = server older than #119."""
+        try:
+            self._post("/consent", {"participantId": pid})
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+
     def participant(self, speaker_id):
         if speaker_id not in self.ids:
             name = SHARED_NAME if speaker_id == SHARED else speaker_name(speaker_id, {k: v for k, v in self.names.items() if k != SHARED})
@@ -101,7 +110,11 @@ class Room:
             self.ids[speaker_id] = joined["id"]
             self.keys[joined["id"]] = joined.get("key")
             self.names[speaker_id] = name
-        return self.ids[speaker_id]
+        pid = self.ids[speaker_id]
+        if pid not in self.consented:
+            self._consent(pid)  # raises on failure, so this line is skipped and the next one tries again
+            self.consented.add(pid)
+        return pid
 
     def alias(self, old, new):
         """ElevenLabs merged speaker old into new: if only old has joined, new keeps its participant (claims, mutes)."""

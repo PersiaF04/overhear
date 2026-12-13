@@ -111,6 +111,8 @@ export const api = {
   /** Host only: every todo becomes a GitHub issue in `repo` ("owner/name"); already-exported come back created:false. */
   exportGithubIssues: (roomId: string, participantId: string, repo: string) =>
     call<{ issues: ExportedIssue[] }>(API.exportGithubIssues(roomId), { participantId, repo }),
+  /** #122: join the launch list; 204 even when the email is already on it. */
+  waitlist: (email: string) => call<void>(API.waitlist, { email }),
 };
 
 async function getJson<T>(url: string): Promise<T> {

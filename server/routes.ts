@@ -37,6 +37,8 @@ export interface RouteDeps {
   heartbeatMs?: number;
   /** OVERHEAR_CREATE_TOKEN (docs/hosting.md): when set, starting a room needs it in the x-overhear-create-token header. */
   createToken?: string;
+  /** #94: who is signed in on this request (server/auth/routes.ts); absent or undefined = a guest. */
+  signedIn?: (req: IncomingMessage) => { id: string; key(roomId: string, participantId: string): string } | undefined;
   /** #121: the room's recap (server/recap/recap.ts). */
   recap?: (roomId: string) => Promise<Recap | undefined>;
   /** #121: todos to GitHub issues (server/recap/issues.ts). */
@@ -47,7 +49,7 @@ const digest = (s: string) => createHash("sha256").update(s).digest();
 /** Constant-time compare of a header with a secret (hashing first makes the lengths equal). */
 const sameSecret = (got: unknown, want: string) => typeof got === "string" && timingSafeEqual(digest(got), digest(want));
 
-type Handler = (roomId: string, body: Record<string, unknown>, res: ServerResponse, extra: string) => unknown;
+type Handler = (roomId: string, body: Record<string, unknown>, res: ServerResponse, extra: string, req: IncomingMessage) => unknown;
 
 function send(res: ServerResponse, status: number, data?: unknown): void {
   if (data === undefined) { res.writeHead(status); res.end(); return; }
@@ -84,9 +86,10 @@ export function createRoutes(deps: RouteDeps) {
   const heartbeatMs = deps.heartbeatMs ?? 15_000;
 
   const post: Record<string, Handler> = {
-    join: (id, b) => {
+    join: (id, b, _res, _extra, req) => {
       if (b.kind !== undefined && b.kind !== "person" && b.kind !== "shared-mic-speaker") throw new RoomError(400, "kind must be person or shared-mic-speaker");
-      const p = rooms.join(id, str(b, "name", 40), b.kind as Participant["kind"]);
+      const u = deps.signedIn?.(req);
+      const p = rooms.join(id, str(b, "name", 40), b.kind as Participant["kind"], u && { id: u.id, key: (pid) => u.key(id, pid) });
       return { ...p, key: rooms.keyOf(p.id) };
     },
     listening: (id, b, res) => {
@@ -318,7 +321,7 @@ export function createRoutes(deps: RouteDeps) {
         : section === "vote" || section === "saveRepo" ? "" : section;
       const h = req.method === "POST" && key && Object.hasOwn(post, key) ? post[key] : undefined;
       if (!h) return send(res, 404, { error: "not found" });
-      const out = await h(roomId, await readAs(req, roomId), res, proposalId ?? "");
+      const out = await h(roomId, await readAs(req, roomId), res, proposalId ?? "", req);
       if (!res.headersSent) send(res, 200, out);
     } catch (err) {
       if (res.headersSent) { res.end(); return; }

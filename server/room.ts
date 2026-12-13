@@ -89,15 +89,19 @@ export function createRooms(opts: RoomsOptions = {}) {
     return room;
   }
 
-  function join(roomId: string, name: string, kind?: Participant["kind"]): Participant {
+  /** user (#94): joined signed in. Links the participant and uses the user's derived key; joining again returns the same one. */
+  function join(roomId: string, name: string, kind?: Participant["kind"], user?: { id: string; key: (participantId: string) => string }): Participant {
     const room = must(roomId);
+    if (kind === "shared-mic-speaker") user = undefined; // a voice the shared mic heard is nobody's account
+    const again = user && room.participants.find((x) => x.userId === user.id);
+    if (again) { issued.set(again.id, user!.key(again.id)); return again; }
     const p: Participant = {
       id: id("item"), name, color: PALETTE[room.participants.length % PALETTE.length], listening: false, muted: false, joinedAt: now(),
-      ...kind && { kind },
+      ...kind && { kind }, ...user && { userId: user.id },
     };
     room.participants.push(p);
     if (!room.hostId) room.hostId = p.id;
-    const key = randomBytes(18).toString("base64url");
+    const key = user ? user.key(p.id) : randomBytes(18).toString("base64url");
     issued.set(p.id, key);
     hashes.set(p.id, sha(key));
     changed(room);
@@ -340,6 +344,14 @@ export function createRooms(opts: RoomsOptions = {}) {
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */
     ids: () => [...rooms.keys()],
+    /** #94: an account was deleted: its people stay in their rooms as guests (keeping their keys). */
+    unlinkUser(userId: string) {
+      for (const room of rooms.values()) {
+        const linked = room.participants.filter((p) => p.userId === userId);
+        for (const p of linked) delete p.userId;
+        if (linked.length) changed(room);
+      }
+    },
     /** Writes pending saves now; call on shutdown. */
     flush: () => saver?.flush(),
   };

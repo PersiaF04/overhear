@@ -22,6 +22,13 @@ export function authFromEnv(env: Record<string, string | undefined>, usersFile =
   return { sessions, users, oauth: createOAuth({ clients, sessions, users, fetch }) };
 }
 
+/** For RouteDeps.signedIn: the signed-in user on a request (a deleted account counts as a guest) and their key per room. */
+export const signedIn = (auth: Auth | undefined) => (req: IncomingMessage) => {
+  const uid = auth?.sessions.userId(req.headers.cookie);
+  if (!auth || !uid || !auth.users.get(uid)) return undefined;
+  return { id: uid, key: (roomId: string, participantId: string) => auth.sessions.joinKey(roomId, participantId, uid) };
+};
+
 export const isAuthPath = (url = "") => /^\/api\/(auth\/|me(\/|$|\?))/.test(url);
 
 function send(res: ServerResponse, status: number, data?: unknown, headers: Record<string, string | string[]> = {}): void {

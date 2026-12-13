@@ -82,8 +82,9 @@ class ToolTests(unittest.TestCase):
         self.tools["build_and_deploy"]["function"](confirmed=True)
         self.assertEqual(Fake.posts[-1], ("/api/rooms/ABCDE/build", {"participantId": "ana"}))
 
-    def test_join_does_not_listen(self):
-        self.assertEqual([p for p, _ in Fake.posts], ["/api/rooms/ABCDE/join"])
+    def test_join_accepts_for_the_voice_but_does_not_listen(self):  # #119 consent
+        self.assertEqual(Fake.posts, [("/api/rooms/ABCDE/join", {"name": "Voice agent"}),
+                                      ("/api/rooms/ABCDE/consent", {"participantId": "voice-1"})])
 
     def test_approve_refuses_ambiguous_title(self):
         out = self.tools["approve"]["function"](proposal_title="screen")

@@ -79,7 +79,7 @@ class RoomEchoTest(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
-        self.assertEqual([p.get("text") for p in FakeRoom.posts], [None, "Great, thanks."])
+        self.assertEqual([p.get("text") for p in FakeRoom.posts], [None, None, "Great, thanks."])  # join, consent (#119), the line
 
 
 if __name__ == "__main__":

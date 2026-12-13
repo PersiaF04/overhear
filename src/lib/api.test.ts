@@ -16,3 +16,19 @@ test("create token: kept from /?create= and sent only when starting a room (#118
   assert.equal(authHeaders(API.createRoom)["x-overhear-create-token"], "a+b/c=");
   assert.equal(authHeaders(API.join("ABCDE"))["x-overhear-create-token"], undefined);
 });
+
+test("recap and export send who is asking with the key, as the server checks both (#119, #121)", async () => {
+  const store = new Map<string, string>([["overhear:ROOM1", JSON.stringify({ participantId: "p 1", name: "Ana", key: "k1" })]]);
+  const g = globalThis as Record<string, unknown>;
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) };
+  g.location = { search: "", pathname: "/" };
+  const seen: [string, Record<string, string>][] = [];
+  g.fetch = async (url: string, init?: { headers?: Record<string, string> }) => { seen.push([url, init?.headers ?? {}]); return new Response("{}", { status: 200 }); };
+  const { api } = await import("./api.ts");
+  await api.exportData("ROOM1"); await api.recap("ROOM1"); await api.recapMarkdown("ROOM1");
+  for (const [url, headers] of seen) {
+    assert.match(url, /[?&]participantId=p%201(&|$)/);
+    assert.equal(headers["x-overhear-key"], "k1");
+  }
+  assert.equal(seen.length, 3);
+});

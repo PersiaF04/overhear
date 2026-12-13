@@ -5,6 +5,7 @@ import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
 import { debouncedSaver, restored, type RoomStore } from "./persist/rooms.ts";
 import { claim, owner, setMatching, silenced } from "./speakers.ts";
+import { serverRetentionDays } from "./privacy.ts";
 
 export const PALETTE = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
 const TRANSCRIPT_LIMIT = 300;
@@ -29,6 +30,9 @@ export interface RoomsOptions {
   /** Saves rooms so they survive a restart (#94); without it rooms live in memory only. */
   store?: RoomStore;
   saveDelayMs?: number;
+  /** #119: called just before a room is deleted, to remove what else it has (built apps, saved files).
+   * If it throws, the room stays so the delete can be tried again. */
+  beforeRemove?: (roomId: string) => void;
   /** #95: told after every change (team memory writes through from here). */
   onChange?: (room: RoomState) => void;
 }
@@ -47,6 +51,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   let coordinator = opts.coordinator;
   const rooms = new Map<string, RoomState>();
   const subs = new Map<string, Set<(s: RoomState) => void>>();
+  const goneSubs = new Map<string, Set<() => void>>();
   /** participantId -> SHA-256 of the key they got at join. Only the hash is kept and saved; the browser holds the key. */
   const hashes = new Map<string, Buffer>();
   const sha = (key: string) => createHash("sha256").update(key).digest();
@@ -69,8 +74,10 @@ export function createRooms(opts: RoomsOptions = {}) {
     if (!p) throw new RoomError(400, "unknown participant");
     return p;
   }
-  function changed(room: RoomState): void {
+  /** activity=false: a server-side refresh (accounts view), not something happening in the room, so retention (#119) doesn't restart. */
+  function changed(room: RoomState, activity = true): void {
     room.version++;
+    if (activity) room.lastActivityAt = now();
     for (const fn of subs.get(room.id) ?? []) fn(room);
     saver?.schedule(room);
     opts.onChange?.(room);
@@ -85,7 +92,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       id: roomId, title: title?.trim() || "Hackathon room", hostId: null, approvalMode: "host", build: { status: "idle" },
       participants: [], transcript: [], notes: [], canvas: [], drawings: [], proposals: [],
       agents: [agent("scribe", "Scribe", "notes"), agent("sketcher", "Sketcher", "mockups"), agent("architect", "Architect", "architecture")],
-      version: 0,
+      version: 0, retentionDays: serverRetentionDays(), lastActivityAt: t,
     };
     rooms.set(roomId, room);
     saver?.schedule(room);
@@ -263,7 +270,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   function setAccounts(roomId: string, accounts: RoomState["accounts"]): void {
     const room = must(roomId);
     room.accounts = accounts;
-    changed(room);
+    changed(room, false); // index.ts refreshes every room's view at startup: that mustn't reset retention
   }
 
   /** #120: the room's usage counters and caps (server/usage.ts works them out). */
@@ -319,11 +326,45 @@ export function createRooms(opts: RoomsOptions = {}) {
     if (n) { n.exported = { ...n.exported, ...exported }; changed(room); }
   }
 
-  function subscribe(roomId: string, fn: (s: RoomState) => void): () => void {
+  /** onGone runs once if the room is deleted while subscribed (#119). */
+  function subscribe(roomId: string, fn: (s: RoomState) => void, onGone?: () => void): () => void {
     let set = subs.get(roomId);
     if (!set) subs.set(roomId, (set = new Set()));
     set.add(fn);
-    return () => { set.delete(fn); };
+    let gone = goneSubs.get(roomId);
+    if (onGone) { if (!gone) goneSubs.set(roomId, (gone = new Set())); gone.add(onGone); }
+    return () => { set.delete(fn); if (onGone) gone?.delete(onGone); };
+  }
+
+  /** #119: changes a room in place (privacy.ts), then broadcasts it. */
+  function update<T>(roomId: string, fn: (room: RoomState) => T): T {
+    const room = must(roomId);
+    const out = fn(room);
+    changed(room);
+    return out;
+  }
+
+  /** #119: writes the room to disk now and throws if the disk refuses (it stays queued for the next try), so a wipe
+   * that answered 204 can't come back after a crash. */
+  function saveNow(roomId: string): void {
+    const room = must(roomId);
+    saver?.cancel(roomId);
+    try { opts.store?.save(room, hashesOf(room)); } catch (e) { saver?.schedule(room); throw e; }
+  }
+
+  /** #119: deletes a room, its saved files and its join keys; open streams are told it is gone. */
+  function removeRoom(roomId: string): void {
+    const room = must(roomId);
+    opts.beforeRemove?.(roomId);
+    // Saved files go before memory: if the disk refuses, the room stays and the delete can be tried again.
+    saver?.cancel(roomId);
+    opts.store?.remove(roomId);
+    rooms.delete(roomId);
+    for (const p of room.participants) { issued.delete(p.id); hashes.delete(p.id); }
+    const gone = [...goneSubs.get(roomId) ?? []];
+    subs.delete(roomId);
+    goneSubs.delete(roomId);
+    for (const fn of gone) fn();
   }
 
   const ops: RoomOps = {
@@ -352,7 +393,9 @@ export function createRooms(opts: RoomsOptions = {}) {
       for (const old of room.proposals) {
         if (old.agentId === np.agentId && old.status === "pending") old.status = "superseded";
       }
-      const p: Proposal = { ...np, id: id("item"), status: "pending", votes: {}, createdAt: now() };
+      // #119: cite only lines still in the transcript (by id or text), so a wiped line can't come back on a card.
+      const said = new Set(room.transcript.flatMap((u) => [u.id, u.text]));
+      const p: Proposal = { ...np, basedOn: np.basedOn.filter((x) => said.has(x)), id: id("item"), status: "pending", votes: {}, createdAt: now() };
       room.proposals.push(p);
       sweep(room); // a revision of a drawing that changed while the agent was drawing never shows as pending
       const agent = room.agents.find((a) => a.id === np.agentId);
@@ -377,7 +420,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    setVoiceMatching,
+    update, removeRoom, saveNow, setVoiceMatching, list: () => [...rooms.values()],
     createRoom, join, claimSpeaker, keyOf, keyFor, keyMatches, setListening, dropDevice, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,

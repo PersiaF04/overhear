@@ -18,7 +18,7 @@ import { createSecretRoutes } from "./backends/secrets.ts";
 import { injectKit, MEMORY_KIT } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
-import { createVault } from "./accounts.ts";
+import { createVault, KINDS } from "./accounts.ts";
 import { createDailyCap, createUsage } from "./usage.ts";
 import { createRepoReader } from "./repo/reader.ts";
 import { proposeCurrent } from "./repo/context.ts";
@@ -28,6 +28,7 @@ import { createIssueExporter } from "./recap/issues.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 import { createJsonRoomStore } from "./persist/rooms.ts";
 import { appPages, loadAppFiles } from "./persist/apps.ts";
+import { startRetention, sweepOrphanData } from "./privacy.ts";
 import { createMemorySync } from "./memory/sync.ts";
 import { graphFromEnv } from "./memory/neo4j.ts";
 import { authFromEnv, createAuthRoutes, isAuthPath, signedIn } from "./auth/routes.ts";
@@ -42,7 +43,9 @@ const persist = process.env.OVERHEAR_PERSIST !== "0" && !process.env.NODE_TEST_C
 // Only on a server that is one team's (OVERHEAR_TEAM set): every room on it shares what it decided with the others.
 const team = process.env.OVERHEAR_TEAM;
 const memory = team ? createMemorySync({ store: graphFromEnv(process.env), team }) : undefined;
-export const rooms = createRooms({ ...persist && { store: createJsonRoomStore("data/rooms") }, onChange: memory?.onChange });
+export const rooms = createRooms({ ...persist && { store: createJsonRoomStore("data/rooms") }, onChange: memory?.onChange,
+  // #119: a deleted room (by its host, or by the retention sweep) takes its built app, saved data and team memory with it.
+  beforeRemove: (roomId) => { forget(roomId); void memory?.forget(roomId); } });
 for (const id of rooms.ids()) memory?.onChange(rooms.get(id)!);
 const saved = persist ? loadAppFiles("data/apps") : undefined;
 // Failed builds, agent errors and crashes: scrubbed JSON log lines plus GET /api/health/errors (docs/errors.md).
@@ -152,6 +155,15 @@ void githubEnabled(process.env).then((on) => { githubDefault = on; });
 // #92: "Add a repo" reads it with the room's GitHub token when connected (anonymous otherwise) and maps it.
 deps.repo = createRepoReader({ rooms, run, token: (roomId) => vault.token(roomId, "github"), onReady: proposeCurrent(rooms) });
 const routes = createRoutes(deps);
+function forget(roomId: string): void {
+  store.drop(roomId); // first: if the disk refuses, nothing else is gone and the delete can be retried
+  saved?.remove?.(roomId); // the built app's saved pages (#94), or a restart would serve it again; an in-flight publish saves nothing
+  running.get(roomId)?.abort();
+  for (const m of [apps, built, previews, running, jobs, history]) m.delete(roomId);
+  for (const kind of KINDS) vault.disconnect(roomId, kind);
+  for (const k of vault.view(roomId).appKeys) vault.removeAppKey(roomId, k.name);
+  void memory?.forget(roomId); // its notes and drawings leave the team memory too (#95)
+}
 // Optional sign-in (#94, docs/accounts-signin.md): off unless OVERHEAR_SESSION_SECRET and a provider are set.
 const auth = authFromEnv(process.env);
 const authRoutes = createAuthRoutes(auth, rooms);
@@ -186,6 +198,7 @@ export const server = createServer((req, res) => {
 
 if (import.meta.main) {
   server.on("error", (e) => { console.error("server failed to start:", e); process.exit(1); });
+  startRetention(rooms, { also: () => sweepOrphanData(store, rooms) }); // hourly: deletes rooms quiet for longer than their retentionDays (docs/privacy.md)
   server.listen(port, () => {
     // Once serving, a demo must not die on one bad request or agent turn: log it and keep going.
     process.on("uncaughtException", (e) => errors.capture("server", e));

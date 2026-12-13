@@ -88,3 +88,5 @@ export function useSpeech(roomId: string, participantId: string | null) {
 
   return { supported: !!Ctor, listening, interim, error, start, stop, send };
 }
+
+export type Speech = ReturnType<typeof useSpeech>;

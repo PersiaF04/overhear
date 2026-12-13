@@ -99,6 +99,18 @@ test("rooms reusing note ids or map ids keep their own notes and labels", async 
   assert.deepEqual(about.map((m) => `${m.from.props.text} -> ${m.to.props.label}`).sort(), ["Gateway rate limits -> Gateway", "Payments need a queue -> Payments"]);
 });
 
+test("deleting a room (#119 beforeRemove) takes its Room node, notes and edges out of the graph", async () => {
+  const store = createInMemoryGraph(), memory = createMemorySync({ store, team: "acme", delayMs: 0 });
+  const rooms = createRooms({ onChange: memory.onChange, beforeRemove: (id) => void memory.forget(id) });
+  const room = rooms.createRoom("Gone");
+  rooms.addNotes(room.id, [note("n1", "decision", "Use Go")]);
+  await tick(); await memory.idle();
+  rooms.removeRoom(room.id);
+  await memory.idle();
+  assert.deepEqual(await store.match("acme", { edge: "DECIDED_IN" }), []);
+  assert.deepEqual((await store.neighbors("acme", `room:${room.id}`, 1)).nodes, []);
+});
+
 test("forgetting a deleted room removes its Room node, notes and edges, keeping the shared repo", async () => {
   const { store, memory, rooms, settle } = setup();
   const room = rooms.createRoom("Doomed");

@@ -25,7 +25,8 @@ Sign-in is off unless the server has a session secret and at least one provider.
 
 A provider is offered only when both its id and secret are set. The redirect (callback) URL to register with each
 provider is `<PUBLIC_URL>/api/auth/github/callback` and `<PUBLIC_URL>/api/auth/google/callback`; for local work,
-also register `http://localhost:8787/api/auth/<provider>/callback` (use `localhost`, which browsers treat as secure).
+set `PUBLIC_URL=http://localhost:5173` (the Vite dev server, which proxies `/api`) and register
+`http://localhost:5173/api/auth/<provider>/callback`. Use `localhost`, which browsers treat as secure for the cookie.
 Google scopes: `openid email profile`. GitHub scope: `read:user`.
 
 ## How sign-in works

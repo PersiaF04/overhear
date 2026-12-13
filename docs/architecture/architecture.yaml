@@ -23,6 +23,9 @@ externalSystems:
   - id: github
     name: GitHub
     description: An existing repo a room brings in (#92), read over the REST API and raw files
+  - id: oauth
+    name: GitHub and Google sign-in
+    description: Optional OAuth (code + PKCE) so a person stays themselves across devices (#94)
 containers:
   - id: sharedmic
     name: Shared mic diarisation
@@ -56,6 +59,10 @@ containers:
     name: App-key proxy
     technology: Node 22 (server routes)
     description: A built app calls secrets.fetch; the server attaches the room's key and calls the API
+  - id: auth
+    name: Sign-in
+    technology: Node 22 (server/auth/*), signed cookies, data/users.json
+    description: Optional accounts; guests still join by link. Lists your rooms and gives your join key to each device
   - id: datastore
     name: One-shot app data store
     technology: JSON files on the server (server/backends/store.ts)
@@ -74,6 +81,8 @@ relations:
   - { from: replay, to: server, description: Plays the demo conversation }
   - { from: server, to: github, description: Reads a repo's tree and key files to map it, technology: HTTPS REST }
   - { from: ui, to: vault, description: Tokens once, write-only, technology: HTTPS JSON }
+  - { from: ui, to: auth, description: Sign in, my rooms, my key, technology: HTTPS JSON + cookie }
+  - { from: auth, to: oauth, description: Exchanges the code once; keeps no provider token, technology: HTTPS OAuth 2 }
   - { from: server, to: datastore, description: Reads and writes built-app data }
   - { from: appproxy, to: appapi, description: Calls with the room's key, technology: HTTPS }
 flows:

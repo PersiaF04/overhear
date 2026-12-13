@@ -27,6 +27,7 @@ import { createIssueExporter } from "./recap/issues.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 import { createJsonRoomStore } from "./persist/rooms.ts";
 import { appPages, loadAppFiles } from "./persist/apps.ts";
+import { authFromEnv, createAuthRoutes, isAuthPath } from "./auth/routes.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
@@ -139,6 +140,8 @@ void githubEnabled(process.env).then((on) => { githubDefault = on; });
 // #92: "Add a repo" reads it with the room's GitHub token when connected (anonymous otherwise) and maps it.
 deps.repo = createRepoReader({ rooms, run, token: (roomId) => vault.token(roomId, "github"), onReady: proposeCurrent(rooms) });
 const routes = createRoutes(deps);
+// Optional sign-in (#94, docs/accounts-signin.md): off unless OVERHEAR_SESSION_SECRET and a provider are set.
+const authRoutes = createAuthRoutes(authFromEnv(process.env), rooms);
 const serveUi = createStatic();
 
 /** Laptop-hosted apps: the live page and each exact version (one-shot pages get the kit as they are served). */
@@ -163,6 +166,7 @@ export const server = createServer((req, res) => {
   }
   if (app) { res.writeHead(404, { "content-type": "text/plain; charset=utf-8" }); return void res.end("This app (or version) isn't built yet."); }
   if (!req.url?.startsWith("/api/") && req.method === "GET" && serveUi(req, res)) return;
+  if (isAuthPath(req.url)) return void authRoutes(req, res);
   void routes(req, res);
 });
 

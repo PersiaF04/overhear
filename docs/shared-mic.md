@@ -4,8 +4,10 @@
 named "Speaker 1", "Speaker 2" and so on. It joins with `{ name, kind: "shared-mic-speaker" }`, so the room knows
 these participants are voices, not people with their own browser (`Participant.kind`).
 
-- **Stable speakers** (`voice/speakers.py`): ElevenLabs renumbers speakers in every chunk; a voice embedding per
-  speaker keeps "Speaker 2" the same person all session.
+- **Stable speakers** (`voice/speakers.py`): ElevenLabs renumbers speakers in every chunk; with `--batch`, a voice
+  embedding per speaker keeps "Speaker 2" the same person all session. Only while the host has voice matching on (#163,
+  [privacy](privacy.md)): with it off, no embeddings are made and each chunk's speakers are just ElevenLabs' numbers.
+  Embeddings stay in memory and are dropped when matching goes off or the program stops.
 - **Streaming** (`voice/stream_stt.py`): the mic streams to ElevenLabs realtime speech-to-text over a WebSocket
   (`scribe_v3_live`, `commit_strategy=vad`, `diarize=true`, `include_timestamps=true`). After each pause it sends a
   `diarized_transcript` with speaker ids that hold all session (and `speakers_merged` when two turn out to be one
@@ -18,7 +20,12 @@ these participants are voices, not people with their own browser (`Participant.k
 
 Someone who joined from their own browser taps a speaker chip and says "That's me":
 
-`POST /api/rooms/:id/speakers/:speakerId/claim { participantId }` with their own `x-overhear-key`.
+`POST /api/rooms/:id/speakers/:speakerId/claim { participantId, voiceConsent: true }` with their own `x-overhear-key`.
+
+- The host must have turned voice matching on (`RoomState.voiceMatching`); while it's off every claim gets 403, and
+  turning it off undoes every claim.
+- `voiceConsent: true` means the person agreed to have their voice linked to their name (#163). Without it: 400. The
+  first claim sets their `voiceConsentAt`.
 
 - The speaker gets `claimedBy: <their id>`.
 - Every transcript line the speaker said moves to them: `speakerId` and `speakerName` become theirs, `ignored`

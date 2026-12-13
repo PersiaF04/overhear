@@ -23,8 +23,9 @@ function move(room: RoomState, u: Utterance, to: Participant, voiceId: string | 
   u.ignored = silenced(room, u);
 }
 
-/** Applies a claim (or, with remove, an unclaim) to the room. Returns the speaker. */
-export function claim(room: RoomState, who: Participant, speaker: Participant, remove: boolean): Participant {
+/** Applies a claim (or, with remove, an unclaim) to the room. Returns the speaker.
+ * #163: a claim needs the host's voice matching on and the claimer's explicit voice consent (docs/privacy.md). */
+export function claim(room: RoomState, who: Participant, speaker: Participant, remove: boolean, voiceConsent = false, at = Date.now()): Participant {
   if (!isSpeaker(speaker)) throw new RoomError(400, "only a shared-mic speaker can be claimed");
   if (remove) {
     if (!speaker.claimedBy) return speaker;
@@ -34,8 +35,18 @@ export function claim(room: RoomState, who: Participant, speaker: Participant, r
     return speaker;
   }
   if (isSpeaker(who)) throw new RoomError(400, "a shared-mic speaker can't claim another");
+  if (!room.voiceMatching) throw new RoomError(403, "Voice matching is off. The host can turn it on in the room settings.");
+  if (!voiceConsent) throw new RoomError(400, "Saying \"That's me\" links your voice to your name. Agree to voice matching first.");
   if (speaker.claimedBy && speaker.claimedBy !== who.id) throw new RoomError(409, "someone else has claimed this voice");
+  who.voiceConsentAt ??= at;
   speaker.claimedBy = who.id;
   for (const u of room.transcript) if (u.speakerId === speaker.id) move(room, u, who, speaker.id);
   return speaker;
+}
+
+/** #163: the host turns voice matching on or off. Off undoes every claim, so each voice's lines go back to "Speaker N". */
+export function setMatching(room: RoomState, who: Participant, on: boolean): void {
+  if (who.id !== room.hostId) throw new RoomError(403, "only the host can change voice matching");
+  room.voiceMatching = on;
+  if (!on) for (const s of room.participants) if (isSpeaker(s) && s.claimedBy) claim(room, who, s, true);
 }

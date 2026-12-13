@@ -4,7 +4,7 @@ import { isDirective } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
 import { debouncedSaver, restored, type RoomStore } from "./persist/rooms.ts";
-import { claim, owner, silenced } from "./speakers.ts";
+import { claim, owner, setMatching, silenced } from "./speakers.ts";
 
 export const PALETTE = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
 const TRANSCRIPT_LIMIT = 300;
@@ -260,13 +260,20 @@ export function createRooms(opts: RoomsOptions = {}) {
   }
 
   /** "That's me" on a shared-mic speaker, or with remove its undo (#104, server/speakers.ts). */
-  function claimSpeaker(roomId: string, participantId: string, speakerId: string, remove = false): Participant {
+  function claimSpeaker(roomId: string, participantId: string, speakerId: string, remove = false, voiceConsent = false): Participant {
     const room = must(roomId);
     const speaker = room.participants.find((x) => x.id === speakerId);
     if (!speaker) throw new RoomError(404, "speaker not found");
-    const p = claim(room, member(room, participantId), speaker, remove);
+    const p = claim(room, member(room, participantId), speaker, remove, voiceConsent, now());
     changed(room);
     return p;
+  }
+
+  /** #163: the host's voice matching switch (server/speakers.ts). */
+  function setVoiceMatching(roomId: string, participantId: string, on: boolean): void {
+    const room = must(roomId);
+    setMatching(room, member(room, participantId), on);
+    changed(room);
   }
 
   /** #121: remembers where a note was exported, so it is never exported twice. */
@@ -334,6 +341,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   return {
     ...ops,
     createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
+    setVoiceMatching,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */

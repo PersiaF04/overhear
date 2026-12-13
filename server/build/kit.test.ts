@@ -36,3 +36,19 @@ test("MEMORY_KIT: the same db API in memory, for previews", async () => {
   assert.deepEqual(seen, [0, 1, 1, 0]);
   assert.match(injectKit("<head></head>", "", MEMORY_KIT), /^<head><script>\(\(\)=>\{const D=/);
 });
+
+test("secrets.fetch: calls the room's secret route and returns a Response-like; previews refuse plainly", async () => {
+  const sent: { url: string; init: RequestInit }[] = [];
+  const fakeFetch = async (url: string, init: RequestInit) => { sent.push({ url, init });
+    return new Response(JSON.stringify({ status: 201, headers: { "content-type": "application/json" }, body: '{"a":1}' })); };
+  const win: Record<string, any> = {};
+  new Function("window", "fetch", kitScript("/apps/R/").replace(/<\/?script>/g, ""))(win, fakeFetch);
+  const r = await win.secrets.fetch("OPENAI_API_KEY", "https://api.openai.com/v1/x", { method: "POST", headers: { "X-A": "1" }, body: { q: 1 } });
+  assert.equal(sent[0].url, "/apps/R/secret/OPENAI_API_KEY");
+  assert.deepEqual(JSON.parse(String(sent[0].init.body)), { url: "https://api.openai.com/v1/x", method: "POST", headers: { "x-a": "1" }, body: '{"q":1}' });
+  assert.equal(r.ok, true); assert.equal(r.status, 201); assert.deepEqual(await r.json(), { a: 1 });
+  const mem: Record<string, any> = {};
+  new Function("window", MEMORY_KIT.replace(/<\/?script>/g, ""))(mem);
+  await assert.rejects(mem.secrets.fetch("K", "https://x.com/"), /secrets work once the app is live/);
+  assert.match(ONESHOT_RULES, /secrets\.fetch/);
+});

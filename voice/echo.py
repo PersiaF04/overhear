@@ -27,7 +27,7 @@ def spoken_texts(state, now_ms, own_ids=(), window_ms=WINDOW_MS):
     names = {a.get("id"): a.get("name") for a in agents}
     out = [BUILD.get((state.get("build") or {}).get("status"), "")]
     for p in state.get("proposals", []):
-        if p.get("status") == "pending" and recent(p.get("createdAt")):
+        if recent(p.get("createdAt")):  # announced when pending, even if decided since
             who = names.get(p.get("agentId")) or "The helper"
             out.append(f"{who} has a {p.get('kind')} ready: {p.get('title')}. Approve it on screen.")
         if p.get("status") == "approved":  # no approval time in the state, so any approved one

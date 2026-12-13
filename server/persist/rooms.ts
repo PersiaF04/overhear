@@ -86,5 +86,7 @@ export function debouncedSaver(store: RoomStore, keyHashes: (room: RoomState) =>
     flush() { for (const roomId of [...pending.keys()]) write(roomId); },
     /** #119: forgets a pending save (the room was deleted), so it isn't written back. */
     cancel(roomId: string) { const p = pending.get(roomId); if (p) clearTimeout(p.timer); pending.delete(roomId); },
+    /** Writes this room now: used when a build goes live, so a hard kill right after can't restore it as failed. */
+    now(room: RoomState) { this.schedule(room); write(room.id); },
   };
 }

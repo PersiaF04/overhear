@@ -75,3 +75,16 @@ test("#104: POST /speakers/:id/claim needs the claimer's key; join takes kind", 
     assert.equal(rooms.get(id)!.participants.find((p) => p.id === spk.id)!.claimedBy, undefined);
   } finally { server.closeAllConnections(); server.close(); }
 });
+
+test("#104 review: muting a claimed voice still mutes its lines, past and future", () => {
+  const { rooms, room, host, ben, spk } = setup();
+  rooms.addUtterance(room.id, spk.name, "before", spk.id);
+  rooms.claimSpeaker(room.id, ben.id, spk.id);
+  rooms.addUtterance(room.id, ben.name, "typed", ben.id);
+  rooms.setMuted(room.id, host.id, spk.id, true);
+  rooms.addUtterance(room.id, spk.name, "after", spk.id);
+  assert.deepEqual(room.transcript.map((u) => [u.text, u.speakerId, u.ignored]),
+    [["before", ben.id, true], ["typed", ben.id, false], ["after", ben.id, true]]);
+  rooms.setMuted(room.id, host.id, spk.id, false);
+  assert.deepEqual(room.transcript.map((u) => u.ignored), [false, false, false]);
+});

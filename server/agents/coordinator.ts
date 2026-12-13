@@ -5,7 +5,9 @@ import type { Coordinator, RoomOps, RunModel } from "../ports.ts";
 import { AGENTS, type AgentDef, type AgentOutput, buildPrompt, parseOutput, routeDirective } from "./agents.ts";
 import { chooseOrigin, placeElements, topLeft } from "./layout.ts";
 
-export interface CoordinatorOptions { batchLines?: number; quietMs?: number; timeoutMs?: number; interruptMs?: number; drawMs?: number }
+export interface CoordinatorOptions { batchLines?: number; quietMs?: number; timeoutMs?: number; interruptMs?: number; drawMs?: number;
+  /** #95: the Architect's "decided before" lines from team memory for this room. */
+  memory?: (roomId: string) => string[] }
 
 interface Lane { gen: number; inFlight: boolean; rerun: boolean; directives: Utterance[] }
 interface RoomRun { fresh: number; timer?: ReturnType<typeof setTimeout>; lanes: Map<string, Lane> }
@@ -49,7 +51,7 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     try {
       // #93: the drawings as the agent saw them; a revision of one that changed meanwhile is rejected as overtaken.
       const seen = new Map((room.drawings ?? []).filter((d) => d.agentId === a.id).map((d) => [d.id, d.elementIds.slice()]));
-      const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id)), current, roomId);
+      const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id), a.id === "architect" ? opts.memory?.(roomId) : undefined), current, roomId);
       if (!current()) return;
       await apply(roomId, a, out, current, seen);
     } catch {

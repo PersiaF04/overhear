@@ -49,7 +49,7 @@ export function drawingSummary(d: Drawing, canvas: SkeletonElement[]): string {
   return [`Drawing ${d.id} "${d.title}" v${d.version}:`, ...els.map(line)].join("\n");
 }
 
-export function buildPrompt(agent: AgentDef, room: RoomState, directives: Utterance[], origin = { x: 0, y: 0 }): string {
+export function buildPrompt(agent: AgentDef, room: RoomState, directives: Utterance[], origin = { x: 0, y: 0 }, memory: string[] = []): string {
   const lines = room.transcript.filter((u) => !u.directive && !u.ignored).slice(-40);
   const pending = room.proposals.find((p) => p.agentId === agent.id && p.status === "pending");
   return [
@@ -58,6 +58,7 @@ export function buildPrompt(agent: AgentDef, room: RoomState, directives: Uttera
     "Notes:", ...(room.notes.length ? room.notes.slice(-30).map((n) => `- (${n.kind}) ${n.text}`) : ["none"]),
     `Canvas: ${canvasSummary(room.canvas)}`,
     ...repoContext(room.repo), // #92: draw against the team's real system
+    ...memory, // #95: what the team decided before about these parts
     ...(agent.output === "drawing" ? yourDrawings(agent, room) : []),
     pending ? `Your pending proposal: ${pending.title}${pending.revises ? ` (revises ${pending.revises})` : ""} (replace it only with something better)` : "",
     agent.output === "drawing" ? `Origin: x=${origin.x}, y=${origin.y}` : "",

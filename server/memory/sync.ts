@@ -1,0 +1,102 @@
+// #95: write-through from rooms into team memory, and the Architect's "decided before" block (docs/team-memory.md).
+// Only note text, drawing titles and the repo map go in: never transcript lines, names or emails.
+import type { RoomState } from "../../src/shared/contract.ts";
+import type { GraphEdge, GraphNode, GraphStore, NodeKind } from "./ports.ts";
+
+const KINDS: Partial<Record<string, NodeKind>> = { decision: "Decision", todo: "Todo", idea: "Idea" };
+const CONTEXT_CHARS = 1500;
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/** Does the text name this label as a whole word (case ignored)? Labels under 3 letters are too vague to count. */
+export const names = (text: string, label: string) => label.length >= 3 && new RegExp(`(^|\\W)${esc(label)}($|\\W)`, "i").test(text);
+
+/** The room's whole part of the graph, rebuilt from RoomState. */
+export function roomGraph(team: string, room: RoomState): { nodes: GraphNode[]; edges: GraphEdge[] } {
+  const rid = `room:${room.id}`, at = room.transcript[0]?.at ?? room.notes[0]?.at ?? 0;
+  const nodes: GraphNode[] = [{ team, id: `team:${team}`, kind: "Team", props: {} }, { team, id: rid, kind: "Room", props: { title: room.title, at } }];
+  const edges: GraphEdge[] = [{ team, from: `team:${team}`, to: rid, kind: "OWNS" }];
+  const parts: { id: string; label: string }[] = [];
+  const repo = room.repo?.status === "ready" ? room.repo : undefined;
+  if (repo) {
+    const id = `repo:${repo.fullName}`;
+    nodes.push({ team, id, kind: "Repo", props: { fullName: repo.fullName, repo: repo.fullName } });
+    edges.push({ team, from: `team:${team}`, to: id, kind: "OWNS" }, { team, from: rid, to: id, kind: "MENTIONS" });
+    parts.push({ id, label: repo.fullName.split("/")[1] });
+    for (const c of repo.map?.nodes ?? []) {
+      const cid = `component:${repo.fullName}:${c.id}`;
+      nodes.push({ team, id: cid, kind: "Component", props: { label: c.label, kind: c.kind, repo: repo.fullName, ...c.path && { path: c.path } } });
+      edges.push({ team, from: id, to: cid, kind: "OWNS" });
+      parts.push({ id: cid, label: c.label });
+    }
+  }
+  for (const p of room.participants) if (p.userId) {
+    nodes.push({ team, id: `person:${p.userId}`, kind: "Person", props: {} });
+    edges.push({ team, from: `person:${p.userId}`, to: rid, kind: "MENTIONS" });
+  }
+  for (const n of room.notes) {
+    const kind = KINDS[n.kind]; if (!kind) continue;
+    const id = `note:${n.id}`;
+    nodes.push({ team, id, kind, props: { text: n.text, at: n.at, room: room.id, roomTitle: room.title } });
+    edges.push({ team, from: id, to: rid, kind: "DECIDED_IN" });
+    for (const p of parts) if (names(n.text, p.label)) edges.push({ team, from: id, to: p.id, kind: "ABOUT" });
+  }
+  for (const d of room.drawings ?? []) {
+    const id = `drawing:${room.id}:${d.id}`;
+    nodes.push({ team, id, kind: "Drawing", props: { title: d.title, version: d.version, at: d.updatedAt, room: room.id } });
+    edges.push({ team, from: id, to: rid, kind: "DECIDED_IN" });
+  }
+  return { nodes, edges };
+}
+
+/** What changes the graph; anything else (a transcript line, a vote) is skipped. */
+const signature = (r: RoomState) => JSON.stringify([r.title, r.notes.map((n) => [n.id, n.kind, n.text]), (r.drawings ?? []).map((d) => [d.id, d.title, d.version]),
+  r.repo?.status === "ready" ? [r.repo.fullName, r.repo.map] : null, r.participants.map((p) => p.userId ?? "")]);
+
+export function createMemorySync(opts: { store: GraphStore; team: string; delayMs?: number; log?: (e: unknown) => void }) {
+  const { store, team, delayMs = 2000, log = (e: unknown) => console.warn("team memory:", e) } = opts;
+  const timers = new Map<string, ReturnType<typeof setTimeout>>(), seen = new Map<string, string>();
+  const contexts = new Map<string, string[]>();
+  let chain: Promise<void> = Promise.resolve();
+  /** One write at a time, so a room's rewrite and its deletion never interleave. */
+  const queue = (job: () => Promise<void>) => (chain = chain.then(job).catch(log));
+
+  async function write(room: RoomState): Promise<void> {
+    const g = roomGraph(team, room);
+    await store.removeRoom(team, room.id);
+    await store.upsertNodes(g.nodes);
+    await store.upsertEdges(g.edges);
+    contexts.set(room.id, await decidedBefore(room));
+  }
+  /** Decisions from the team's other rooms about this room's repo and its parts, newest first, within ~1,500 chars. */
+  async function decidedBefore(room: RoomState): Promise<string[]> {
+    if (room.repo?.status !== "ready") return [];
+    const hits = await store.match(team, { from: { kind: "Decision" }, edge: "ABOUT", to: { where: { repo: room.repo.fullName } } }, 100);
+    const out = ["What the team decided before about these parts (from earlier rooms):"], done = new Set<string>();
+    for (const m of hits) {
+      if (m.from.props.room === room.id || done.has(m.from.id)) continue;
+      const line = `- ${m.from.props.text} (about ${m.to.props.label ?? m.to.props.fullName}; "${m.from.props.roomTitle}", ${new Date(Number(m.from.props.at)).toISOString().slice(0, 10)})`;
+      if (out.join("\n").length + line.length > CONTEXT_CHARS) break;
+      out.push(line); done.add(m.from.id);
+    }
+    return out.length > 1 ? out : [];
+  }
+
+  return {
+    /** Every room change: rewrites the room's graph after a quiet moment, if anything graph-worthy changed. */
+    onChange(room: RoomState): void {
+      clearTimeout(timers.get(room.id));
+      timers.set(room.id, setTimeout(() => {
+        timers.delete(room.id);
+        const sig = signature(room);
+        if (seen.get(room.id) !== sig) { seen.set(room.id, sig); void queue(() => write(room)); }
+      }, delayMs).unref());
+    },
+    /** #119: the room is being deleted: its Room node, notes, drawings and their edges go too. */
+    forget(roomId: string): Promise<void> {
+      clearTimeout(timers.get(roomId)); timers.delete(roomId); seen.delete(roomId); contexts.delete(roomId);
+      return queue(() => store.removeRoom(team, roomId));
+    },
+    /** The Architect's block for this room (empty until its repo is ready and the team decided something about it). */
+    context: (roomId: string): string[] => contexts.get(roomId) ?? [],
+    idle: () => chain, // resolves once queued writes are done (tests, shutdown)
+  };
+}

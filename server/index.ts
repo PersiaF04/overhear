@@ -73,8 +73,8 @@ const deploy: typeof deployPage = (roomId, html) =>
   deployPage(roomId, oneshot(roomId) && onVercel(roomId) ? injectKit(html, kitBase(roomId)) : html);
 // Laptop-hosted apps: every version keeps its own link, /apps/:room/v/:n/ (Vercel deploys already have one each).
 const versionUrl = (roomId: string, n: number, url: string) => onVercel(roomId) ? url : `${kitBase(roomId)}v/${n}/`;
-const build = createBuilder({ rooms, run, built, previews, running, jobs, history, deploy, versionUrl });
-const steer = createSteer({ rooms, run, deploy, build, built, jobs, history, previews, versionUrl });
+const build = createBuilder({ rooms, run, built, previews, running, jobs, history, deploy, versionUrl, atomic: saved?.atomic });
+const steer = createSteer({ rooms, run, deploy, build, built, jobs, history, previews, versionUrl, atomic: saved?.atomic });
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
 const steerByVoice = (inner: Coordinator): Coordinator => ({
   nudge: (roomId) => inner.nudge(roomId),

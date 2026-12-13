@@ -1,6 +1,9 @@
 // Built apps survive a restart (#94): /apps/:room/ and every /apps/:room/v/:n/ link keep working.
-// data/apps/<room>/live.html (what /apps/:room/ serves), built.html (the latest code), v<n>.html (each version) and index.json.
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+// data/apps/<room>/<hash>.html holds each page by its content (never overwritten with anything else), and index.json says
+// which page is live (what /apps/:room/ serves), which is the latest code, and the versions in order. Writing index.json is
+// the one commit point, so a room's live page, code and history on disk always change together or not at all (#135).
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { injectKit } from "../build/kit.ts";
 
@@ -8,43 +11,27 @@ export interface AppFiles {
   apps: Map<string, string>;
   built: Map<string, string>;
   history: Map<string, string[]>;
+  /** Runs `fn` with the room's saves held back, then saves the room once; if either fails, every map is put back. */
+  atomic?: Atomic;
 }
+export type Atomic = <T>(roomId: string, fn: () => Promise<T>) => Promise<T>;
 
 const safe = (roomId: string) => roomId.replace(/[^A-Za-z0-9_-]/g, "");
-const atomic = (file: string, text: string) => { writeFileSync(`${file}.tmp`, text); renameSync(`${file}.tmp`, file); };
+const atomicWrite = (file: string, text: string) => { writeFileSync(`${file}.tmp`, text); renameSync(`${file}.tmp`, file); };
+const pageName = (html: string) => `${createHash("sha256").update(html).digest("hex").slice(0, 20)}.html`;
 
-/** A map that writes each value to disk before it takes it (the builder only ever replaces values, never mutates them).
- * A failed write throws and keeps the old value, so the build or change fails visibly instead of going live unsaved. */
-function writeThrough<V>(initial: [string, V][], write: (roomId: string, v: V) => void, remove: (roomId: string) => void): Map<string, V> {
-  const m = new Map(initial);
-  const set = m.set.bind(m), del = m.delete.bind(m);
-  m.set = (roomId, v) => {
-    try { write(roomId, v); } catch (e) { throw new Error(`couldn't save the app (${(e as Error).message})`); }
-    return set(roomId, v);
-  };
-  m.delete = (roomId) => { remove(roomId); return del(roomId); };
-  return m;
-}
-
-/** Publishes one version all-or-nothing (#135): history and code are saved first and the page goes live last.
- * If any step throws, the steps before it are put back, so the live page, code and history all stay at the previous version. */
-export async function publish(roomId: string, html: string, { built, history, deploy, keep = true }: {
-  built?: Map<string, string>; history: Map<string, string[]>; deploy: (roomId: string, html: string) => Promise<string>; keep?: boolean;
+/** Publishes one version all-or-nothing (#135): the page goes online first, then the version and code are kept.
+ * With saved apps, `atomic` writes all three to disk in one step after that, so a failure anywhere leaves
+ * the live page, code and history at the previous version, in memory and on disk. */
+export function publish(roomId: string, html: string, { built, history, deploy, keep = true, atomic = (_id, fn) => fn() }: {
+  built?: Map<string, string>; history: Map<string, string[]>; deploy: (roomId: string, html: string) => Promise<string>; keep?: boolean; atomic?: Atomic;
 }): Promise<string> {
-  const oldPages = history.get(roomId), oldCode = built?.get(roomId);
-  const undo: (() => unknown)[] = [];
-  try {
-    history.set(roomId, [...(keep ? oldPages ?? [] : []), html]);
-    undo.push(() => oldPages ? history.set(roomId, oldPages) : history.delete(roomId));
-    if (built) {
-      built.set(roomId, html);
-      undo.push(() => oldCode !== undefined ? built.set(roomId, oldCode) : built.delete(roomId));
-    }
-    return await deploy(roomId, html);
-  } catch (e) {
-    for (const u of undo.reverse()) { try { u(); } catch { /* the original error is the one to report */ } }
-    throw e;
-  }
+  return atomic(roomId, async () => {
+    const url = await deploy(roomId, html);
+    history.set(roomId, [...(keep ? history.get(roomId) ?? [] : []), html]);
+    built?.set(roomId, html);
+    return url;
+  });
 }
 
 /** What /apps/:room/ and /apps/:room/v/:n/ serve. Laptop-hosted pages are kept without the one-shot kit,
@@ -59,30 +46,53 @@ export function appPages(a: Pick<AppFiles, "apps" | "history">, oneshot: (roomId
 
 /** Loads every saved app from `dir` and returns maps that keep it up to date. */
 export function loadAppFiles(dir: string, log: (line: string) => void = console.warn): AppFiles {
-  const room = (roomId: string) => { const d = join(dir, safe(roomId)); mkdirSync(d, { recursive: true }); return d; };
-  const read = (d: string, name: string) => existsSync(join(d, name)) ? readFileSync(join(d, name), "utf8") : undefined;
-  const apps: [string, string][] = [], built: [string, string][] = [], history: [string, string[]][] = [];
+  const apps = new Map<string, string>(), built = new Map<string, string>(), history = new Map<string, string[]>();
   let names: string[] = [];
   try { names = readdirSync(dir); } catch { /* nothing saved yet */ }
   for (const roomId of names) {
     const d = join(dir, roomId);
     try {
-      const live = read(d, "live.html"), code = read(d, "built.html");
-      if (live !== undefined) apps.push([roomId, live]);
-      if (code !== undefined) built.push([roomId, code]);
-      const { versions = 0 } = JSON.parse(read(d, "index.json") ?? "{}") as { versions?: number };
-      const pages = Array.from({ length: versions }, (_, i) => read(d, `v${i + 1}.html`));
-      if (pages.length) history.push([roomId, pages.map((p) => p ?? "")]);
+      const idx = JSON.parse(readFileSync(join(d, "index.json"), "utf8")) as { live?: string; built?: string; pages?: string[] };
+      const page = (name: string) => {
+        if (!/^[0-9a-f]+\.html$/.test(name)) throw new Error(`bad page name ${name}`);
+        return readFileSync(join(d, name), "utf8");
+      };
+      if (idx.live) apps.set(roomId, page(idx.live));
+      if (idx.built) built.set(roomId, page(idx.built));
+      if (idx.pages?.length) history.set(roomId, idx.pages.map(page));
     } catch (e) { log(`apps: skipped ${roomId} (${(e as Error).message})`); }
   }
-  return {
-    apps: writeThrough(apps, (id, html) => atomic(join(room(id), "live.html"), html), (id) => rmSync(join(room(id), "live.html"), { force: true })),
-    built: writeThrough(built, (id, html) => atomic(join(room(id), "built.html"), html), (id) => rmSync(join(room(id), "built.html"), { force: true })),
-    // Version files first, then index.json, so the index never points at a file that isn't there.
-    history: writeThrough(history, (id, pages) => {
-      const d = room(id);
-      pages.forEach((html, i) => atomic(join(d, `v${i + 1}.html`), html));
-      atomic(join(d, "index.json"), JSON.stringify({ versions: pages.length }));
-    }, (id) => atomic(join(room(id), "index.json"), JSON.stringify({ versions: 0 }))),
+  type Room = { live?: string; code?: string; pages?: string[] };
+  const now = (id: string): Room => ({ live: apps.get(id), code: built.get(id), pages: history.get(id) });
+  /** Writes the room's pages (each under its own content hash), then index.json: the one commit point. */
+  const save = (roomId: string, r: Room) => {
+    const d = join(dir, safe(roomId)); mkdirSync(d, { recursive: true });
+    const put = (html: string) => { const f = pageName(html); if (!existsSync(join(d, f))) atomicWrite(join(d, f), html); return f; };
+    atomicWrite(join(d, "index.json"), JSON.stringify({ live: r.live === undefined ? undefined : put(r.live),
+      built: r.code === undefined ? undefined : put(r.code), pages: (r.pages ?? []).map(put) }));
   };
+  const saveOrThrow = (roomId: string, r: Room) => { try { save(roomId, r); } catch (e) { throw new Error(`couldn't save the app (${(e as Error).message})`); } };
+  const held = new Set<string>();
+  const raws: { set: (id: string, v: never) => unknown; delete: (id: string) => boolean }[] = [];
+  // The maps only take a value once it's saved; a failed save throws and keeps the old value, so nothing goes live unsaved.
+  const through = <V>(m: Map<string, V>, field: keyof Room) => {
+    const set = m.set.bind(m), del = m.delete.bind(m);
+    raws.push({ set, delete: del });
+    m.set = (id, v) => { if (!held.has(id)) saveOrThrow(id, { ...now(id), [field]: v }); return set(id, v); };
+    m.delete = (id) => { if (!held.has(id) && m.has(id)) saveOrThrow(id, { ...now(id), [field]: undefined }); return del(id); };
+  };
+  through(apps, "live"); through(built, "code"); through(history, "pages");
+  const atomic: Atomic = async (roomId, fn) => {
+    const before = now(roomId);
+    held.add(roomId);
+    try {
+      const out = await fn();
+      saveOrThrow(roomId, now(roomId));
+      return out;
+    } catch (e) {
+      [before.live, before.code, before.pages].forEach((v, i) => v === undefined ? raws[i].delete(roomId) : raws[i].set(roomId, v as never));
+      throw e;
+    } finally { held.delete(roomId); }
+  };
+  return { apps, built, history, atomic };
 }

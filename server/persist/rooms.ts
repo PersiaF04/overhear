@@ -16,6 +16,12 @@ export interface RoomStore {
 }
 
 const safe = (roomId: string) => roomId.replace(/[^A-Za-z0-9_-]/g, "");
+const HASH = /^[0-9a-f]{64}$/;
+/** Only well-formed entries: anything else (null, an array, a number) counts as no key, so that person joins again. */
+function validHashes(v: unknown): KeyHashes {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === "string" && HASH.test(e[1])));
+}
 
 /** data/rooms/<id>.json; each write goes to a temp file first, then a rename, so a crash never leaves half a room. */
 export function createJsonRoomStore(dir: string, log: (line: string) => void = console.warn): RoomStore {
@@ -31,7 +37,8 @@ export function createJsonRoomStore(dir: string, log: (line: string) => void = c
           const room = JSON.parse(readFileSync(join(dir, n), "utf8")) as RoomState;
           if (typeof room?.id !== "string" || !Array.isArray(room.participants)) throw new Error("not a room");
           let keyHashes: KeyHashes = {};
-          try { keyHashes = JSON.parse(readFileSync(file(room.id, "keys.json"), "utf8")); } catch { /* nobody can prove who they are: they join again */ }
+          try { keyHashes = validHashes(JSON.parse(readFileSync(file(room.id, "keys.json"), "utf8"))); }
+          catch (e) { log(`rooms: ${room.id} has no usable keys file, so everyone joins again (${(e as Error).message})`); }
           out.push({ room, keyHashes });
         } catch (e) { log(`rooms: skipped ${n} (${(e as Error).message})`); }
       }
@@ -61,20 +68,20 @@ export function restored(room: RoomState, now: number): RoomState {
 /** Coalesces saves: one write per room per `delay` ms, however many changes. flush() writes everything pending now (on shutdown). */
 export function debouncedSaver(store: RoomStore, keyHashes: (room: RoomState) => KeyHashes, delay = 500, log: (line: string) => void = console.warn) {
   const pending = new Map<string, { room: RoomState; timer: ReturnType<typeof setTimeout> }>();
+  const arm = (roomId: string, ms: number) => { const t = setTimeout(() => write(roomId), ms); t.unref?.(); return t; };
+  // A failed write stays pending: it is retried (10x slower, so a full disk doesn't flood the log) and by flush().
   const write = (roomId: string) => {
     const p = pending.get(roomId);
     if (!p) return;
     clearTimeout(p.timer);
-    pending.delete(roomId);
-    try { store.save(p.room, keyHashes(p.room)); } catch (e) { log(`rooms: couldn't save ${roomId} (${(e as Error).message})`); }
+    try { store.save(p.room, keyHashes(p.room)); pending.delete(roomId); }
+    catch (e) { log(`rooms: couldn't save ${roomId}, will retry (${(e as Error).message})`); p.timer = arm(roomId, delay * 10); }
   };
   return {
     schedule(room: RoomState) {
       const p = pending.get(room.id);
       if (p) { p.room = room; return; }
-      const timer = setTimeout(() => write(room.id), delay);
-      timer.unref?.();
-      pending.set(room.id, { room, timer });
+      pending.set(room.id, { room, timer: arm(room.id, delay) });
     },
     flush() { for (const roomId of [...pending.keys()]) write(roomId); },
   };

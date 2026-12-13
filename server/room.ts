@@ -51,7 +51,9 @@ export function createRooms(opts: RoomsOptions = {}) {
   const saver = opts.store && debouncedSaver(opts.store, hashesOf, opts.saveDelayMs);
   for (const { room: r, keyHashes } of opts.store?.loadAll() ?? []) {
     rooms.set(r.id, restored(r, now()));
-    for (const [pid, hex] of Object.entries(keyHashes)) if (/^[0-9a-f]{64}$/.test(hex)) hashes.set(pid, Buffer.from(hex, "hex"));
+    for (const [pid, hex] of Object.entries(keyHashes)) hashes.set(pid, Buffer.from(hex, "hex"));
+    // A host whose key can't be checked any more could never act again: the next to join becomes host, as in a new room.
+    if (r.hostId && !hashes.has(r.hostId)) r.hostId = null;
   }
 
   function must(roomId: string): RoomState {

@@ -27,6 +27,16 @@ test("fallbackMap: services from manifests, folders as modules or screens, data 
   assert.deepEqual(entryPointsOf(["src/main.jsx", "src/deep/a/b/index.js"]), ["src/main.jsx"]);
 });
 
+test("fallbackMap: drivers in any manifest style; stores alone get no edges", () => {
+  const only = (path: string, text: string) => fallbackMap({ ...repo, tree: [path], files: [{ path, text }] });
+  assert.ok(only("Gemfile", "gem 'pg'").nodes.some((n) => n.label === "Postgres"));
+  assert.ok(only("composer.json", '{"predis/predis":"2"}').nodes.some((n) => n.label === "Redis"));
+  assert.ok(only("requirements.txt", "aiosqlite==0.20").nodes.some((n) => n.label === "SQLite"));
+  const compose = only("compose.yaml", "services:\n  db:\n    image: postgres\n  cache:\n    image: redis");
+  assert.deepEqual(compose.nodes.filter((n) => n.kind === "datastore").map((n) => n.label), ["Postgres", "Redis"]);
+  assert.deepEqual(compose.edges, []);
+});
+
 test("parseMap keeps valid nodes and edges, drops unknown kinds and dangling edges; null when unusable", () => {
   const raw = "```json\n" + JSON.stringify({ summary: "A shop.", nodes: [
     { id: "api", kind: "service", label: "API", path: "server" }, { id: "db", kind: "datastore", label: "Postgres" },

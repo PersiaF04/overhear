@@ -6,8 +6,7 @@ An embedder is anything with embed(pcm: bytes, sample_rate: int) -> list[float];
 import math
 import os
 
-THRESHOLD = float(os.environ.get("OVERHEAR_SPEAKER_THRESHOLD", "0.75"))
-MIN_SECONDS = 1.0  # shorter turns give noisy embeddings: they join the nearest voice but never start or move one
+MIN_SECONDS = 1.0  # shorter turns give noisy embeddings: they join the nearest free voice and never move one
 MAX_WEIGHT = 10  # running mean over at most the last ~10 turns, so a voice can drift with the room
 
 
@@ -31,8 +30,11 @@ def speaker_audio(words, pcm, rate):
 class SpeakerBank:
     """Known voices for this session: 'voice_N' -> running mean embedding."""
 
-    def __init__(self, embedder, threshold=THRESHOLD):
-        self.embedder, self.threshold = embedder, threshold
+    def __init__(self, embedder, threshold=None):
+        # Read at construction, after main() has loaded voice/.env.
+        env = os.environ.get("OVERHEAR_SPEAKER_THRESHOLD", "0.75")
+        self.threshold = float(env) if threshold is None else threshold
+        self.embedder = embedder
         self.voices = {}  # voice id -> [vector, weight]
 
     def _add(self, vec):
@@ -46,7 +48,7 @@ class SpeakerBank:
         self.voices[vid] = [[m + (x - m) / n for m, x in zip(mean, vec)], n]
 
     def match(self, words, pcm, rate):
-        """{chunk speaker_id: stable voice id}. Each known voice takes at most one chunk speaker, best match first."""
+        """{chunk speaker_id: stable voice id}. Each voice takes one chunk speaker at most: long turns first."""
         clips = speaker_audio(words, pcm, rate)
         vecs = {}
         for s, c in clips.items():
@@ -55,21 +57,23 @@ class SpeakerBank:
             except Exception as e:  # noqa: BLE001 - a clip the model can't take keeps its chunk number
                 print(f"could not embed {s}: {e}")
         long = {s for s, c in clips.items() if len(c) >= MIN_SECONDS * rate * 2}
-        pairs = sorted(((cosine(v, known[0]), s, vid) for s, v in vecs.items() for vid, known in self.voices.items()),
-                       reverse=True)
+        pairs = sorted(((s in long, cosine(v, known[0]), s, vid) for s, v in vecs.items()
+                        for vid, known in self.voices.items()), reverse=True)
         out = {}
-        for sim, s, vid in pairs:
+        for _, sim, s, vid in pairs:
             if sim >= self.threshold and s not in out and vid not in out.values():
                 out[s] = vid
                 if s in long:
                     self._update(vid, vecs[s])
-        for s in sorted(vecs):
+        known = list(self.voices)
+        for s in sorted(vecs, key=lambda s: (s not in long, s)):
             if s in out:
                 continue
-            if s in long or not self.voices:
+            free = [vid for vid in known if vid not in out.values()]
+            if s in long or not free:  # ElevenLabs split them within the chunk: never merge two chunk speakers
                 out[s] = self._add(vecs[s])
-            else:  # a short "yeah" goes to the nearest voice rather than starting a new person
-                out[s] = max(self.voices, key=lambda vid: cosine(vecs[s], self.voices[vid][0]))
+            else:  # a short "yeah" goes to the nearest free voice rather than starting a new person
+                out[s] = max(free, key=lambda vid: cosine(vecs[s], self.voices[vid][0]))
         return out
 
 

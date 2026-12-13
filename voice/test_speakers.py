@@ -58,6 +58,13 @@ class SpeakerBankTest(unittest.TestCase):
         stable_lines(*chunk([("speaker_0", ALICE, "Hello there.", 2)]), bank, RATE)
         self.assertEqual(stable_lines(*chunk([("speaker_3", BOB, "Yeah.", 0.5)]), bank, RATE), [("voice_1", "Yeah.")])
 
+    def test_long_turn_claims_its_voice_before_a_short_one_and_chunk_speakers_never_merge(self):
+        bank = SpeakerBank(FakeEmbedder(), threshold=0.75)
+        stable_lines(*chunk([("speaker_0", ALICE, "Hello there.", 2)]), bank, RATE)
+        lines = stable_lines(*chunk([("speaker_0", ALICE, "Mm.", 0.5), ("speaker_1", ALICE, "As I said.", 2)]),
+                             bank, RATE)
+        self.assertEqual(lines, [("voice_2", "Mm."), ("voice_1", "As I said.")])
+
     def test_without_a_bank_chunk_numbers_pass_through(self):
         self.assertEqual(stable_lines(*chunk([("speaker_1", ALICE, "Hi.", 1)]), None, RATE), [("speaker_1", "Hi.")])
 

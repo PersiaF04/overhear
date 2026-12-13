@@ -73,6 +73,20 @@ test("the Architect hears what earlier rooms decided about the repo's parts, cap
   assert.match(memory.context(before.id).join("\n"), /Payments in this room/);
 });
 
+test("a failed write is retried on the room's next change, even if nothing graph-worthy changed", async () => {
+  const store = createInMemoryGraph(), up = store.upsertNodes, logged: unknown[] = [];
+  let down = true; store.upsertNodes = (n) => down ? Promise.reject(new Error("neo4j down")) : up(n);
+  const memory = createMemorySync({ store, team: "acme", delayMs: 0, log: (e) => logged.push(e) });
+  const rooms = createRooms({ onChange: memory.onChange });
+  const room = rooms.createRoom("R");
+  rooms.addNotes(room.id, [note("n1", "decision", "Use Go")]);
+  await tick(); await memory.idle();
+  down = false; rooms.addUtterance(room.id, "x", "anything");
+  await tick(); await memory.idle();
+  assert.equal(logged.length, 1);
+  assert.equal((await store.match("acme", { edge: "DECIDED_IN" })).length, 1);
+});
+
 test("rooms reusing note ids or map ids keep their own notes and labels", async () => {
   const { store, rooms, settle } = setup();
   const a = rooms.createRoom("A"), b = rooms.createRoom("B");

@@ -93,7 +93,8 @@ export function createMemorySync(opts: { store: GraphStore; team: string; delayM
       timers.set(room.id, setTimeout(() => {
         timers.delete(room.id);
         const sig = signature(room);
-        if (seen.get(room.id) !== sig) { seen.set(room.id, sig); void queue(() => write(room)); }
+        // A failed write forgets its signature, so the room's next change writes it all again.
+        if (seen.get(room.id) !== sig) { seen.set(room.id, sig); void queue(() => write(room).catch((e) => { seen.delete(room.id); throw e; })); }
       }, delayMs).unref());
     },
     /** #119: the room is being deleted: its Room node, notes, drawings and their edges go too. */

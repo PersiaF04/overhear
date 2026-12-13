@@ -76,6 +76,11 @@ class Room:
             self.names[speaker_id] = name
         return self.ids[speaker_id]
 
+    def alias(self, old, new):
+        """ElevenLabs merged speaker old into new: if only old has joined, new keeps its participant (claims, mutes)."""
+        if old in self.ids and new not in self.ids:
+            self.ids[new], self.names[new] = self.ids[old], self.names[old]
+
     def recent_speech(self):
         """What the room may have said out loud lately (echo guard, #104); [] if the room can't be read."""
         try:
@@ -112,16 +117,21 @@ def transcribe(pcm, key):
         return json.loads(r.read()).get("words", [])
 
 
-def stream(connect, key, room, bank, read, wait=3.0):
-    """Realtime path (#104): sends the mic as it comes (read() -> PCM bytes) and posts each finished segment's lines."""
+def stream(connect, key, room, read, wait=3.0):
+    """Realtime path (#104): sends the mic as it comes (read() -> PCM bytes) and posts each finished segment's lines.
+    Realtime speaker ids already hold for the whole session, so the voice bank (batch only) isn't used: it would hand
+    a short reply from a new voice to someone already in the room."""
     seg, lock = Segments(RATE), threading.Lock()
     with connect(realtime_url(RATE), additional_headers={"xi-api-key": key}) as ws:
         def receive():
             for raw in ws:  # ends when the socket closes
+                msg = json.loads(raw)
                 with lock:
-                    got = seg.handle(json.loads(raw))
+                    got = seg.handle(msg)
+                if msg.get("message_type") == "speakers_merged":
+                    room.alias(msg.get("from_speaker_id"), seg.speaker(msg.get("to_speaker_id")))
                 if got and got[0]:
-                    room.post_lines(stable_lines(got[0], got[1], bank))
+                    room.post_lines(group_lines(got[0]))
 
         t = threading.Thread(target=receive, daemon=True)
         t.start()
@@ -153,7 +163,6 @@ def main():
     import sounddevice as sd
 
     room = Room(args.server, args.room)
-    bank = load_bank()
     if not args.batch:
         try:
             from websockets.sync.client import connect
@@ -162,9 +171,10 @@ def main():
         else:
             print(f"Listening on the default mic for room {args.room} (realtime). Ctrl+C to stop.")
             with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
-                stream(connect, key, room, bank, lambda: mic.read(RATE // 4)[0].tobytes())
+                stream(connect, key, room, lambda: mic.read(RATE // 4)[0].tobytes())
             print("Stopped.")
             return
+    bank = load_bank()
     frames = int(RATE * args.chunk)
     chunks = queue.Queue()
 
@@ -183,9 +193,9 @@ def main():
     buf = []
     print(f"Listening on the default mic for room {args.room}. Ctrl+C to stop.")
     try:
-        with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as stream:
+        with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
             while True:
-                buf.append(stream.read(RATE // 2)[0])
+                buf.append(mic.read(RATE // 2)[0])
                 if sum(len(b) for b in buf) >= frames:
                     if chunks.qsize() < 3:  # bounded: if ElevenLabs falls behind, drop rather than lag forever
                         chunks.put(np.concatenate(buf))

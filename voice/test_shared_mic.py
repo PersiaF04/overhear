@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -72,8 +73,11 @@ class RoomTest(unittest.TestCase):
 class FakeSocket:
     """Stands in for the ElevenLabs realtime WebSocket: replays canned messages, records what was sent."""
 
-    def __init__(self, messages):
+    def __init__(self, messages, stay_open=True):
         self.messages, self.sent, self.url, self.headers = messages, [], None, None
+        self.closed = threading.Event()
+        if not stay_open:
+            self.closed.set()
 
     def connect(self, url, additional_headers):
         self.url, self.headers = url, additional_headers
@@ -86,10 +90,13 @@ class FakeSocket:
         return False
 
     def __iter__(self):
-        return iter(json.dumps(m) for m in self.messages)
+        yield from (json.dumps(m) for m in self.messages)
+        self.closed.wait(2)  # like a live socket: open until the final commit
 
     def send(self, data):
         self.sent.append(json.loads(data))
+        if self.sent[-1]["commit"]:
+            self.closed.set()
 
 
 class StreamTest(unittest.TestCase):
@@ -113,11 +120,20 @@ class StreamTest(unittest.TestCase):
                 raise KeyboardInterrupt
             return chunk
 
-        stream(ws.connect, "secret", FakeRoom(), read, wait=2)
+        self.assertTrue(stream(ws.connect, "secret", FakeRoom(), read, wait=2))
         self.assertEqual(ws.headers, {"xi-api-key": "secret"})
-        self.assertIn("scribe_v2_realtime", ws.url)
+        self.assertIn("scribe_v3_live", ws.url)
         self.assertEqual([m["commit"] for m in ws.sent], [False, False, True])
         self.assertEqual(posted, [("alias", "speaker_1", "speaker_0"), [("speaker_0", "Hi")]])
+
+    def test_closed_socket_returns_false_for_the_batch_fallback(self):
+        ws = FakeSocket([{"message_type": "invalid_request", "error": "bad model"}], stay_open=False)
+
+        def read():
+            time.sleep(0.05)
+            return b"\x00\x00"
+
+        self.assertFalse(stream(ws.connect, "k", None, read, wait=1))
 
     def test_main_does_not_shadow_stream(self):  # Devin Review #146: a local named stream broke the realtime call
         self.assertNotIn("stream", shared_mic.main.__code__.co_varnames)

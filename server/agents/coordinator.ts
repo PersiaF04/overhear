@@ -28,11 +28,11 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
   }
 
   /** One call, plus one retry on an unusable reply unless a directive has made this run stale. */
-  async function ask(a: AgentDef, prompt: string, current: () => boolean): Promise<AgentOutput | null> {
-    const first = parseOutput(a, await run({ system: a.system, prompt, timeoutMs }));
+  async function ask(a: AgentDef, prompt: string, current: () => boolean, roomId?: string): Promise<AgentOutput | null> {
+    const first = parseOutput(a, await run({ system: a.system, prompt, timeoutMs, roomId }));
     if (first || !current()) return first;
     const retry = `${prompt}\n\nYour last reply was not valid JSON of the required shape. Reply with the JSON object only.`;
-    return parseOutput(a, await run({ system: a.system, prompt: retry, timeoutMs }));
+    return parseOutput(a, await run({ system: a.system, prompt: retry, timeoutMs, roomId }));
   }
 
   // RunModel has no cancel, so an interrupted call is left to finish (bounded by timeoutMs) and ignored.
@@ -47,7 +47,7 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     const n = Math.min(40, room.transcript.filter((u) => !u.directive && !u.ignored).length);
     set(roomId, a, "thinking", `Reading the last ${n} lines`);
     try {
-      const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id)), current);
+      const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id)), current, roomId);
       if (!current()) return;
       await apply(roomId, a, out, current);
     } catch {

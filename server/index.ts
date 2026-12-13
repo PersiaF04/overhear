@@ -29,7 +29,7 @@ import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from
 import { createJsonRoomStore } from "./persist/rooms.ts";
 import { appPages, loadAppFiles } from "./persist/apps.ts";
 import { createMemorySync } from "./memory/sync.ts";
-import { createInMemoryGraph } from "./memory/inMemory.ts";
+import { graphFromEnv } from "./memory/neo4j.ts";
 import { authFromEnv, createAuthRoutes, isAuthPath, signedIn } from "./auth/routes.ts";
 
 const port = Number(process.env.PORT ?? 8787);
@@ -39,7 +39,7 @@ const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_C
 // Rooms and built apps survive a restart (#94): data/rooms and data/apps. OVERHEAR_PERSIST=0 keeps everything in memory (as tests do).
 const persist = process.env.OVERHEAR_PERSIST !== "0" && !process.env.NODE_TEST_CONTEXT;
 // Team memory (#95, docs/team-memory.md): rooms write their notes, drawings and repo map through to the team's graph.
-const memory = createMemorySync({ store: createInMemoryGraph(), team: process.env.OVERHEAR_TEAM || "default" });
+const memory = createMemorySync({ store: graphFromEnv(process.env), team: process.env.OVERHEAR_TEAM || "default" });
 export const rooms = createRooms({ ...persist && { store: createJsonRoomStore("data/rooms") }, onChange: memory.onChange });
 for (const id of rooms.ids()) memory.onChange(rooms.get(id)!);
 const saved = persist ? loadAppFiles("data/apps") : undefined;

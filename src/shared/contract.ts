@@ -20,6 +20,8 @@ export interface Participant {
   /** #119: when they accepted "This room turns what you say into text and notes" (docs/privacy.md).
    * Absent = not yet: they can see the room but can't start listening or post lines (403). */
   consentedAt?: number;
+  /** #163: when they agreed to have their voice matched ("That's me"), separate from consentedAt. Set by their first claim. */
+  voiceConsentAt?: number;
   /** #94: set when they joined while signed in (User.id). Absent = a guest, who is just as welcome. */
   userId?: string;
 }
@@ -348,6 +350,9 @@ export interface RoomState {
   retentionDays?: number;
   /** #119: last time anything happened in the room; the retention clock counts from here. */
   lastActivityAt?: number;
+  /** #163: the host lets the shared mic match voices and people claim them ("That's me"). Absent or false = off (the default):
+   * the shared mic only separates speakers, keeps no voice embeddings, and claims are refused (docs/privacy.md). */
+  voiceMatching?: boolean;
   /** Increments on every change. */
   version: number;
 }
@@ -400,13 +405,17 @@ export const API = {
    * One GitHub issue per todo (all todos when todoIds is absent), with the room's GitHub connection; a todo already
    * exported is not created again. 400 "Connect GitHub in Accounts first" without one; 502 { error } if GitHub refuses. */
   exportGithubIssues: (roomId: string) => `/api/rooms/${roomId}/export/github-issues`,
-  /** POST { participantId } -> 200 Participant (the speaker, with claimedBy): "That's me" on a shared-mic speaker (#104).
-   * Its past lines and every later one become the claimer's. 400 if either side is the wrong kind; 409 if someone else
-   * has claimed it. POST { participantId, remove: true } -> 204 (the claimer or the host) gives the lines back. */
+  /** POST { participantId, voiceConsent: true } -> 200 Participant (the speaker, with claimedBy): "That's me" on a shared-mic speaker (#104).
+   * Its past lines and every later one become the claimer's. 400 if either side is the wrong kind, or without voiceConsent: true
+   * (#163, plain-words error; the first claim sets the claimer's voiceConsentAt); 403 while RoomState.voiceMatching is off;
+   * 409 if someone else has claimed it. POST { participantId, remove: true } -> 204 (the claimer or the host) gives the lines back. */
   claimSpeaker: (roomId: string, speakerId: string) => `/api/rooms/${roomId}/speakers/${speakerId}/claim`,
   /** #119 POST { participantId } -> 204: this person accepts that the room turns speech into text. Needed before
    * listening or utterances (403 "accept ... first" without it). Anyone in the room, for themselves only. */
   consent: (roomId: string) => `/api/rooms/${roomId}/consent`,
+  /** #163 POST { participantId, on: boolean } -> 204 (host only): turns voice matching (RoomState.voiceMatching) on or off.
+   * Turning it off also undoes every claim, so each voice's lines go back to "Speaker N". */
+  voiceMatching: (roomId: string) => `/api/rooms/${roomId}/voice-matching`,
   /** #119 POST { participantId, retentionDays } -> 204 (host only). Whole days, 1..the server's limit; 400 otherwise. */
   privacy: (roomId: string) => `/api/rooms/${roomId}/privacy`,
   /** #119 POST { participantId, what: "transcript" | "room" } -> 204 (host only).

@@ -43,10 +43,13 @@ class Room:
         self.base = f"{server.rstrip('/')}/api/rooms/{room}"
         self.names = {}  # speaker_id -> "Speaker N"
         self.ids = {}  # speaker_id -> participant id
+        self.keys = {}  # participant id -> join key, sent with each of their lines (#54)
 
     def _post(self, path, body):
-        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="POST",
-                                     headers={"content-type": "application/json"})
+        headers = {"content-type": "application/json"}
+        if self.keys.get(body.get("participantId")):
+            headers["x-overhear-key"] = self.keys[body["participantId"]]
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="POST", headers=headers)
         with urllib.request.urlopen(req, timeout=15) as r:
             raw = r.read()
             return json.loads(raw) if raw else None
@@ -54,7 +57,9 @@ class Room:
     def participant(self, speaker_id):
         if speaker_id not in self.ids:
             name = speaker_name(speaker_id, self.names)
-            self.ids[speaker_id] = self._post("/join", {"name": name})["id"]
+            joined = self._post("/join", {"name": name})
+            self.ids[speaker_id] = joined["id"]
+            self.keys[joined["id"]] = joined.get("key")
             self.names[speaker_id] = name
         return self.ids[speaker_id]
 

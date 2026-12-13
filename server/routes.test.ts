@@ -224,6 +224,9 @@ test("#54: acting as someone needs their join key; the public id alone is refuse
       { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify({ participantId: host.id, approvalMode: "everyone" }) });
     assert.equal((await spoof({})).status, 403);
     assert.equal((await spoof({ "x-overhear-key": "wrong" })).status, 403);
+    const padded = await fetch(`${base}/api/rooms/${roomId}/settings`, { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ participantId: ` ${host.id} `, approvalMode: "everyone" }) });
+    assert.equal(padded.status, 403);
     assert.equal((await spoof({ "x-overhear-key": host.key })).status, 204);
   } finally { stop(); }
 });

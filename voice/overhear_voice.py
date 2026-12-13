@@ -238,8 +238,6 @@ def main():
     ap.add_argument("--server", default="http://localhost:8787")
     ap.add_argument("--host-id", default=os.environ.get("OVERHEAR_HOST_ID"),
                     help="host's participant id (localStorage in the host's browser) so the voice can vote and build as host")
-    ap.add_argument("--host-key", default=os.environ.get("OVERHEAR_HOST_KEY"),
-                    help="the host's join key from the same localStorage entry; required with --host-id")
     ap.add_argument("--agent", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--task", help=argparse.SUPPRESS)
     ap.add_argument("--result", help=argparse.SUPPRESS)
@@ -255,7 +253,8 @@ def main():
     except ImportError:
         import service_stub as service
         print("NOTE: voice/service.py not found, using the typed stub. Call tools with /tool name {json}.")
-    room = Overhear(a.server, a.room, host_id=a.host_id, host_key=a.host_key)
+    # The host's join key comes only from the environment (voice/.env), never argv, so other processes can't read it.
+    room = Overhear(a.server, a.room, host_id=a.host_id, host_key=os.environ.get("OVERHEAR_HOST_KEY"))
     room.join()
     print(f"Joined room {a.room} as {room.name}.")
     convo_ref = {}

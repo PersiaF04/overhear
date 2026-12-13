@@ -30,11 +30,14 @@ class GroupLinesTest(unittest.TestCase):
 
 class FakeServer(BaseHTTPRequestHandler):
     calls = []
+    keys = []
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         FakeServer.calls.append((self.path, body))
-        out = {"id": f"p{len(FakeServer.calls)}", "name": body.get("name")} if self.path.endswith("/join") else {}
+        FakeServer.keys.append(self.headers.get("x-overhear-key"))
+        n = len(FakeServer.calls)
+        out = {"id": f"p{n}", "key": f"k{n}", "name": body.get("name")} if self.path.endswith("/join") else {}
         data = json.dumps(out).encode()
         self.send_response(200)
         self.send_header("content-length", str(len(data)))
@@ -62,6 +65,7 @@ class RoomTest(unittest.TestCase):
             ("/api/rooms/ABCDE/utterances", {"participantId": "p3", "text": "two"}),
             ("/api/rooms/ABCDE/utterances", {"participantId": "p1", "text": "three"}),
         ])
+        self.assertEqual(FakeServer.keys, [None, "k1", None, "k3", "k1"])
 
 
 if __name__ == "__main__":

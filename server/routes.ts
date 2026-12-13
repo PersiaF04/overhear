@@ -131,8 +131,9 @@ export function createRoutes(deps: RouteDeps) {
   /** Reads the body; a participantId that is in the room must come with that person's key (#54). */
   async function readAs(req: IncomingMessage, roomId: string): Promise<Record<string, unknown>> {
     const b = await readJson(req);
-    const pid = b.participantId;
-    if (typeof pid === "string" && rooms.get(roomId)?.participants.some((p) => p.id === pid)) {
+    // Same normalisation as str(), so " hostId " can't skip the check and still match later.
+    const pid = typeof b.participantId === "string" ? b.participantId.trim() : undefined;
+    if (pid && rooms.get(roomId)?.participants.some((p) => p.id === pid)) {
       const key = req.headers["x-overhear-key"];
       if (!rooms.keyMatches(pid, typeof key === "string" ? key : undefined)) throw new RoomError(403, "this browser isn't signed in as that person; join the room again");
     }

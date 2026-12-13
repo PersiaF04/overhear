@@ -21,10 +21,18 @@ export function buildRecap(room: RoomState, now: () => number = Date.now): Recap
   };
 }
 
-const line = (n: Note) => `- ${n.priority && n.priority !== "normal" ? `**${n.priority}** ` : ""}${n.text}${n.by ? ` (${n.by})` : ""}`;
+/** Room text is literal: "Support List<T>" must not turn into HTML or emphasis. */
+export const esc = (t: string) => t.replace(/[\\`*_[\]<>&#|]/g, (c) => c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : `\\${c}`);
+const line = (n: Note) => `- ${n.priority && n.priority !== "normal" ? `**${n.priority}** ` : ""}${esc(n.text)}${n.by ? ` (${esc(n.by)})` : ""}`;
+
+/** Laptop-hosted apps have /apps/... paths; make them full links so a pasted recap still works. */
+export function withOrigin(r: Recap, origin: string): Recap {
+  const abs = (u: string) => u.startsWith("/") ? origin.replace(/\/$/, "") + u : u;
+  return r.app ? { ...r, app: { url: abs(r.app.url), versions: r.app.versions.map((v) => ({ ...v, url: abs(v.url) })) } } : r;
+}
 
 export function toMarkdown(r: Recap): string {
-  const out = [`# ${r.title}`, "", `${r.date} · ${r.people.join(", ") || "no one joined"}`, ""];
+  const out = [`# ${esc(r.title)}`, "", `${r.date} · ${r.people.map(esc).join(", ") || "no one joined"}`, ""];
   if (r.summary) out.push(r.summary, "");
   const section = (title: string, rows: string[]) => { if (rows.length) out.push(`## ${title}`, "", ...rows, ""); };
   section("Decisions", r.decisions.map(line));
@@ -32,28 +40,31 @@ export function toMarkdown(r: Recap): string {
   section("Open questions", r.questions.map(line));
   section("Ideas", r.ideas.map(line));
   section("Flags", r.flags.map(line));
-  section("Drawings", r.drawings.map((d) => `- ${d.title} (v${d.version})`));
-  if (r.app) section("Built app", [`- Live: ${r.app.url}`, ...r.app.versions.map((v) => `- v${v.n}: ${v.url}${v.change ? ` (${v.change})` : ""}`)]);
+  section("Drawings", r.drawings.map((d) => `- ${esc(d.title)} (v${d.version})`));
+  if (r.app) section("Built app", [`- Live: ${r.app.url}`, ...r.app.versions.map((v) => `- v${v.n}: ${v.url}${v.change ? ` (${esc(v.change)})` : ""}`)]);
   return out.join("\n");
 }
 
 const SYSTEM = "You summarise a team meeting for someone who missed it. Reply with two to four plain sentences: " +
   "what was decided, what happens next and what is still open. No headings, no lists, no preamble.";
 
-/** Recaps with a summary cached per room version; the recap still comes back (without one) if the model fails. */
+/** Recaps with a summary cached per room version; the recap still comes back (without one) if the model fails.
+ * At most one summary runs per room: while it runs, newer versions reuse it, so edits can't queue model calls. */
 export function createRecapper(get: (roomId: string) => RoomState | undefined, run?: RunModel, now: () => number = Date.now) {
-  const cache = new Map<string, { version: number; summary?: Promise<string | undefined> }>();
+  const cache = new Map<string, { version: number; running: boolean; summary?: Promise<string | undefined> }>();
   return async (roomId: string): Promise<Recap | undefined> => {
     const room = get(roomId);
     if (!room) return undefined;
     const recap = buildRecap(room, now);
     let hit = cache.get(roomId);
-    if (!hit || hit.version !== room.version) {
+    if (!hit || (hit.version !== room.version && !hit.running)) {
       const prompt = toMarkdown(recap) + "\n\n## Transcript (last lines)\n" +
         room.transcript.filter((u) => !u.ignored).slice(-80).map((u) => `${u.speakerName}: ${u.text}`).join("\n");
       const summary = run?.({ system: SYSTEM, prompt, timeoutMs: 60_000, roomId })
         .then((t) => t.trim().slice(0, 1200) || undefined, () => undefined);
-      cache.set(roomId, (hit = { version: room.version, summary }));
+      const next = { version: room.version, running: !!summary, summary };
+      void summary?.finally(() => { next.running = false; });
+      cache.set(roomId, (hit = next));
     }
     const summary = await hit.summary;
     return summary ? { ...recap, summary } : recap;

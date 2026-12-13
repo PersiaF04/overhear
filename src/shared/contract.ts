@@ -214,6 +214,32 @@ export interface Drawing {
   updatedAt: number;
 }
 
+/** #92: a map of an existing repo as nodes and edges (docs/existing-repo.md). */
+export interface RepoMap {
+  nodes: { id: string; kind: "service" | "module" | "datastore" | "external" | "screen"; label: string; path?: string }[];
+  edges: { from: string; to: string; label?: string }[];
+  /** Main languages, most used first, e.g. ["TypeScript", "Python"]. */
+  languages: string[];
+  /** Files where the code starts, e.g. ["server/index.ts", "src/main.tsx"]. */
+  entryPoints: string[];
+}
+
+/** #92: the existing repo brought into the room. Never holds a token or file contents. */
+export interface RoomRepo {
+  /** As pasted, e.g. "https://github.com/PersiaF04/overhear". */
+  url: string;
+  /** "owner/name". */
+  fullName: string;
+  branch: string;
+  status: "reading" | "ready" | "failed";
+  /** Plain words, e.g. "This repo is private: connect GitHub in Accounts first". */
+  error?: string;
+  /** Two or three plain sentences on what the code is and how it is built. */
+  summary?: string;
+  map?: RepoMap;
+  at: number;
+}
+
 export interface RoomState {
   id: string;
   title: string;
@@ -231,6 +257,8 @@ export interface RoomState {
   build: BuildState;
   /** Absent on servers older than #52. */
   accounts?: AccountsState;
+  /** #92: the existing repo this room works on, if the host added one. */
+  repo?: RoomRepo;
   /** Increments on every change. */
   version: number;
 }
@@ -268,6 +296,9 @@ export const API = {
   /** POST { participantId, name, host, header?, value } -> 200 AppKey (host only; header defaults to "bearer").
    * POST { participantId, name, remove: true } -> 204. Built apps call it via window.secrets (docs/accounts.md). */
   appKeys: (roomId: string) => `/api/rooms/${roomId}/appkeys`,
+  /** POST { participantId, url } -> 202 (host only): read a GitHub repo and map it; RoomState.repo shows progress.
+   * 400 { error } for a URL that isn't a GitHub repo. POST { participantId, remove: true } -> 204 clears it. */
+  repo: (roomId: string) => `/api/rooms/${roomId}/repo`,
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,
 } as const;

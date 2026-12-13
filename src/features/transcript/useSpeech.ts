@@ -70,10 +70,9 @@ export function useSpeech(roomId: string, participantId: string | null) {
     try { r.start(); setListening(true); report(true); } catch (e) { setError((e as Error).message); stop(); }
   }, [participantId, send, report, stop]);
 
-  // Unmounting a live mic (e.g. leaving Talk on a phone) tells the server this device stopped (#189 review).
-  const reportRef = useRef(report);
-  reportRef.current = report;
-  useEffect(() => () => { want.current = false; if (rec.current) reportRef.current(false); rec.current?.stop(); }, []);
+  // Unmounting doesn't report a stop: on a phone, opening Approve unmounts this, and the person must still count as
+  // present to vote (#200 review). Their device clears on Stop or when the room stream closes.
+  useEffect(() => () => { want.current = false; rec.current?.stop(); }, []);
 
   // While the helper speaks (spoken mode), and for a moment after, drop what the mic hears: it is the helper's own voice.
   useEffect(() => {

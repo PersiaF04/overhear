@@ -32,7 +32,7 @@ test("routes: create, join, 400 on bad input, 404 on unknown room, 403 for non-h
     const u = await (await post(`/api/rooms/${roomId}/utterances`, { participantId: host.id, text: "hey helper go" })).json();
     assert.equal(u.directive, true);
     assert.equal((await post(`/api/rooms/${roomId}/replay`, { script: "demo" })).status, 501);
-    assert.equal((await post(`/api/rooms/${roomId}/nudge`, { participantId: host.id })).status, 202);
+    assert.equal((await post(`/api/rooms/${roomId}/nudge`, { participantId: host.id })).status, 503);
     const state = await (await fetch(`${base}/api/rooms/${roomId}`)).json();
     assert.equal(state.approvalMode, "everyone");
   } finally { stop(); }
@@ -203,4 +203,19 @@ test("POST /notes/:id edits and removes notes, validating kind and priority", as
     assert.equal((await post({ participantId: me.id, remove: true })).status, 204);
     assert.equal((await post({ participantId: me.id, text: "y" })).status, 404);
   } finally { srv.close(); }
+});
+
+test("#23: nudge says 409 while a replay plays, 202 otherwise", async () => {
+  const { rooms, post, stop } = await start();
+  try {
+    let replaying = true; const nudged: string[] = [];
+    rooms.setCoordinator({ onUtterance: () => {}, nudge: (r) => { if (replaying) return false; nudged.push(r); } });
+    const { roomId } = await (await post("/api/rooms", {})).json();
+    const res = await post(`/api/rooms/${roomId}/nudge`, {});
+    assert.equal(res.status, 409);
+    assert.match((await res.json()).error, /replay/);
+    replaying = false;
+    assert.equal((await post(`/api/rooms/${roomId}/nudge`, {})).status, 202);
+    assert.deepEqual(nudged, [roomId]);
+  } finally { stop(); }
 });

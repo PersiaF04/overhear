@@ -84,7 +84,10 @@ export function createRoutes(deps: RouteDeps) {
       send(res, 204);
     },
     nudge: (id, _b, res) => {
-      rooms.getCoordinator()?.nudge(id);
+      // Say when the nudge goes nowhere, so the Demo menu can tell the user (#23).
+      const agents = rooms.getCoordinator();
+      if (!agents) throw new RoomError(503, "the agents are off on this server");
+      if (agents.nudge(id) === false) throw new RoomError(409, "a replay is playing; the agents wait until it ends");
       send(res, 202);
     },
     replay: async (id, b, res) => {

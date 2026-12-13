@@ -52,12 +52,17 @@ class Researcher:
             if len(self.queue) >= MAX_QUEUE:
                 self.room.say(f"Research queue is full, skipping: {task}")
                 continue
-            self.queue.append(task)
+            self.queue.append((task, u["id"]))
+
+    def drop_muted(self, state):
+        """Forget queued tasks whose line has since been ignored (the speaker was muted after asking)."""
+        ignored = {u["id"] for u in state.get("transcript", []) if u.get("ignored")}
+        self.queue = deque(t for t in self.queue if t[1] not in ignored)
 
     def run_next(self):
         if not self.queue:
             return False
-        task = self.queue.popleft()
+        task, _ = self.queue.popleft()
         self.room.say(f"On it: {task}")
         report = self.runner(task + "." + HOW)
         for line in report_lines(report):
@@ -142,6 +147,7 @@ def main():
         r = room.call("GET", "")
         if r["ok"]:
             bot.new_tasks(r["data"])
+            bot.drop_muted(r["data"])
         if not bot.run_next():
             time.sleep(2)
 

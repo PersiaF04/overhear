@@ -16,7 +16,10 @@ function Line({ text }: { text: string }) {
       {linkify(text).map((p, i) => "url" in p ? (
         <a key={i} href={p.url} target="_blank" rel="noopener noreferrer" title={p.url}
           className="my-0.5 inline-flex max-w-full items-center gap-1.5 rounded-md border border-line bg-ground px-2 py-0.5 align-middle text-sm hover:border-air">
-          <img src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(p.host)}&sz=32`} alt="" width={14} height={14} />
+          {/* A local link icon: fetching favicons from a third party would tell it which sites the team looks at (#44). */}
+          <svg aria-hidden width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" className="shrink-0 text-muted">
+            <circle cx="8" cy="8" r="6.5" /><path d="M1.5 8h13M8 1.5c2 2 2.8 4.2 2.8 6.5S10 12.5 8 14.5M8 1.5C6 3.5 5.2 5.7 5.2 8S6 12.5 8 14.5" />
+          </svg>
           <span className="font-semibold text-ink">{p.host}</span>
           {p.path !== "/" && <span className="truncate text-muted">{p.path.length > 28 ? p.path.slice(0, 27) + "…" : p.path}</span>}
         </a>

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { clientErrorsRoute, createErrorLog, errorsRoute, scrub } from "./errors.ts";
+import { clientAddress, clientErrorsRoute, createErrorLog, errorsRoute, scrub } from "./errors.ts";
 
 const SAID = "we should build a lunch voting board";
 const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
@@ -80,4 +80,18 @@ test("each source keeps its own last N, and back-to-back repeats are counted, no
   for (let i = 0; i < 5; i++) log.capture("server", `bad request ${i}`);
   log.capture("server", "bad request 4");
   assert.deepEqual(log.list().map((e) => [e.message, e.count]), [["bad request 4", 2], ["bad request 3", undefined], ["build broke", undefined]]);
+});
+
+test("repeats with a different crash location are kept apart", () => {
+  const log = createErrorLog({ log: () => {} });
+  const at = (where: string) => Object.assign(new Error("same"), { stack: `Error: same\n    at ${where} (a.js:1:1)` });
+  log.capture("server", at("one")); log.capture("server", at("two")); log.capture("server", at("two"));
+  assert.deepEqual(log.list().map((e) => [e.stack?.[0], e.count]), [["at two (a.js:1:1)", 2], ["at one (a.js:1:1)", undefined]]);
+});
+
+test("behind a local tunnel the forwarded address counts; direct callers can't fake it", () => {
+  const req = (remoteAddress: string, headers: Record<string, string> = {}) => ({ socket: { remoteAddress }, headers }) as never;
+  assert.equal(clientAddress(req("127.0.0.1", { "cf-connecting-ip": "203.0.113.5" })), "203.0.113.5");
+  assert.equal(clientAddress(req("::1", { "x-forwarded-for": "198.51.100.7, 10.0.0.1" })), "198.51.100.7");
+  assert.equal(clientAddress(req("203.0.113.9", { "x-forwarded-for": "1.2.3.4" })), "203.0.113.9");
 });

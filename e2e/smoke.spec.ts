@@ -4,6 +4,13 @@ import { expect, test, type Page } from "@playwright/test";
 const base = () => process.env.E2E_BASE_URL!;
 const LINE = "A board where the team votes on lunch spots";
 
+/** Clicks "Agree and join" once it appears, then waits until the consent screen has gone. */
+async function agree(page: Page) {
+  const button = page.getByRole("button", { name: "Agree and join" });
+  await button.click();
+  await expect(button).toBeHidden();
+}
+
 /** Phones show one panel at a time: switch to the tab that holds the build controls. */
 async function showBuild(page: Page) {
   const tab = page.getByRole("navigation", { name: "Panels" }).getByRole("button", { name: /^Approve/ });
@@ -20,10 +27,9 @@ test("host builds an app from a typed line; a guest joins and sees the transcrip
   // Headless Chromium may or may not offer speech: the typing box is either open already or behind "Type instead".
   const typeBox = page.getByPlaceholder("Type a line, press Enter");
   const typeInstead = page.getByRole("button", { name: "Type instead" });
-  // New joiners get the #119 consent step first; older servers without the route skip it on Agree.
-  const agree = page.getByRole("button", { name: "Agree and join" });
-  await expect(typeBox.or(typeInstead).or(agree).first()).toBeVisible();
-  if (await agree.isVisible()) await agree.click();
+  // Every new joiner gets the #119 consent step. Wait for it explicitly: until the room's first snapshot names
+  // this participant, the room (and "Type instead") renders briefly and is then replaced by the consent screen.
+  await agree(page);
   await expect(typeBox.or(typeInstead).first()).toBeVisible();
   if (await typeInstead.isVisible()) await typeInstead.click();
   await typeBox.fill(LINE);
@@ -45,9 +51,7 @@ test("host builds an app from a typed line; a guest joins and sees the transcrip
     await guest.goto(`${base()}/r/${roomId}`);
     await guest.getByPlaceholder("Your name").fill("Guest");
     await guest.getByRole("button", { name: "Join" }).click();
-    const guestAgree = guest.getByRole("button", { name: "Agree and join" });
-    await expect(guestAgree.or(guest.getByText(LINE)).first()).toBeVisible();
-    if (await guestAgree.isVisible()) await guestAgree.click();
+    await agree(guest);
     await expect(guest.getByText(LINE)).toBeVisible();
   } finally {
     await guestCtx.close();

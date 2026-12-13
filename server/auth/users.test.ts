@@ -44,3 +44,15 @@ test("odd input: blank names, non-https avatars and a corrupt file are handled",
   assert.match(lines[0], /couldn't read/);
   assert.equal(readFileSync(`${file}.broken`, "utf8"), "{not json");
 });
+
+test("valid JSON of the wrong shape, or odd rows, is kept aside before the next save", (t) => {
+  const file = tmp(t);
+  const good = createUsers(file).upsert({ provider: "github", subject: "1", name: "Ana" });
+  const odd = JSON.stringify({ users: [JSON.parse(readFileSync(file, "utf8")).users[0], { id: 5 }] });
+  for (const text of ['{"users":{}}', "null", odd]) {
+    writeFileSync(file, text);
+    const users = createUsers(file, { log: () => {} });
+    assert.equal(readFileSync(`${file}.broken`, "utf8"), text);
+    assert.equal(users.get(good.id)?.name, text === odd ? "Ana" : undefined);
+  }
+});

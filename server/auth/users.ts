@@ -1,6 +1,6 @@
 // Signed-in people (#94, docs/accounts-signin.md): data/users.json. Never holds provider tokens: only who someone is.
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { AuthProvider, User } from "../../src/shared/contract.ts";
 
@@ -25,8 +25,11 @@ export function createUsers(file: string, opts: { now?: () => number; log?: (lin
   const now = opts.now ?? Date.now, log = opts.log ?? console.warn;
   const byId = new Map<string, Stored>();
   try {
-    const data = JSON.parse(readFileSync(file, "utf8")) as { users?: unknown };
-    for (const u of Array.isArray(data.users) ? data.users : []) if (isStored(u)) byId.set(u.id, u);
+    const data = JSON.parse(readFileSync(file, "utf8")) as { users?: unknown } | null;
+    if (!Array.isArray(data?.users)) throw new Error("no users list");
+    for (const u of data.users) if (isStored(u)) byId.set(u.id, u);
+    // Some rows didn't look like users: keep the whole original aside before a save drops them (Devin Review, #172).
+    if (byId.size !== data.users.length) { log(`users: skipped ${data.users.length - byId.size} odd entries; the original is in ${file}.broken`); copyFileSync(file, `${file}.broken`); }
   } catch (e) {
     // Kept aside, not overwritten by the next save, so a person can repair it by hand.
     if ((e as NodeJS.ErrnoException).code !== "ENOENT") { log(`users: couldn't read ${file}, moved it to ${file}.broken (${(e as Error).message})`); renameSync(file, `${file}.broken`); }

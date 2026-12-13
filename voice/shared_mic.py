@@ -3,7 +3,8 @@
 Run: voice/.venv/Scripts/python voice/shared_mic.py --room ABCDE [--server http://localhost:8787]
 Streams the mic to ElevenLabs realtime speech-to-text (stream_stt.py): each line arrives after a short pause.
 --batch: the old path, ~12 s chunks to POST /v1/speech-to-text with diarize=true. Either way speakers.py matches
-each segment's voices to the session's known voices (#104) when its model is installed.
+each segment's voices to the session's known voices (#104) when its model is installed and the host has turned voice
+matching on (#163); otherwise speakers are only separated, as ElevenLabs numbers them, and no voice embeddings are kept.
 """
 import argparse
 import json
@@ -42,6 +43,26 @@ def stable_lines(words, pcm, bank, rate=RATE):
     """group_lines with chunk speaker numbers replaced by the session's stable voice ids (as-is without a bank)."""
     ids = bank.match(words, pcm, rate) if bank else {}
     return [(ids.get(s, s), text) for s, text in group_lines(words)]
+
+
+class Matching:
+    """#163: the voice bank, only while the room's host has voice matching on. Embeddings stay in memory: they are
+    dropped as soon as matching goes off and when the session ends, and never written to disk."""
+
+    def __init__(self, load=load_bank):
+        self.load, self.bank, self.loaded = load, None, False
+
+    def bank_for(self, on):
+        if not on:
+            self.drop()
+            return None
+        if not self.loaded:  # the model loads the first time it's needed, never while matching is off
+            self.bank, self.loaded = self.load(), True
+        return self.bank
+
+    def drop(self):
+        if self.bank:
+            self.bank.forget()
 
 
 def speaker_name(speaker_id, mapping):
@@ -87,14 +108,22 @@ class Room:
         if old in self.ids and new not in self.ids:
             self.ids[new], self.names[new] = self.ids[old], self.names[old]
 
-    def recent_speech(self):
-        """What the room may have said out loud lately (echo guard, #104); [] if the room can't be read."""
+    def state(self):
+        """The room's RoomState, or None if it can't be read."""
         try:
             with urllib.request.urlopen(self.base, timeout=10) as r:
-                state = json.loads(r.read())
+                return json.loads(r.read())
         except (urllib.error.URLError, OSError, ValueError):
-            return []
-        return spoken_texts(state, time.time() * 1000, set(self.ids.values()))
+            return None
+
+    def matching(self):
+        """#163: True only while the host has voice matching on; off (the default) when the room can't be read."""
+        return bool((self.state() or {}).get("voiceMatching"))
+
+    def recent_speech(self):
+        """What the room may have said out loud lately (echo guard, #104); [] if the room can't be read."""
+        state = self.state()
+        return spoken_texts(state, time.time() * 1000, set(self.ids.values())) if state else []
 
     def post_lines(self, lines):
         spoken = self.recent_speech() if lines else []
@@ -195,7 +224,7 @@ def main():
                 print("Stopped.")
                 return
             print("Realtime is unavailable; using ~12 s chunks.")
-    bank = load_bank()
+    matching = Matching()
     frames = int(RATE * args.chunk)
     chunks = queue.Queue()
 
@@ -205,7 +234,8 @@ def main():
                 continue
             try:
                 pcm = audio.tobytes()
-                room.post_lines(stable_lines(transcribe(pcm, key), pcm, bank))
+                words = transcribe(pcm, key)
+                room.post_lines(stable_lines(words, pcm, matching.bank_for(room.matching())))
             except (urllib.error.URLError, OSError, ValueError) as e:
                 print(f"transcription failed: {e}")
 
@@ -229,6 +259,7 @@ def main():
         chunks.put(np.concatenate(buf))
     chunks.put(None)
     t.join()
+    matching.drop()  # #163: the session is over: no voice embeddings outlive it
     print("Stopped.")
 
 if __name__ == "__main__":

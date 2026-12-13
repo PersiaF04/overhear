@@ -54,8 +54,11 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
         const id = input.roomId;
         if (!id || !get(id)) return run(input);
         check(id, "runs");
-        bump(id, { runs: 1, inputChars: input.system.length + input.prompt.length });
-        const out = await run(input);
+        const chars = input.system.length + input.prompt.length;
+        bump(id, { runs: 1, inputChars: chars });
+        let out: string;
+        // A run refused before it reached the model (the server's daily cap) doesn't count against the room.
+        try { out = await run(input); } catch (e) { if ((e as { unrun?: boolean })?.unrun) bump(id, { runs: -1, inputChars: -chars }); throw e; }
         bump(id, { outputChars: out.length });
         return out;
       };
@@ -114,15 +117,23 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
 export type Usage = ReturnType<typeof createUsage>;
 
 /** OVERHEAR_MAX_RUNS_PER_DAY (docs/hosting.md): model calls per UTC day on the server's own key, across all rooms.
- * Unset means no daily cap. Rooms on their own Anthropic key don't count. In memory: a restart starts the day again. */
+ * Unset or empty: no daily cap. 0: no runs on the server's key at all. Anything else that isn't a whole number
+ * stops the server at start, so a typo never turns the cap off. Rooms on their own key don't count. Resets on restart. */
 export function createDailyCap(env: Record<string, string | undefined> = process.env, now = () => Date.now()) {
-  const max = whole(env.OVERHEAR_MAX_RUNS_PER_DAY, Infinity);
+  const raw = env.OVERHEAR_MAX_RUNS_PER_DAY?.trim();
+  const max = raw ? Number(raw) : Infinity;
+  if (raw && !(Number.isInteger(max) && max >= 0)) throw new Error(`OVERHEAR_MAX_RUNS_PER_DAY must be a whole number of 0 or more, not "${raw}"`);
   let day = "", used = 0;
-  /** Counts one run, or returns the plain-words 429 once today's runs are used up. */
-  return function take(): RoomError | undefined {
-    const today = new Date(now()).toISOString().slice(0, 10);
-    if (today !== day) { day = today; used = 0; }
-    if (used >= max) return new RoomError(429, `This server has used its ${max} AI runs for today. The host can connect their own Anthropic key in Accounts to keep going.`);
-    used++;
+  return {
+    /** At admission: the plain-words 429 if today's runs are used up, before anything is counted against a room. */
+    check(): RoomError | undefined {
+      const today = new Date(now()).toISOString().slice(0, 10);
+      if (today !== day) { day = today; used = 0; }
+      if (used < max) return undefined;
+      // unrun: nothing reached the model, so usage.wrap gives the room its run back.
+      return Object.assign(new RoomError(429, `This server has used its ${max} AI runs for today. The host can connect their own Anthropic key in Accounts to keep going.`), { unrun: true });
+    },
+    /** At dispatch, next to the chosen key: counts one run, or refuses. */
+    take(): RoomError | undefined { const over = this.check(); if (!over) used++; return over; },
   };
 }

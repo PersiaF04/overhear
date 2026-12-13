@@ -1,11 +1,20 @@
 // Typed helpers for every route in src/shared/contract.ts.
-import { API, type AccountKind, type AppKey, type ApprovalMode, type BuildMode, type ConnectedAccount, type Note, type NoteKind, type Participant, type Proposal, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
+import { API, type AccountKind, type AppKey, type ApprovalMode, type BuildMode, type ConnectedAccount, type ExportedIssue, type Note, type NoteKind, type Participant, type Proposal, type Recap, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
 
 /** Headers for a POST in a room: the secret this browser got when it joined (#54). */
 export function authHeaders(url: string): Record<string, string> {
   const room = /\/api\/rooms\/([^/]+)\//.exec(url)?.[1];
   const key = room ? loadIdentity(decodeURIComponent(room))?.key : undefined;
-  return { "content-type": "application/json", ...(key ? { "x-overhear-key": key } : {}) };
+  const create = url === API.createRoom ? createToken() : undefined;
+  return { "content-type": "application/json", ...(key ? { "x-overhear-key": key } : {}), ...(create ? { "x-overhear-create-token": create } : {}) };
+}
+
+/** OVERHEAR_CREATE_TOKEN (docs/hosting.md): the owner opens the site once as /?create=<token>; this browser keeps it
+ * for this origin and sends it only when starting a room. Never in the bundle. */
+function createToken(): string | undefined {
+  const fromUrl = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("create");
+  if (fromUrl) { localStorage.setItem("overhear:create-token", fromUrl); history.replaceState(null, "", location.pathname); }
+  return fromUrl ?? (typeof localStorage === "undefined" ? undefined : localStorage.getItem("overhear:create-token") ?? undefined);
 }
 
 async function call<T>(url: string, body?: unknown): Promise<T> {
@@ -91,7 +100,27 @@ export const api = {
     if (!res.ok) throw new Error("Couldn't export the room");
     return res.blob();
   },
+  // docs/recap.md (#121): what the meeting left behind — members only, key in the header.
+  recap: (roomId: string) =>
+    getJson<Recap>(`${API.recap(roomId)}?format=json`),
+  recapMarkdown: async (roomId: string): Promise<string> => {
+    const res = await fetch(`${API.recap(roomId)}?format=md`, { headers: authHeaders(API.recap(roomId)) });
+    if (!res.ok) throw new Error("Couldn't get the recap");
+    return res.text();
+  },
+  /** Host only: every todo becomes a GitHub issue in `repo` ("owner/name"); already-exported come back created:false. */
+  exportGithubIssues: (roomId: string, participantId: string, repo: string) =>
+    call<{ issues: ExportedIssue[] }>(API.exportGithubIssues(roomId), { participantId, repo }),
 };
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, { headers: authHeaders(url) });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw Object.assign(new Error(err.error ?? `HTTP ${res.status}`), { status: res.status });
+  }
+  return res.json();
+}
 
 export interface Identity { participantId: string; name: string; key?: string }
 const key = (roomId: string) => `overhear:${roomId}`;

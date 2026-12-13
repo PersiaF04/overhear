@@ -13,7 +13,7 @@ import { ResearchPopup } from "./features/research/ResearchPopup.tsx";
 import { LiveApp } from "./features/app/LiveApp.tsx";
 
 export function Room({ roomId }: { roomId: string }) {
-  const [pid, setPid] = useState(() => loadIdentity(roomId)?.participantId ?? null);
+  const [pid, setPid] = useState(() => { const me = loadIdentity(roomId); return me?.key ? me.participantId : null; });
   const { room, me, error } = useRoom(roomId, pid);
   const phone = useNarrow();
 

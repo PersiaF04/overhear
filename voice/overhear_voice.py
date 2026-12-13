@@ -30,9 +30,10 @@ GREETING = "Hi, I'm Overhear's voice. Ask me to sketch, research or check on the
 class Overhear:
     """Small urllib client for the Overhear room API, joined as one voice participant."""
 
-    def __init__(self, server, room, name="Voice agent", host_id=None):
-        self.base, self.room, self.name, self.pid = server.rstrip("/"), room, name, None
+    def __init__(self, server, room, name="Voice agent", host_id=None, host_key=None):
+        self.base, self.room, self.name, self.pid, self.key = server.rstrip("/"), room, name, None, None
         self.host_id = host_id  # the host's participant id, if the host lent it for votes and builds
+        self.host_key = host_key  # ...with the host's join key, which the server checks (#54)
 
     @property
     def voter(self):
@@ -40,8 +41,12 @@ class Overhear:
 
     def call(self, method, path, body=None):
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(f"{self.base}/api/rooms/{self.room}{path}", data=data, method=method,
-                                     headers={"content-type": "application/json"})
+        headers = {"content-type": "application/json"}
+        pid = (body or {}).get("participantId") if isinstance(body, dict) else None
+        key = self.key if pid and pid == self.pid else self.host_key if pid and pid == self.host_id else None
+        if key:
+            headers["x-overhear-key"] = key
+        req = urllib.request.Request(f"{self.base}/api/rooms/{self.room}{path}", data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=15) as r:
                 raw = r.read()
@@ -59,7 +64,7 @@ class Overhear:
         r = self.call("POST", "/join", {"name": self.name})
         if not r["ok"]:
             raise RuntimeError(f"could not join room {self.room}: {r.get('error')}")
-        self.pid = r["data"]["id"]
+        self.pid, self.key = r["data"]["id"], r["data"].get("key")
         # Not registered as listening: in everyone mode that would make every proposal wait for the voice's vote.
         return r["data"]
 
@@ -248,7 +253,8 @@ def main():
     except ImportError:
         import service_stub as service
         print("NOTE: voice/service.py not found, using the typed stub. Call tools with /tool name {json}.")
-    room = Overhear(a.server, a.room, host_id=a.host_id)
+    # The host's join key comes only from the environment (voice/.env), never argv, so other processes can't read it.
+    room = Overhear(a.server, a.room, host_id=a.host_id, host_key=os.environ.get("OVERHEAR_HOST_KEY"))
     room.join()
     print(f"Joined room {a.room} as {room.name}.")
     convo_ref = {}

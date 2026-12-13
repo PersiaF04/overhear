@@ -61,7 +61,7 @@ export function createRoutes(deps: RouteDeps) {
   const heartbeatMs = deps.heartbeatMs ?? 15_000;
 
   const post: Record<string, Handler> = {
-    join: (id, b) => rooms.join(id, str(b, "name", 40)),
+    join: (id, b) => { const p = rooms.join(id, str(b, "name", 40)); return { ...p, key: rooms.keyOf(p.id) }; },
     listening: (id, b, res) => {
       if (typeof b.listening !== "boolean") throw new RoomError(400, "listening must be a boolean");
       rooms.setListening(id, str(b, "participantId"), b.listening);
@@ -128,6 +128,18 @@ export function createRoutes(deps: RouteDeps) {
     },
   };
 
+  /** Reads the body; a participantId that is in the room must come with that person's key (#54). */
+  async function readAs(req: IncomingMessage, roomId: string): Promise<Record<string, unknown>> {
+    const b = await readJson(req);
+    // Same normalisation as str(), so " hostId " can't skip the check and still match later.
+    const pid = typeof b.participantId === "string" ? b.participantId.trim() : undefined;
+    if (pid && rooms.get(roomId)?.participants.some((p) => p.id === pid)) {
+      const key = req.headers["x-overhear-key"];
+      if (!rooms.keyMatches(pid, typeof key === "string" ? key : undefined)) throw new RoomError(403, "this browser isn't signed in as that person; join the room again");
+    }
+    return b;
+  }
+
   const streams = new Map<string, number>();
 
   /** Optional ?participantId= ties the stream to a person: when their last stream closes they stop listening. */
@@ -171,7 +183,7 @@ export function createRoutes(deps: RouteDeps) {
       const nm = /^\/api\/rooms\/([^/]+)\/notes\/([^/]+)$/.exec(path);
       if (nm && req.method === "POST") {
         if (!rooms.get(nm[1])) return send(res, 404, { error: "room not found" });
-        const b = await readJson(req);
+        const b = await readAs(req, nm[1]);
         const kinds = ["idea", "decision", "question", "todo", "flag"], prios = ["high", "normal", "low"];
         if (b.kind !== undefined && !kinds.includes(b.kind as string)) throw new RoomError(400, "unknown kind");
         if (b.priority !== undefined && !prios.includes(b.priority as string)) throw new RoomError(400, "priority must be high, normal or low");
@@ -185,7 +197,7 @@ export function createRoutes(deps: RouteDeps) {
         const [, sid, what, changeId] = sm;
         if (!rooms.get(sid)) return send(res, 404, { error: "room not found" });
         if (!deps.steer) return send(res, 501, { error: "steering not available" });
-        const b = await readJson(req);
+        const b = await readAs(req, sid);
         if (what === "undo" && !changeId) { deps.steer.undo(sid, str(b, "participantId")); return send(res, 202); }
         if (what === "change" && !changeId) return send(res, 201, deps.steer.change(sid, str(b, "participantId"), str(b, "text", 300)));
         if (what === "change" && changeId) {
@@ -206,7 +218,7 @@ export function createRoutes(deps: RouteDeps) {
         : section === "vote" || section === "saveRepo" ? "" : section;
       const h = req.method === "POST" && key && Object.hasOwn(post, key) ? post[key] : undefined;
       if (!h) return send(res, 404, { error: "not found" });
-      const out = await h(roomId, await readJson(req), res, proposalId ?? "");
+      const out = await h(roomId, await readAs(req, roomId), res, proposalId ?? "");
       if (!res.headersSent) send(res, 200, out);
     } catch (err) {
       if (res.headersSent) { res.end(); return; }

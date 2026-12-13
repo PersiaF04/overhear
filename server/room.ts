@@ -29,6 +29,8 @@ export interface RoomsOptions {
   /** Saves rooms so they survive a restart (#94); without it rooms live in memory only. */
   store?: RoomStore;
   saveDelayMs?: number;
+  /** #95: told after every change (team memory writes through from here). */
+  onChange?: (room: RoomState) => void;
 }
 
 export type Rooms = ReturnType<typeof createRooms>;
@@ -71,6 +73,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     room.version++;
     for (const fn of subs.get(room.id) ?? []) fn(room);
     saver?.schedule(room);
+    opts.onChange?.(room);
   }
 
   function createRoom(title?: string): RoomState {

@@ -1,0 +1,70 @@
+// Error tracking without a third-party account (#123): a small ring buffer plus one JSON log line per error.
+// Only a scrubbed, one-line message is kept: never transcript text, prompts, tokens or keys.
+import { timingSafeEqual } from "node:crypto";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { BuildState } from "../../src/shared/contract.ts";
+import type { RunModel } from "../ports.ts";
+
+export type ErrorSource = "server" | "build" | "agent" | "client";
+export interface ErrorEntry { at: string; source: ErrorSource; message: string; stack?: string[] }
+
+const SECRET = /\b(?:sk-[\w-]{8,}|gh[pousr]_\w{16,}|github_pat_\w+|xox[a-z]-[\w-]+|AKIA[0-9A-Z]{16})/g;
+
+/** One line, capped; model output, quoted text and anything that looks like a credential are hidden. */
+export function scrub(text: unknown, max = 200): string {
+  return String(text ?? "").split("\n")[0]
+    .replace(/(claude (?:error|exited -?\d+|timed out[^:]*)):.*/i, "$1: [details hidden]")
+    .replace(/(["'`])(?:(?!\1).)*\1/g, "$1…$1") // quoted text is often what someone said or typed
+    .replace(/\bbearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/\b(token|key|secret|password|authorization)(\s*[=:]\s*)\S+/gi, "$1$2[redacted]")
+    .replace(SECRET, "[redacted]")
+    .replace(/[A-Za-z0-9+_-]{32,}/g, "[redacted]")
+    .slice(0, max);
+}
+
+/** The top stack frames ("at fn (file:line:col)"): code locations only, no values. */
+const frames = (e: unknown) => e instanceof Error && e.stack ? e.stack.split("\n").filter((l) => /^\s+at /.test(l)).slice(0, 5).map((l) => scrub(l.trim())) : [];
+const describe = (e: unknown) => e instanceof Error ? `${e.name}: ${e.message}` : typeof e === "string" ? e : "non-error value thrown";
+
+export function createErrorLog({ size = 50, log = (line: string) => console.error(line), now = () => new Date() } = {}) {
+  const entries: ErrorEntry[] = [];
+  function capture(source: ErrorSource, e: unknown): void {
+    const stack = source === "server" ? frames(e) : [];
+    const entry: ErrorEntry = { at: now().toISOString(), source, message: scrub(describe(e)), ...(stack.length ? { stack } : {}) };
+    entries.push(entry);
+    if (entries.length > size) entries.shift();
+    log(JSON.stringify({ level: "error", ...entry }));
+  }
+  return {
+    capture,
+    list: (): ErrorEntry[] => entries.slice().reverse(),
+    /** Agent turns swallow their errors (the agent shows "Model unavailable"): record them on the way. */
+    watchAgents: (run: RunModel): RunModel => (input) => run(input).catch((e: unknown) => {
+      if (input.purpose === "agent" && !/^aborted$/.test((e as Error)?.message)) capture("agent", e);
+      throw e;
+    }),
+    /** A failed build (status "failed") or change (status stays "live") sets an error: record each one. */
+    watchBuilds<T extends { setBuild(roomId: string, patch: Partial<BuildState>): void }>(rooms: T): T {
+      return { ...rooms, setBuild(roomId: string, patch: Partial<BuildState>) {
+        if (patch.error) capture("build", patch.error);
+        rooms.setBuild(roomId, patch);
+      } };
+    },
+  };
+}
+export type ErrorLog = ReturnType<typeof createErrorLog>;
+
+function same(a: string, b: string): boolean {
+  const x = Buffer.from(a); const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+/** GET /api/health/errors: the recent errors, only with header x-admin-token = OVERHEAR_ADMIN_TOKEN (404 when unset). */
+export function errorsRoute(log: ErrorLog, token = () => process.env.OVERHEAR_ADMIN_TOKEN) {
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    const want = token(); const got = req.headers["x-admin-token"];
+    const status = !want ? 404 : req.method !== "GET" ? 405 : typeof got === "string" && same(got, want) ? 200 : 401;
+    res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+    res.end(JSON.stringify(status === 200 ? { errors: log.list() } : { error: status === 404 ? "not found" : status === 405 ? "method not allowed" : "unauthorized" }));
+  };
+}

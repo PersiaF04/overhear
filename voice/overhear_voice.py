@@ -65,6 +65,11 @@ class Overhear:
         if not r["ok"]:
             raise RuntimeError(f"could not join room {self.room}: {r.get('error')}")
         self.pid, self.key = r["data"]["id"], r["data"].get("key")
+        # #119: the server takes no lines without consent; whoever runs this voice accepts for it (docs/privacy.md).
+        # A 404 is an older server without the route.
+        c = self.call("POST", "/consent", {"participantId": self.pid})
+        if not c["ok"] and c.get("status") != 404:
+            raise RuntimeError(f"could not accept for the voice in room {self.room}: {c.get('error')}")
         # Not registered as listening: in everyone mode that would make every proposal wait for the voice's vote.
         return r["data"]
 

@@ -1,7 +1,8 @@
 """One shared mic -> one Overhear participant per voice, via ElevenLabs speech-to-text diarization.
 
 Run: voice/.venv/Scripts/python voice/shared_mic.py --room ABCDE [--server http://localhost:8787]
-Batch mode: ~12 s chunks go to POST /v1/speech-to-text with diarize=true, so speaker numbers may shift between chunks.
+Batch mode: ~12 s chunks go to POST /v1/speech-to-text with diarize=true. ElevenLabs renumbers speakers per chunk,
+so speakers.py matches each chunk's voices to the session's known voices (#104) when its model is installed.
 """
 import argparse
 import json
@@ -11,6 +12,8 @@ import threading
 import urllib.error
 import urllib.request
 import uuid
+
+from speakers import load_bank
 
 STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
 RATE = 16000
@@ -29,6 +32,12 @@ def group_lines(words):
         elif w.get("type") == "word":
             lines.append([spk, w.get("text", "")])
     return [(s, " ".join(t.split())) for s, t in lines if t.strip()]
+
+
+def stable_lines(words, pcm, bank, rate=RATE):
+    """group_lines with chunk speaker numbers replaced by the session's stable voice ids (as-is without a bank)."""
+    ids = bank.match(words, pcm, rate) if bank else {}
+    return [(ids.get(s, s), text) for s, text in group_lines(words)]
 
 
 def speaker_name(speaker_id, mapping):
@@ -101,6 +110,7 @@ def main():
     import sounddevice as sd
 
     room = Room(args.server, args.room)
+    bank = load_bank()
     frames = int(RATE * args.chunk)
     chunks = queue.Queue()
 
@@ -109,7 +119,8 @@ def main():
             if np.abs(audio).max() < 300:  # near silence: skip the request
                 continue
             try:
-                room.post_lines(group_lines(transcribe(audio.tobytes(), key)))
+                pcm = audio.tobytes()
+                room.post_lines(stable_lines(transcribe(pcm, key), pcm, bank))
             except (urllib.error.URLError, OSError, ValueError) as e:
                 print(f"transcription failed: {e}")
 

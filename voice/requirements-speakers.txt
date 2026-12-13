@@ -1,0 +1,5 @@
+# Optional: stable speakers on a shared mic (#104). CPU-only torch is enough and much smaller:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio
+#   pip install -r voice/requirements-speakers.txt
+# The ECAPA model (~80 MB) downloads on first run to ~/.cache/overhear.
+speechbrain>=1.0

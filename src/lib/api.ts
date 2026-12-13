@@ -35,6 +35,9 @@ export const api = {
   replay: (roomId: string, script = "demo") => call<void>(API.replay(roomId), { script }),
   mute: (roomId: string, participantId: string, targetId: string, muted: boolean) =>
     call<void>(API.mute(roomId), { participantId, targetId, muted }),
+  /** docs/shared-mic.md: "That's me" — claim a shared-mic voice, or give it back (remove). */
+  claimSpeaker: (roomId: string, participantId: string, speakerId: string, remove = false) =>
+    call<void>(API.claimSpeaker(roomId, speakerId), { participantId, ...(remove ? { remove: true } : {}) }),
   /** docs/room-control.md: any member edits, reprioritises or removes a note; 204 when removed. */
   updateNote: (roomId: string, participantId: string, noteId: string,
     patch: { text?: string; kind?: NoteKind; priority?: Note["priority"]; remove?: true }) =>

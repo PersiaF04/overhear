@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadAppFiles } from "./apps.ts";
+import { appPages, loadAppFiles } from "./apps.ts";
 
 const root = mkdtempSync(join(tmpdir(), "overhear-apps-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -50,4 +50,32 @@ test("an empty folder loads nothing and writes nothing until an app is built", (
   const a = loadAppFiles(dir);
   assert.equal(a.apps.size + a.built.size + a.history.size, 0);
   assert.throws(() => readdirSync(dir));
+});
+
+test("a failed write throws and keeps the old page, so a build can't go live unsaved", () => {
+  const dir = fresh();
+  const a = loadAppFiles(dir);
+  a.apps.set("ROOM1", "<p>v1</p>");
+  rmSync(join(dir, "ROOM1"), { recursive: true });
+  writeFileSync(join(dir, "ROOM1"), "a file where the folder should be");
+  assert.throws(() => a.apps.set("ROOM1", "<p>v2</p>"), /couldn't save the app/);
+  assert.throws(() => a.history.set("ROOM1", ["<p>v2</p>"]), /couldn't save the app/);
+  assert.equal(a.apps.get("ROOM1"), "<p>v1</p>");
+  assert.equal(a.history.get("ROOM1"), undefined);
+});
+
+test("one-shot pages are saved without the kit and get today's base URL when served", () => {
+  const dir = fresh();
+  loadAppFiles(dir).apps.set("R", "<html><head></head><body>app</body></html>");
+  loadAppFiles(dir).history.set("R", ["<html><head></head><body>v1</body></html>"]);
+  let base = "https://old.example/apps/R/";
+  const a = loadAppFiles(dir);
+  assert.ok(!a.apps.get("R")!.includes("old.example"));
+  const pages = appPages(a, () => true, () => base);
+  base = "https://new.example/apps/R/";
+  assert.match(pages.live("R")!, /new\.example\/apps\/R\//);
+  assert.doesNotMatch(pages.live("R")!, /old\.example/);
+  assert.match(pages.version("R", 1)!, /new\.example.*v1/s);
+  assert.equal(appPages(a, () => false, () => base).live("R"), "<html><head></head><body>app</body></html>");
+  assert.equal(pages.version("R", 2), undefined);
 });

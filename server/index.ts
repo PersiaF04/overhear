@@ -20,7 +20,7 @@ import { createDeploy } from "./build/deploy.ts";
 import { createVault } from "./accounts.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 import { createJsonRoomStore } from "./persist/rooms.ts";
-import { loadAppFiles } from "./persist/apps.ts";
+import { appPages, loadAppFiles } from "./persist/apps.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
@@ -65,11 +65,14 @@ const deployPage: typeof ownDeploy = (roomId, html) => {
   const token = roomVercel(roomId);
   return token ? createDeploy({ VERCEL_TOKEN: token, PUBLIC_URL: process.env.PUBLIC_URL })(roomId, html) : ownDeploy(roomId, html);
 };
-/** One-shot pages get the kit at deploy time, so edits and Undo always start from the app's own code. */
+const onVercel = (roomId: string) => !!(process.env.VERCEL_TOKEN || roomVercel(roomId));
+const oneshot = (roomId: string) => rooms.get(roomId)?.build.mode === "oneshot";
+/** One-shot pages get the kit at deploy time, so edits and Undo always start from the app's own code.
+ * Laptop-hosted pages get it when served instead (appPages), with the current PUBLIC_URL. */
 const deploy: typeof deployPage = (roomId, html) =>
-  deployPage(roomId, rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, kitBase(roomId)) : html);
+  deployPage(roomId, oneshot(roomId) && onVercel(roomId) ? injectKit(html, kitBase(roomId)) : html);
 // Laptop-hosted apps: every version keeps its own link, /apps/:room/v/:n/ (Vercel deploys already have one each).
-const versionUrl = (roomId: string, n: number, url: string) => process.env.VERCEL_TOKEN || roomVercel(roomId) ? url : `${kitBase(roomId)}v/${n}/`;
+const versionUrl = (roomId: string, n: number, url: string) => onVercel(roomId) ? url : `${kitBase(roomId)}v/${n}/`;
 const build = createBuilder({ rooms, run, built, previews, running, jobs, history, deploy, versionUrl });
 const steer = createSteer({ rooms, run, deploy, build, built, jobs, history, previews, versionUrl });
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
@@ -113,11 +116,8 @@ void githubEnabled(process.env).then((on) => { githubDefault = on; });
 const routes = createRoutes(deps);
 const serveUi = createStatic();
 
-/** One exact version of a laptop-hosted app (history holds each version's own code; one-shot pages get the kit). */
-const versionPage = (roomId: string, n: number) => {
-  const html = history.get(roomId)?.[n - 1];
-  return html && rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, kitBase(roomId)) : html;
-};
+/** Laptop-hosted apps: the live page and each exact version (one-shot pages get the kit as they are served). */
+const pages = appPages({ apps, history }, oneshot, kitBase);
 /** Sandboxed apps may only call their own one-shot data routes (and nothing at all if they are plain pages). */
 const connectSrc = (roomId: string) => rooms.get(roomId)?.build.mode !== "oneshot" ? "'none'"
   : ["'self'", process.env.PUBLIC_URL ? new URL(process.env.PUBLIC_URL).origin : ""].filter(Boolean).join(" ");
@@ -126,7 +126,7 @@ export const server = createServer((req, res) => {
   if (/^\/apps\/[^/]+\/db\//.test(req.url ?? "")) return void dataRoutes(req, res);
   if (/^\/apps\/[^/]+\/secret\//.test(req.url ?? "")) return void secretRoutes(req, res);
   const app = req.method === "GET" ? /^\/apps\/([^/?#]+)\/(?:v\/(\d+)\/?)?(?:\?.*)?$/.exec(req.url ?? "") ?? /^\/apps\/([^/?#]+)(?:\?.*)?$/.exec(req.url ?? "") : null;
-  const page = app && (app[2] ? versionPage(app[1], Number(app[2])) : apps.get(app[1]));
+  const page = app && (app[2] ? pages.version(app[1], Number(app[2])) : pages.live(app[1]));
   if (app && page) {
     // Sandboxed: generated code runs in an opaque origin and cannot fetch or post to the room API.
     res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": `sandbox allow-scripts allow-forms allow-modals allow-popups; connect-src ${connectSrc(app[1])}; form-action 'none'` });

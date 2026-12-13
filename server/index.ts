@@ -4,7 +4,7 @@ import { health } from "./health.ts";
 import { createRooms, RoomError } from "./room.ts";
 import { createRoutes, type RouteDeps } from "./routes.ts";
 import { createCoordinator } from "./agents/coordinator.ts";
-import { runClaude } from "./agents/runClaude.ts";
+import { pickRunModel } from "./agents/runApi.ts";
 import { createReplay } from "./replay/player.ts";
 import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
@@ -28,12 +28,14 @@ const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_C
 export const rooms = createRooms();
 const replay = createReplay(rooms);
 // One shared limiter: a build waits for agent turns instead of spawning another claude process.
-// A room that connected an Anthropic key runs on it (#52); the server's own claude login otherwise.
+// A room that connected an Anthropic key runs on it (#52); the server's own login or key otherwise.
+// OVERHEAR_MODEL=api calls the Anthropic API directly (hosting, #118); the claude CLI is the default.
 // Per-room usage counters and caps (#120, docs/usage.md): every call is counted (and refused once capped) before it queues.
+const runModel = pickRunModel();
 const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic") });
 const run = usage.wrap(limitConcurrency((input) => {
-  const key = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
-  return runClaude(key ? { ...input, env: { ANTHROPIC_API_KEY: key } } : input);
+  const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
+  return runModel(apiKey ? { ...input, apiKey } : input);
 }, maxClaude()));
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = new Map<string, string>();

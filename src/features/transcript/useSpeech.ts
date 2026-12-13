@@ -70,7 +70,10 @@ export function useSpeech(roomId: string, participantId: string | null) {
     try { r.start(); setListening(true); report(true); } catch (e) { setError((e as Error).message); stop(); }
   }, [participantId, send, report, stop]);
 
-  useEffect(() => () => { want.current = false; rec.current?.stop(); }, []);
+  // Unmounting a live mic (e.g. leaving Talk on a phone) tells the server this device stopped (#189 review).
+  const reportRef = useRef(report);
+  reportRef.current = report;
+  useEffect(() => () => { want.current = false; if (rec.current) reportRef.current(false); rec.current?.stop(); }, []);
 
   // While the helper speaks (spoken mode), and for a moment after, drop what the mic hears: it is the helper's own voice.
   useEffect(() => {

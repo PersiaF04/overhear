@@ -226,7 +226,7 @@ export function createRoutes(deps: RouteDeps) {
       clearInterval(beat);
       unsubscribe();
       if (!key) return;
-      if (device && rooms.get(roomId)?.participants.find((p) => p.id === pid)?.listening) rooms.setListening(roomId, pid!, false, device.slice(0, 64));
+      if (device && rooms.get(roomId)?.participants.some((p) => p.id === pid)) rooms.dropDevice(roomId, pid!, device.slice(0, 64));
       const left = streams.get(key)! - 1;
       if (left > 0) return void streams.set(key, left);
       streams.delete(key);

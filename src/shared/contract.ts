@@ -17,6 +17,9 @@ export interface Participant {
   /** Muted voices stay in the transcript, but the agents ignore everything they say. */
   muted: boolean;
   joinedAt: number;
+  /** #119: when they accepted "This room turns what you say into text and notes" (docs/privacy.md).
+   * Absent = not yet: they can see the room but can't start listening or post lines (403). */
+  consentedAt?: number;
 }
 
 /** One finished line of speech (interim results stay in the browser). */
@@ -315,6 +318,11 @@ export interface RoomState {
   repo?: RoomRepo;
   /** #120: usage counters and caps. Absent on older servers. */
   usage?: RoomUsage;
+  /** #119: the room and everything in it is deleted after this many days without activity (docs/privacy.md).
+   * Starts at the server's OVERHEAR_RETENTION_DAYS (default 30); the host can lower it, never raise it. */
+  retentionDays?: number;
+  /** #119: last time anything happened in the room; the retention clock counts from here. */
+  lastActivityAt?: number;
   /** Increments on every change. */
   version: number;
 }
@@ -369,7 +377,20 @@ export const API = {
    * Its past lines and every later one become the claimer's. 400 if either side is the wrong kind; 409 if someone else
    * has claimed it. POST { participantId, remove: true } -> 204 (the claimer or the host) gives the lines back. */
   claimSpeaker: (roomId: string, speakerId: string) => `/api/rooms/${roomId}/speakers/${speakerId}/claim`,
-  /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change. */
+  /** #119 POST { participantId } -> 204: this person accepts that the room turns speech into text. Needed before
+   * listening or utterances (403 "accept ... first" without it). Anyone in the room, for themselves only. */
+  consent: (roomId: string) => `/api/rooms/${roomId}/consent`,
+  /** #119 POST { participantId, retentionDays } -> 204 (host only). Whole days, 1..the server's limit; 400 otherwise. */
+  privacy: (roomId: string) => `/api/rooms/${roomId}/privacy`,
+  /** #119 POST { participantId, what: "transcript" | "room" } -> 204 (host only).
+   * transcript: wipes every line said (notes and proposals stay, their basedOn is emptied).
+   * room: deletes the whole room from memory and disk; open event streams get event "deleted" and close, then 404. */
+  deleteData: (roomId: string) => `/api/rooms/${roomId}/delete`,
+  /** #119 GET ?participantId=...&key=... (or the x-overhear-key header) -> RoomState as a JSON download (members only, 403 otherwise).
+   * Never includes join keys or account tokens. */
+  exportData: (roomId: string) => `/api/rooms/${roomId}/export`,
+  /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change;
+   * event "deleted" (#119) just before the server closes the stream because the room was deleted. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,
 } as const;
 

@@ -20,6 +20,10 @@ test("host builds an app from a typed line; a guest joins and sees the transcrip
   // Headless Chromium may or may not offer speech: the typing box is either open already or behind "Type instead".
   const typeBox = page.getByPlaceholder("Type a line, press Enter");
   const typeInstead = page.getByRole("button", { name: "Type instead" });
+  // New joiners get the #119 consent step first; older servers without the route skip it on Agree.
+  const agree = page.getByRole("button", { name: "Agree and join" });
+  await expect(typeBox.or(typeInstead).or(agree).first()).toBeVisible();
+  if (await agree.isVisible()) await agree.click();
   await expect(typeBox.or(typeInstead).first()).toBeVisible();
   if (await typeInstead.isVisible()) await typeInstead.click();
   await typeBox.fill(LINE);
@@ -41,6 +45,9 @@ test("host builds an app from a typed line; a guest joins and sees the transcrip
     await guest.goto(`${base()}/r/${roomId}`);
     await guest.getByPlaceholder("Your name").fill("Guest");
     await guest.getByRole("button", { name: "Join" }).click();
+    const guestAgree = guest.getByRole("button", { name: "Agree and join" });
+    await expect(guestAgree.or(guest.getByText(LINE)).first()).toBeVisible();
+    if (await guestAgree.isVisible()) await guestAgree.click();
     await expect(guest.getByText(LINE)).toBeVisible();
   } finally {
     await guestCtx.close();

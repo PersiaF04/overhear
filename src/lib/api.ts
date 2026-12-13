@@ -14,7 +14,7 @@ async function call<T>(url: string, body?: unknown): Promise<T> {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error ?? `HTTP ${res.status}`);
+    throw Object.assign(new Error(err.error ?? `HTTP ${res.status}`), { status: res.status });
   }
   return res.status === 204 || res.status === 202 ? (undefined as T) : res.json();
 }

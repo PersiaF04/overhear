@@ -37,7 +37,7 @@ export function createErrorLog({ size = 50, log = (line: string) => console.erro
     log(JSON.stringify({ level: "error", ...entry }));
     const buf = buffers.get(source) ?? []; buffers.set(source, buf);
     const last = buf.at(-1);
-    if (last?.entry.message === entry.message) { last.entry = { ...entry, count: (last.entry.count ?? 1) + 1 }; last.seq = ++seq; return; }
+    if (last?.entry.message === entry.message && String(last.entry.stack) === String(entry.stack)) { last.entry = { ...entry, count: (last.entry.count ?? 1) + 1 }; last.seq = ++seq; return; }
     buf.push({ seq: ++seq, entry });
     if (buf.length > size) buf.shift();
   }
@@ -78,6 +78,15 @@ export function errorsRoute(log: ErrorLog, token = () => process.env.OVERHEAR_AD
 
 const num = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : 0;
 
+/** The browser's address. Behind a local proxy or tunnel (cloudflared, Caddy) every request comes from loopback,
+ *  so the proxy's forwarded address is used then; a direct caller can't spoof it that way. */
+export function clientAddress(req: IncomingMessage): string {
+  const direct = req.socket.remoteAddress ?? "";
+  if (!/^(?:127\.|::1$|::ffff:127\.)/.test(direct)) return direct;
+  const fwd = req.headers["cf-connecting-ip"] ?? req.headers["x-forwarded-for"];
+  return (Array.isArray(fwd) ? fwd[0] : fwd)?.split(",")[0].trim() || direct;
+}
+
 /** POST /api/client-errors: a browser error report. Size-capped, rate-limited per address and overall; keeps no page content. */
 export function clientErrorsRoute(log: ErrorLog, { maxBytes = 2048, perMinute = 10, allPerMinute = 60, now = Date.now } = {}) {
   let windowStart = 0; let all = 0; const byAddr = new Map<string, number>();
@@ -91,7 +100,7 @@ export function clientErrorsRoute(log: ErrorLog, { maxBytes = 2048, perMinute = 
   return (req: IncomingMessage, res: ServerResponse): void => {
     const reply = (status: number) => { res.writeHead(status, { "cache-control": "no-store" }); res.end(); };
     if (req.method !== "POST") return reply(405);
-    if (!allowed(req.socket.remoteAddress ?? "")) { req.resume(); return reply(429); }
+    if (!allowed(clientAddress(req))) { req.resume(); return reply(429); }
     let body = ""; let over = false;
     req.setEncoding("utf8");
     req.on("data", (d: string) => { if (over) return; body += d; if (body.length > maxBytes) { over = true; reply(413); } });

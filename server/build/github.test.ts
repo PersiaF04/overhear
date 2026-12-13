@@ -47,3 +47,23 @@ test("repo save job: sets repoSaving, then repo or repoError", async () => {
   await createRepoSave(rooms, new Map(), async () => "x")(room.id);
   assert.match(rooms.get(room.id)!.build.repoError!, /build it again/);
 });
+
+test("createApiSaver: makes a private repo and adds the files with the room's token, no command line", async () => {
+  const { createApiSaver } = await import("./github.ts");
+  const calls: { method: string; url: string; auth: string; body: Record<string, unknown> }[] = [];
+  const fetcher = async (url: string, init: { method: string; headers: Record<string, string>; body: string }) => {
+    calls.push({ method: init.method, url, auth: init.headers.authorization, body: JSON.parse(init.body) });
+    const out = url.endsWith("/user/repos") ? { full_name: "ana/overhear-abcde-1213", html_url: "https://github.com/ana/overhear-abcde-1213" } : {};
+    return { ok: true, status: 201, json: async () => out };
+  };
+  const url = await createApiSaver("tok", fetcher, () => Date.UTC(2026, 11, 13, 10, 5))({ roomId: "ABCDE", html: "<p>hi</p>", brief: "b" });
+  assert.equal(url, "https://github.com/ana/overhear-abcde-1213");
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.url.replace("https://api.github.com", "")}`), [
+    "POST /user/repos", "PUT /repos/ana/overhear-abcde-1213/contents/index.html",
+    "PUT /repos/ana/overhear-abcde-1213/contents/BRIEF.md", "PUT /repos/ana/overhear-abcde-1213/contents/README.md"]);
+  assert.equal(calls[0].body.private, true);
+  assert.ok(calls.every((c) => c.auth === "Bearer tok"));
+  assert.equal(Buffer.from(String(calls[1].body.content), "base64").toString(), "<p>hi</p>");
+  const failing = async () => ({ ok: false, status: 422, json: async () => ({ message: "name already exists" }) });
+  await assert.rejects(createApiSaver("tok", failing)({ roomId: "X", html: "", brief: "" }), /GitHub said 422: name already exists/);
+});

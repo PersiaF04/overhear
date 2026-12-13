@@ -17,7 +17,7 @@ import { injectKit, MEMORY_KIT } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault } from "./accounts.ts";
-import { createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
+import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
@@ -38,12 +38,24 @@ const history = new Map<string, string[]>();
 const store = createFileStore("data/apps-db", (app) => { if (rooms.get(app)) rooms.setBuild(app, { data: store.summary(app) }); });
 const dataRoutes = createDataRoutes(store, (app) => apps.has(app) || rooms.get(app)?.build.mode === "oneshot");
 const kitBase = (roomId: string) => `${process.env.PUBLIC_URL ?? ""}/apps/${roomId}/`;
-const deployPage = createDeploy(process.env, { apps });
+// Bring your own accounts (#52): the room's tokens are used instead of the server owner's when connected.
+let githubDefault = false;
+const vault = createVault({
+  publish: (roomId, a) => { if (rooms.get(roomId)) rooms.setAccounts(roomId, a); },
+  defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: process.env.OVERHEAR_AGENTS !== "off" }),
+});
+const ownDeploy = createDeploy(process.env, { apps });
+// A room that connected Vercel deploys to its own account (#52); otherwise the server's (or /apps hosting).
+const roomVercel = (roomId: string) => vault.token(roomId, "vercel");
+const deployPage: typeof ownDeploy = (roomId, html) => {
+  const token = roomVercel(roomId);
+  return token ? createDeploy({ VERCEL_TOKEN: token, PUBLIC_URL: process.env.PUBLIC_URL })(roomId, html) : ownDeploy(roomId, html);
+};
 /** One-shot pages get the kit at deploy time, so edits and Undo always start from the app's own code. */
 const deploy: typeof deployPage = (roomId, html) =>
   deployPage(roomId, rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, kitBase(roomId)) : html);
 // Laptop-hosted apps: every version keeps its own link, /apps/:room/v/:n/ (Vercel deploys already have one each).
-const versionUrl = (roomId: string, n: number, url: string) => process.env.VERCEL_TOKEN ? url : `${kitBase(roomId)}v/${n}/`;
+const versionUrl = (roomId: string, n: number, url: string) => process.env.VERCEL_TOKEN || roomVercel(roomId) ? url : `${kitBase(roomId)}v/${n}/`;
 const build = createBuilder({ rooms, run, built, previews, running, jobs, history, deploy, versionUrl });
 const steer = createSteer({ rooms, run, deploy, build, built, jobs, history, previews, versionUrl });
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
@@ -61,12 +73,6 @@ const steerByVoice = (inner: Coordinator): Coordinator => ({
 if (process.env.OVERHEAR_AGENTS !== "off") {
   rooms.setCoordinator(steerByVoice(gateCoordinator(createCoordinator(rooms, run), replay.isReplaying)));
 }
-// Bring your own accounts (#52): the room's tokens are used instead of the server owner's when connected.
-let githubDefault = false;
-const vault = createVault({
-  publish: (roomId, a) => { if (rooms.get(roomId)) rooms.setAccounts(roomId, a); },
-  defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: process.env.OVERHEAR_AGENTS !== "off" }),
-});
 export const deps: RouteDeps = {
   rooms,
   vault,
@@ -81,10 +87,15 @@ export const deps: RouteDeps = {
   },
 };
 // "Save to GitHub" uses the signed-in gh CLI: on with OVERHEAR_GITHUB=1, off with 0, else on if `gh auth status` passes.
-void githubEnabled(process.env).then((on) => {
-  githubDefault = on;
-  if (on) deps.saveRepo = createRepoSave(rooms, built, createGithubSaver());
+// A room's own GitHub token wins (#52); without one, the server's signed-in gh if it has one.
+const ghSaver = createGithubSaver();
+deps.saveRepo = createRepoSave(rooms, built, (app) => {
+  const token = vault.token(app.roomId, "github");
+  if (token) return createApiSaver(token)(app);
+  if (githubDefault) return ghSaver(app);
+  throw new Error("Connect a GitHub account in Accounts first");
 });
+void githubEnabled(process.env).then((on) => { githubDefault = on; });
 const routes = createRoutes(deps);
 const serveUi = createStatic();
 

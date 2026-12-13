@@ -50,6 +50,30 @@ export function createGithubSaver(run: Runner = execRunner, now: () => number = 
   };
 }
 
+type ApiFetch = (url: string, init: { method: string; headers: Record<string, string>; body: string }) =>
+  Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
+
+/** Saves with a room's own GitHub token through the REST API (#52): no git, no gh, the token never on a command line. */
+export function createApiSaver(token: string, fetcher: ApiFetch = fetch as unknown as ApiFetch, now: () => number = Date.now): SaveToGithub {
+  const headers = { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "overhear", "content-type": "application/json" };
+  const call = async (method: string, path: string, body: unknown) => {
+    const res = await fetcher(`https://api.github.com${path}`, { method, headers, body: JSON.stringify(body) });
+    const out = (await res.json().catch(() => ({}))) as { message?: string; html_url?: string; full_name?: string };
+    if (!res.ok) throw new Error(`GitHub said ${res.status}${out.message ? `: ${out.message}` : ""}`.slice(0, 200));
+    return out;
+  };
+  return async (app) => {
+    const name = `overhear-${app.roomId.toLowerCase()}-${new Date(now()).toISOString().slice(5, 16).replace(/\D/g, "")}`;
+    const repo = await call("POST", "/user/repos", { name, private: true, description: "Built by Overhear from a team conversation" });
+    if (!repo.full_name || !repo.html_url) throw new Error("GitHub did not return the new repo");
+    const files: [string, string][] = [["index.html", app.html], ["BRIEF.md", app.brief], ["README.md", readme(app)]];
+    for (const [path, text] of files) {
+      await call("PUT", `/repos/${repo.full_name}/contents/${path}`, { message: `Add ${path} (built by Overhear)`, content: Buffer.from(text).toString("base64") });
+    }
+    return repo.html_url;
+  };
+}
+
 /** True when OVERHEAR_GITHUB=1, false when 0; otherwise asks `gh auth status`. */
 export async function githubEnabled(env: { OVERHEAR_GITHUB?: string }, run: Runner = execRunner): Promise<boolean> {
   if (env.OVERHEAR_GITHUB === "1") return true;

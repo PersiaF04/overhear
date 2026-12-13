@@ -10,7 +10,7 @@ import type { RoomState } from "../src/shared/contract.ts";
 
 async function start() {
   const removed: string[] = [];
-  const rooms = createRooms({ onRemoved: (id) => removed.push(id) });
+  const rooms = createRooms({ beforeRemove: (id) => removed.push(id) });
   const routes = createRoutes({ rooms });
   const server = createServer((req, res) => void routes(req, res));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -68,6 +68,7 @@ test("the host wipes the transcript; proposals keep their drawings but lose what
   const { rooms, room, post, r, host, guest, stop } = await start();
   try {
     const u = rooms.addUtterance(room.id, "Ana", "let's build a desk finder", host.id);
+    rooms.setBuild(room.id, { brief: `Ana: ${u.text}` });
     rooms.addProposal(room.id, { agentId: "sketcher", kind: "mockup", title: "Desk", summary: "s", elements: [], notes: [], basedOn: [u.id] });
     assert.equal((await post(`${r}/delete`, { participantId: guest.id, what: "transcript" })).status, 403);
     assert.equal((await post(`${r}/delete`, { participantId: host.id, what: "everything" })).status, 400);
@@ -75,7 +76,22 @@ test("the host wipes the transcript; proposals keep their drawings but lose what
     const after = rooms.get(room.id)!;
     assert.deepEqual(after.transcript, []);
     assert.deepEqual(after.proposals.map((p) => [p.title, p.basedOn]), [["Desk", []]]);
+    assert.equal(after.build.brief, undefined);
+    // An agent turn that read the transcript before the wipe can't bring the line back.
+    rooms.addProposal(room.id, { agentId: "architect", kind: "flow", title: "Late", summary: "s", elements: [], notes: [], basedOn: [u.id, u.text] });
+    assert.deepEqual(rooms.get(room.id)!.proposals.at(-1)!.basedOn, []);
   } finally { stop(); }
+});
+
+test("a failing beforeRemove keeps the room so the delete can be retried", () => {
+  let fail = true;
+  const rooms = createRooms({ beforeRemove: () => { if (fail) throw new Error("disk busy"); } });
+  const room = rooms.createRoom();
+  assert.throws(() => rooms.removeRoom(room.id), /disk busy/);
+  assert.ok(rooms.get(room.id));
+  fail = false;
+  rooms.removeRoom(room.id);
+  assert.equal(rooms.get(room.id), undefined);
 });
 
 test("deleting the room tells open streams, closes them, forgets keys and calls the store hook", async () => {

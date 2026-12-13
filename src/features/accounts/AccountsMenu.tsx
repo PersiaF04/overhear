@@ -34,9 +34,86 @@ export function AccountsMenu({ room, me }: PanelProps) {
       {open && (
         <div role="dialog" aria-label="Accounts" className="absolute right-0 top-full z-50 mt-2 w-80 rounded-md border border-line bg-panel px-3 shadow-lg max-[900px]:fixed max-[900px]:inset-x-4 max-[900px]:top-16 max-[900px]:w-auto">
           {SERVICES.map((svc) => <ServiceRow key={svc.kind} room={room} me={me} svc={svc} accounts={room.accounts!} />)}
+          <RepoSection room={room} me={me} />
           <AppKeys room={room} me={me} keys={room.accounts.appKeys} />
         </div>
       )}
+    </div>
+  );
+}
+
+/** #92 (docs/existing-repo.md): the host pastes a GitHub URL; the room then shows the read's
+ * progress, a short summary and a small map — never a token or file contents. */
+function RepoSection({ room, me }: PanelProps) {
+  const [adding, setAdding] = useState(false);
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const repo = room.repo;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!me || busy || !url.trim()) return;
+    setBusy(true); setError(null);
+    try {
+      await api.addRepo(room.id, me.id, url.trim());
+      setAdding(false);
+    } catch (err) { setError((err as Error).message); }
+    finally { setUrl(""); setBusy(false); }
+  };
+  return (
+    <div className="border-t border-line py-2.5">
+      <p className="text-sm font-semibold">Your repo</p>
+      {!repo && !adding && (
+        <>
+          <p className="pb-1 text-xs text-muted">Agents draw and build against this code. Nothing leaves the room but labels.</p>
+          <button type="button" className="mt-0.5 text-xs underline" onClick={() => setAdding(true)}>Add a repo</button>
+        </>
+      )}
+      {adding && !repo && (
+        <form onSubmit={submit} className="mt-1.5 flex flex-col gap-1.5">
+          <input className="field h-8 w-full px-2 text-sm" required value={url}
+            placeholder="github.com/owner/repo" aria-label="Repo URL" onChange={(e) => setUrl(e.target.value)} />
+          <div className="flex items-center gap-2">
+            <button type="button" className="text-xs text-muted underline" onClick={() => setAdding(false)}>Cancel</button>
+            <button type="submit" className="btn btn-air ml-auto h-7 px-2.5 text-xs" disabled={busy || !url.trim()}>
+              {busy ? "Adding…" : "Add"}
+            </button>
+          </div>
+        </form>
+      )}
+      {repo && (
+        <div className="mt-1 flex flex-col gap-1">
+          <p className="text-sm">
+            <span className="font-medium">{repo.fullName}</span> <span className="text-muted">· {repo.branch}</span>
+          </p>
+          {repo.status === "reading" && <p className="text-xs text-muted">Reading {repo.fullName}…</p>}
+          {repo.status === "failed" && <p className="text-xs text-air">{repo.error ?? "Couldn't read that repo"}</p>}
+          {repo.status === "ready" && (
+            <>
+              <p className="text-xs text-muted">Mapped {repo.map?.nodes.length ?? 0} parts{repo.map?.edges.length ? `, ${repo.map.edges.length} links` : ""}</p>
+              {repo.summary && <p className="text-xs">{repo.summary}</p>}
+              {!!repo.map?.languages.length && <p className="text-xs text-muted">{repo.map.languages.join(" · ")}</p>}
+              {!!repo.map?.entryPoints.length && <p className="text-xs text-muted">Starts at {repo.map.entryPoints.join(", ")}</p>}
+              {!!repo.map && repo.map.nodes.length > 0 && (
+                <ul className="mt-0.5 text-xs">
+                  {repo.map.nodes.slice(0, 8).map((n) => (
+                    <li key={n.id} className="flex items-baseline gap-1.5">
+                      <span className="min-w-0 flex-1 truncate">{n.label}</span>
+                      <span className="shrink-0 text-muted">{n.kind}{n.path ? ` · ${n.path}` : ""}</span>
+                    </li>
+                  ))}
+                  {repo.map.nodes.length > 8 && <li className="text-muted">+{repo.map.nodes.length - 8} more</li>}
+                </ul>
+              )}
+            </>
+          )}
+          <button type="button" className="w-fit text-xs text-muted underline" disabled={busy}
+            onClick={() => { if (me) { setBusy(true); api.removeRepo(room.id, me.id).catch((e) => setError((e as Error).message)).finally(() => setBusy(false)); } }}>
+            Remove
+          </button>
+        </div>
+      )}
+      {error && <p role="alert" className="mt-1 text-xs text-air">{error}</p>}
     </div>
   );
 }

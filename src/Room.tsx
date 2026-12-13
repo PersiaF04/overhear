@@ -16,6 +16,12 @@ import { LiveApp } from "./features/app/LiveApp.tsx";
 export function Room({ roomId }: { roomId: string }) {
   const [pid, setPid] = useState(() => { const me = loadIdentity(roomId); return me?.key ? me.participantId : null; });
   const [consentSkipped, setConsentSkipped] = useState(false);
+  // #132: a dead saved identity got cleared by a 403 — ask for the name again.
+  useEffect(() => {
+    const rejoin = () => { setPid(null); setConsentSkipped(false); };
+    addEventListener("overhear:rejoin", rejoin);
+    return () => removeEventListener("overhear:rejoin", rejoin);
+  }, []);
   const { room, me, error, deleted } = useRoom(roomId, pid);
   const phone = useNarrow();
 

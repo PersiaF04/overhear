@@ -26,10 +26,11 @@ Nothing lands on the shared canvas until it's approved (by the host, or by every
 
 ## Demo
 
-1. `npm i`, then `npm start` (builds the UI and serves app + API on http://localhost:8787). For development: `npm run server` and `npm run dev`. Teammates on other laptops need HTTPS for the mic: `cloudflared tunnel --url http://localhost:8787`.
+1. `npm i`, then `npm start` (builds the UI and serves app + API on http://localhost:8787). For development: `npm run server` and `npm run dev`. Teammates on other laptops need HTTPS for the mic: `cloudflared tunnel --url http://localhost:8787`. To host it without the laptop (Docker, `OVERHEAR_MODEL=api`), see [docs/hosting.md](docs/hosting.md).
 2. Start a room, share the code, press **Start listening**, and talk.
 3. No mic? Use **Replay demo** to play a recorded conversation end to end.
 4. Once **Build & deploy** is live, the host can press **Save to GitHub** to back the app up in a new private repo (index.html, BRIEF.md, README.md) via the signed-in `gh` CLI. On when `gh auth status` passes at startup; force with `OVERHEAR_GITHUB=1` or off with `OVERHEAR_GITHUB=0`.
+5. Rooms and laptop-hosted apps survive a restart: they are saved under `data/rooms` and `data/apps` (`OVERHEAR_PERSIST=0` keeps them in memory). Join keys and connected accounts are never saved, so after a restart everyone joins again (the first to join becomes host) and the host reconnects accounts; a build that was running shows as failed.
 
 ### Voice front end (PolyAI + AutoCua)
 

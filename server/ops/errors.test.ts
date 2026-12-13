@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createErrorLog, errorsRoute, scrub } from "./errors.ts";
+import { clientErrorsRoute, createErrorLog, errorsRoute, scrub } from "./errors.ts";
 
 const SAID = "we should build a lunch voting board";
 const KEY = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
@@ -51,5 +51,23 @@ test("GET /api/health/errors needs the admin token header; off without OVERHEAR_
     assert.equal(((await ok.json()) as { errors: { message: string }[] }).errors[0].message, "Error: boom");
     token = undefined;
     assert.equal((await fetch(url, { headers: { "x-admin-token": "s3cret" } })).status, 404);
+  } finally { server.closeAllConnections(); server.close(); }
+});
+
+test("POST /api/client-errors records a scrubbed report; caps size and rate", async () => {
+  const lines: string[] = [];
+  const log = createErrorLog({ log: (l) => lines.push(l) });
+  const server = createServer(clientErrorsRoute(log, { maxBytes: 300, perMinute: 2, allPerMinute: 3 }));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/client-errors`;
+  const post = (body: string) => fetch(url, { method: "POST", body }).then((r) => r.status);
+  try {
+    assert.equal(await post(JSON.stringify({ kind: "error", message: `Uncaught "${SAID}" ${KEY}`, file: "/assets/index.js?t=secret", line: 3, col: 9 })), 204);
+    assert.equal(log.list()[0].message, 'error: Uncaught "…" [redacted] at /assets/index.js:3:9');
+    assert.equal(log.list()[0].source, "client");
+    assert.equal(await post("x".repeat(400)), 413);
+    assert.equal(await post("{}"), 429); // third from this address in a minute
+    assert.equal((await fetch(url)).status, 405);
+    assert.doesNotMatch(lines.join("\n"), /lunch voting|sk-ant|secret/);
   } finally { server.closeAllConnections(); server.close(); }
 });

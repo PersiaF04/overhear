@@ -68,3 +68,35 @@ export function errorsRoute(log: ErrorLog, token = () => process.env.OVERHEAR_AD
     res.end(JSON.stringify(status === 200 ? { errors: log.list() } : { error: status === 404 ? "not found" : status === 405 ? "method not allowed" : "unauthorized" }));
   };
 }
+
+const num = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? Math.trunc(v) : 0;
+
+/** POST /api/client-errors: a browser error report. Size-capped, rate-limited per address and overall; keeps no page content. */
+export function clientErrorsRoute(log: ErrorLog, { maxBytes = 2048, perMinute = 10, allPerMinute = 60, now = Date.now } = {}) {
+  let windowStart = 0; let all = 0; const byAddr = new Map<string, number>();
+  const allowed = (addr: string) => {
+    if (now() - windowStart >= 60_000) { windowStart = now(); all = 0; byAddr.clear(); }
+    const n = (byAddr.get(addr) ?? 0) + 1;
+    if (n > perMinute || all >= allPerMinute) return false;
+    byAddr.set(addr, n); all++;
+    return true;
+  };
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    const reply = (status: number) => { res.writeHead(status, { "cache-control": "no-store" }); res.end(); };
+    if (req.method !== "POST") return reply(405);
+    if (!allowed(req.socket.remoteAddress ?? "")) { req.resume(); return reply(429); }
+    let body = ""; let over = false;
+    req.setEncoding("utf8");
+    req.on("data", (d: string) => { if (over) return; body += d; if (body.length > maxBytes) { over = true; reply(413); } });
+    req.on("end", () => {
+      if (over) return;
+      let r: Record<string, unknown>;
+      try { r = JSON.parse(body) as Record<string, unknown>; } catch { return reply(400); }
+      if (!r || typeof r.message !== "string") return reply(400);
+      const kind = r.kind === "rejection" ? "unhandled rejection" : "error";
+      const file = typeof r.file === "string" ? r.file.split(/[?#]/)[0].slice(-80) : "";
+      log.capture("client", `${kind}: ${r.message}${file ? ` at ${file}:${num(r.line)}:${num(r.col)}` : ""}`);
+      reply(204);
+    });
+  };
+}

@@ -94,7 +94,8 @@ export function BuildPanel({ room, me }: PanelProps) {
         ? <a href={build.repo} target="_blank" rel="noopener noreferrer" className="text-sm underline">Open repo ↗</a>
         : build.repoSaving
           ? <p className="text-sm text-muted" aria-live="polite">Saving to GitHub…</p>
-          : isHost && <button type="button" className="btn h-10 w-full" disabled={busy} onClick={saveRepo}>Save to GitHub</button>)}
+          : isHost && (room.accounts?.github || room.accounts?.serverDefaults.github) &&
+            <button type="button" className="btn h-10 w-full" disabled={busy} onClick={saveRepo}>Save to GitHub</button>)}
       {build.status === "live" && build.repoError && !build.repoSaving && <p role="alert" className="text-sm text-air">{build.repoError}</p>}
       {build.status === "failed" && (
         <>

@@ -73,7 +73,8 @@ const steerByVoice = (inner: Coordinator): Coordinator => ({
   onUtterance(roomId, u) {
     const text = voiceChange(u.text); const room = rooms.get(roomId);
     if (text && !u.ignored && room && room.build.status !== "idle" && room.participants.some((p) => p.id === u.speakerId)) {
-      try { steer.change(roomId, u.speakerId, text); return; } catch { /* not steerable now: let the agents hear it */ }
+      // A claimed shared-mic voice steers as that voice, not as its claimer: a mic can't prove who spoke (#104).
+      try { steer.change(roomId, u.voiceId ?? u.speakerId, text); return; } catch { /* not steerable now: let the agents hear it */ }
     }
     inner.onUtterance(roomId, u);
   },

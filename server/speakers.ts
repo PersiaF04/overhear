@@ -30,8 +30,6 @@ function move(room: RoomState, u: Utterance, to: Participant, voiceId: string | 
  * #163: a claim needs the host's voice matching on and the claimer's explicit voice consent (docs/privacy.md). */
 export function claim(room: RoomState, who: Participant, speaker: Participant, remove: boolean, voiceConsent = false, at = Date.now()): Participant {
   if (!isSpeaker(speaker)) throw new RoomError(400, "only a shared-mic speaker can be claimed");
-  // voice/shared_mic.py posts every voice it can't tell apart as "Shared mic": it is many people, so nobody can claim it.
-  if (!remove && speaker.name === SHARED_MIC) throw new RoomError(400, "Shared mic is everyone the mic couldn't tell apart, so it can't be claimed.");
   if (remove) {
     if (!speaker.claimedBy) return speaker;
     if (who.id !== speaker.claimedBy && who.id !== room.hostId) throw new RoomError(403, "only whoever claimed it or the host can undo that");
@@ -41,6 +39,8 @@ export function claim(room: RoomState, who: Participant, speaker: Participant, r
   }
   if (isSpeaker(who)) throw new RoomError(400, "a shared-mic speaker can't claim another");
   if (!room.voiceMatching) throw new RoomError(403, "Voice matching is off. The host can turn it on in the room settings.");
+  // voice/shared_mic.py posts every voice it can't tell apart as "Shared mic": it is many people, so nobody can claim it.
+  if (speaker.name === SHARED_MIC) throw new RoomError(400, "Shared mic is everyone the mic couldn't tell apart, so it can't be claimed.");
   if (!voiceConsent) throw new RoomError(400, "Saying \"That's me\" links your voice to your name. Agree to voice matching first.");
   if (speaker.claimedBy && speaker.claimedBy !== who.id) throw new RoomError(409, "someone else has claimed this voice");
   who.voiceConsentAt ??= at;

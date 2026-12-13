@@ -10,7 +10,7 @@
 
 ## At a glance
 
-[![Overhear at a glance: five layers. The team at the table talks out loud and says "helper, ..." to steer, and the host (or everyone) approves each change. On each laptop in Chrome, Start listening sends that person's own mic (own mic = own speaker) to browser speech recognition and finished lines to the room server; the laptop shows the shared Excalidraw canvas with the live transcript, approval cards with what was said and a preview, and live notes. The room server keeps rooms in memory (transcript, notes, votes, canvas), receives votes, streams state back over SSE, and can play a recorded demo conversation. New lines go to the agent team: a coordinator batches lines and interrupts on "helper, ...", and runs the Scribe (writes notes), the Sketcher (draws mockups) and the Architect (draws architecture), each calling Claude (claude -p) per turn; their proposals and notes go back to the room server.](docs/architecture/overview.svg)](docs/architecture/overview.svg)
+[![Overhear at a glance: five layers. The team at the table talks out loud and says "helper, ..." to steer, and the host (or everyone) approves each change. On each laptop in Chrome, Start listening sends that person's own mic (own mic = own speaker) to browser speech recognition and finished lines to the room server; the laptop shows the shared Excalidraw canvas with the live transcript, approval cards with what was said and a preview, and live notes. The room server keeps rooms in memory (transcript, notes, votes, canvas), receives votes, streams state back over SSE, and can play a recorded demo conversation. New lines go to the agent team: a coordinator batches lines and interrupts on "helper, ...", and runs the Scribe (writes notes), the Sketcher (draws mockups) and the Architect (draws architecture), each calling Claude (claude -p) per turn; their proposals and notes go back to the room server. On the right, the laptop can sign in (optional): the room server's sign-in keeps you the same person on every device while guests need no account, and it exchanges a one-time code with GitHub or Google sign-in (OAuth with PKCE) without keeping any provider token.](docs/architecture/overview.svg)](docs/architecture/overview.svg)
 
 Editable source: [`docs/architecture/overview.excalidraw`](docs/architecture/overview.excalidraw) (open it at [excalidraw.com](https://excalidraw.com) via *Open*). Re-render with `node docs/architecture/render.mjs docs/architecture/overview.excalidraw`. The model behind it is [`docs/architecture/architecture.yaml`](docs/architecture/architecture.yaml).
 
@@ -26,10 +26,11 @@ Nothing lands on the shared canvas until it's approved (by the host, or by every
 
 ## Demo
 
-1. `npm i`, then `npm start` (builds the UI and serves app + API on http://localhost:8787). For development: `npm run server` and `npm run dev`. Teammates on other laptops need HTTPS for the mic: `cloudflared tunnel --url http://localhost:8787`.
+1. `npm i`, then `npm start` (builds the UI and serves app + API on http://localhost:8787). For development: `npm run server` and `npm run dev`. Teammates on other laptops need HTTPS for the mic: `cloudflared tunnel --url http://localhost:8787`. To host it without the laptop (Docker, `OVERHEAR_MODEL=api`), see [docs/hosting.md](docs/hosting.md).
 2. Start a room, share the code, press **Start listening**, and talk.
 3. No mic? Use **Replay demo** to play a recorded conversation end to end.
 4. Once **Build & deploy** is live, the host can press **Save to GitHub** to back the app up in a new private repo (index.html, BRIEF.md, README.md) via the signed-in `gh` CLI. On when `gh auth status` passes at startup; force with `OVERHEAR_GITHUB=1` or off with `OVERHEAR_GITHUB=0`.
+5. Rooms and laptop-hosted apps survive a restart: they are saved under `data/rooms` and `data/apps` (`OVERHEAR_PERSIST=0` keeps them in memory). Join keys and connected accounts are never saved, so after a restart everyone joins again (the first to join becomes host) and the host reconnects accounts; a build that was running shows as failed.
 
 ### Voice front end (PolyAI + AutoCua)
 
@@ -52,7 +53,11 @@ When several people share one laptop mic, run this on that laptop instead of pre
 1. `voice/.venv/Scripts/pip install -r voice/requirements.txt`, and put `ELEVENLABS_API_KEY` in `voice/.env`.
 2. `voice/.venv/Scripts/python voice/shared_mic.py --room ABCDE [--server http://localhost:8787]`. Ctrl+C stops it.
 
-Each voice joins the room as Speaker 1, Speaker 2, ... with its own mute button (the agents ignore muted speakers). Audio goes to ElevenLabs speech-to-text with `diarize=true` in ~12 s chunks, so speaker numbers may shift between chunks. There's no echo guard: keep speakers quiet or use headphones. None of the hackathon partners offer diarization, so this uses ElevenLabs.
+Each voice joins the room as Speaker 1, Speaker 2, ... with its own mute button (the agents ignore muted speakers). Audio streams to ElevenLabs realtime speech-to-text (`scribe_v3_live`, `diarize=true`), so each line shows up after a short pause; `--batch` uses the old ~12 s chunks, in which ElevenLabs renumbers speakers every chunk. Realtime speaker ids hold all session; for stable speakers in `--batch` also install `voice/requirements-speakers.txt` (SpeechBrain's ECAPA voice model, CPU only, ~80 MB on first run): each chunk's voices are then matched to the session's known voices by cosine similarity (`OVERHEAR_SPEAKER_THRESHOLD`, default 0.75). Without it, speaker numbers may shift between chunks. Echo guard: a heard line that closely matches something Overhear or another participant said in the last minute (the spoken-mode lines, Researcher posts) is dropped, so the helper's voice doesn't come back as a speaker. It matches text, not audio: a person repeating a recent line word for word is dropped too. None of the hackathon partners offer diarization, so this uses ElevenLabs. Anyone in the room can tap a speaker and say "That's me" to take that voice's lines as their own ([docs/shared-mic.md](docs/shared-mic.md)).
+
+### End-to-end tests
+
+`npm run build && npx playwright test` starts the real server (`e2e/server.ts`) on a free port with `OVERHEAR_AGENTS=off` and `OVERHEAR_MODEL=fake`, then runs `e2e/smoke.spec.ts` on desktop and iPhone 13 viewports: start a room, type a line, build, open the app, and a guest joins and sees the transcript. `OVERHEAR_MODEL=fake` is for tests only: builds return a fixed small page and agents a fixed "nothing to add". CI runs it in the `e2e` job.
 
 ## Architecture (C4)
 

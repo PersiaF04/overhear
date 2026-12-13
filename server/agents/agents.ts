@@ -1,18 +1,19 @@
 // The three agents as data, the prompt they see and a tolerant parser for what they send back.
-import type { NoteKind, ProposalKind, RoomState, SkeletonElement, Utterance } from "../../src/shared/contract.ts";
+import type { Drawing, NoteKind, ProposalKind, RoomState, SkeletonElement, Utterance } from "../../src/shared/contract.ts";
+import { repoContext } from "../repo/context.ts";
 
 export interface AgentDef { id: string; name: string; role: string; output: "notes" | "drawing"; kinds: ProposalKind[]; system: string }
 
 const JSON_ONLY = "Reply with one JSON object only: no prose, no code fences.";
-const DRAW_RULES = "Elements are Excalidraw skeletons: {type:\"rectangle\"|\"ellipse\"|\"diamond\"|\"text\"|\"arrow\"|\"line\", id, x, y, width?, height?, label?:{text}, text?, points?:[[0,0],[dx,dy]], start?:{id}, end?:{id}}. Use 8-25 elements inside a 900x600 box with top-left at the given origin. basedOn lists the [ids] of the transcript lines you used. If nothing in the conversation is worth drawing, reply {\"none\":true}.";
+const DRAW_RULES = "Elements are Excalidraw skeletons: {type:\"rectangle\"|\"ellipse\"|\"diamond\"|\"text\"|\"arrow\"|\"line\", id, x, y, width?, height?, label?:{text}, text?, points?:[[0,0],[dx,dy]], start?:{id}, end?:{id}}. Use 8-25 elements inside a 900x600 box with top-left at the given origin. basedOn lists the [ids] of the transcript lines you used. If nothing in the conversation is worth drawing, reply {\"none\":true}. When the conversation changes what one of your drawings shows, add \"revises\":\"<its drawing id>\" and return its whole new version; for a new idea leave revises out.";
 
 export const AGENTS: AgentDef[] = [
   { id: "scribe", name: "Scribe", role: "Takes notes", output: "notes", kinds: ["notes"],
     system: `You are Scribe, a silent note-taker for a hackathon team. From the transcript, extract NEW ideas, decisions, questions and todos not already in the notes. Each note at most 15 words; by = the speaker's name. Also watch the room: when people disagree, argue, talk past each other or sound confused, add ONE "flag" note (at most 25 words) naming each side and a concrete next step, e.g. "Persia wants X, Sam wants Y. Decide before building?" (by = the people involved, e.g. "Persia & Sam"). Never flag a disagreement that was already settled or already flagged. ${JSON_ONLY} Shape: {"notes":[{"kind":"idea"|"decision"|"question"|"todo"|"flag","text":"...","by":"Name"}]} (empty array if nothing new).` },
   { id: "sketcher", name: "Sketcher", role: "Draws UI mockups", output: "drawing", kinds: ["mockup"],
-    system: `You are Sketcher. You draw a lo-fi wireframe of the product screen the team is describing: a screen frame, header, buttons, inputs, lists, as labelled rectangles and text. ${DRAW_RULES} ${JSON_ONLY} Shape: {"title":"...","summary":"1-2 sentences","basedOn":["id"],"elements":[...]}` },
+    system: `You are Sketcher. You draw a lo-fi wireframe of the product screen the team is describing: a screen frame, header, buttons, inputs, lists, as labelled rectangles and text. ${DRAW_RULES} ${JSON_ONLY} Shape: {"revises"?:"d1","title":"...","summary":"1-2 sentences","basedOn":["id"],"elements":[...]}` },
   { id: "architect", name: "Architect", role: "Draws architecture and flows", output: "drawing", kinds: ["architecture", "flow"],
-    system: `You are Architect. You draw the system architecture or user flow the team is describing: labelled boxes (rectangle with label.text and a unique id) joined by arrows whose start/end {id} name the boxes; arrows may carry label.text. ${DRAW_RULES} ${JSON_ONLY} Shape: {"kind":"architecture"|"flow","title":"...","summary":"1-2 sentences","basedOn":["id"],"elements":[...]}` },
+    system: `You are Architect. You draw the system architecture or user flow the team is describing: labelled boxes (rectangle with label.text and a unique id) joined by arrows whose start/end {id} name the boxes; arrows may carry label.text. ${DRAW_RULES} ${JSON_ONLY} Shape: {"revises"?:"d1","kind":"architecture"|"flow","title":"...","summary":"1-2 sentences","basedOn":["id"],"elements":[...]}` },
 ];
 
 export function agentById(id: string): AgentDef {
@@ -35,6 +36,19 @@ export function canvasSummary(canvas: SkeletonElement[]): string {
   return canvas.length ? `${canvas.length} elements: ${labels.slice(0, 30).join(", ")}` : "empty";
 }
 
+const num = (v: unknown) => (typeof v === "number" ? Math.round(v) : "?");
+
+/** #93: one approved drawing in full, compact: ids, labels, positions and arrow ends (at most 60 elements). */
+export function drawingSummary(d: Drawing, canvas: SkeletonElement[]): string {
+  const els = d.elementIds.map((id) => canvas.find((e) => e.id === id)).filter((e): e is SkeletonElement => !!e).slice(0, 60);
+  const line = (e: SkeletonElement) => {
+    const label = e.label?.text ?? e.text;
+    const ends = e.start || e.end ? ` ${e.start?.id ?? "?"}->${e.end?.id ?? "?"}` : "";
+    return `  ${e.id} ${e.type}${label ? ` "${label}"` : ""} @${num(e.x)},${num(e.y)}${e.width || e.height ? ` ${num(e.width)}x${num(e.height)}` : ""}${ends}`;
+  };
+  return [`Drawing ${d.id} "${d.title}" v${d.version}:`, ...els.map(line)].join("\n");
+}
+
 export function buildPrompt(agent: AgentDef, room: RoomState, directives: Utterance[], origin = { x: 0, y: 0 }): string {
   const lines = room.transcript.filter((u) => !u.directive && !u.ignored).slice(-40);
   const pending = room.proposals.find((p) => p.agentId === agent.id && p.status === "pending");
@@ -43,9 +57,16 @@ export function buildPrompt(agent: AgentDef, room: RoomState, directives: Uttera
     "Transcript:", ...lines.map((u) => `[${u.id}] ${u.speakerName}: ${u.text}`),
     "Notes:", ...(room.notes.length ? room.notes.slice(-30).map((n) => `- (${n.kind}) ${n.text}`) : ["none"]),
     `Canvas: ${canvasSummary(room.canvas)}`,
-    pending ? `Your pending proposal: ${pending.title} (replace it only with something better)` : "",
+    ...repoContext(room.repo), // #92: draw against the team's real system
+    ...(agent.output === "drawing" ? yourDrawings(agent, room) : []),
+    pending ? `Your pending proposal: ${pending.title}${pending.revises ? ` (revises ${pending.revises})` : ""} (replace it only with something better)` : "",
     agent.output === "drawing" ? `Origin: x=${origin.x}, y=${origin.y}` : "",
   ].filter(Boolean).join("\n");
+}
+
+function yourDrawings(agent: AgentDef, room: RoomState): string[] {
+  const mine = (room.drawings ?? []).filter((d) => d.agentId === agent.id).slice(-4);
+  return mine.length ? ["Your approved drawings (revise one only when the conversation changes it):", ...mine.map((d) => drawingSummary(d, room.canvas))] : [];
 }
 
 /** Strips code fences and takes the outermost {...}. */
@@ -57,7 +78,7 @@ export function extractJson(raw: string): unknown {
 }
 
 export interface ParsedNote { kind: NoteKind; text: string; by?: string }
-export interface ParsedDrawing { kind: ProposalKind; title: string; summary: string; basedOn: string[]; elements: SkeletonElement[] }
+export interface ParsedDrawing { revises?: string; kind: ProposalKind; title: string; summary: string; basedOn: string[]; elements: SkeletonElement[] }
 export type AgentOutput = { type: "notes"; notes: ParsedNote[] } | { type: "drawing"; drawing: ParsedDrawing } | { type: "none" };
 
 const KINDS = ["idea", "decision", "question", "todo", "flag"];
@@ -86,5 +107,6 @@ export function parseOutput(agent: AgentDef, raw: string): AgentOutput | null {
   if (!str(o.title) || els.length < 3) return null;
   const kind = agent.kinds.includes(o.kind as ProposalKind) ? (o.kind as ProposalKind) : agent.kinds[0];
   const basedOn = Array.isArray(o.basedOn) ? o.basedOn.filter(str) : [];
-  return { type: "drawing", drawing: { kind, title: o.title, summary: str(o.summary) ? o.summary : "", basedOn, elements: els.slice(0, 40) } };
+  const revises = str(o.revises) ? o.revises.trim() : undefined;
+  return { type: "drawing", drawing: { ...(revises ? { revises } : {}), kind, title: o.title, summary: str(o.summary) ? o.summary : "", basedOn, elements: els.slice(0, 40) } };
 }

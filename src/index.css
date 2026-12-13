@@ -23,6 +23,9 @@
 }
 
 html, body, #root { height: 100%; }
+
+/* One quiet entrance on the landing page; motion-safe: gates it for reduced motion. */
+@keyframes enter { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
 body {
   margin: 0;
   background: var(--color-ground);

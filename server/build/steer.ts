@@ -4,6 +4,7 @@ import type { BuildChange, BuildState, RoomState } from "../../src/shared/contra
 import type { RunModel } from "../ports.ts";
 import type { Deploy } from "./deploy.ts";
 import { ONESHOT_RULES } from "./kit.ts";
+import { publish, type Atomic } from "../persist/apps.ts";
 import { BUILD_TIMEOUT_MS, PHONE_READY, describeProgress, extractHtml, type BuildOptions } from "./builder.ts";
 import { RoomError } from "../room.ts";
 
@@ -28,9 +29,10 @@ export interface SteerDeps {
   now?: () => number;
   /** Link to one exact version (laptop hosting: /apps/:room/v/:n/); default: the deploy URL. */
   versionUrl?: (roomId: string, n: number, url: string) => string;
+  atomic?: Atomic;
 }
 
-export function createSteer({ rooms, run, deploy, build, built, jobs, history, previews = new Map(), now = Date.now, versionUrl = (_r: string, _n: number, u: string) => u }: SteerDeps) {
+export function createSteer({ rooms, run, deploy, build, built, jobs, history, previews = new Map(), atomic, now = Date.now, versionUrl = (_r: string, _n: number, u: string) => u }: SteerDeps) {
   /** The change being written right now per room, so a newer change can take over and include it. */
   const editing = new Map<string, { ac: AbortController; texts: string[] }>();
   const room = (id: string) => { const r = rooms.get(id); if (!r) throw new RoomError(404, "room not found"); return r; };
@@ -69,16 +71,15 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, p
       const out = extractHtml(text);
       previews.set(roomId, out);
       rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: "Putting your change online", previewRev: ++rev });
-      const url = await deploy(roomId, out);
-      built.set(roomId, out);
-      history.set(roomId, [...history.get(roomId) ?? [], out]);
+      const url = await publish(roomId, out, { built, history, deploy, atomic });
       const versions = room(roomId).build.versions ?? [];
       rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url,
         versions: [...versions, { n: versions.length + 1, url: versionUrl(roomId, versions.length + 1, url), at: now(), change: what }] });
     } catch (e) {
       if (ac.signal.aborted) return; // a newer change took over and includes this one
       editing.delete(roomId);
-      rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", error: `That change didn't work: ${String((e as Error)?.message ?? e).slice(0, 150)}` });
+      previews.set(roomId, html); // the live page is unchanged, so the preview goes back to it (no half-written edit)
+      rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", previewRev: ++rev, error: `That change didn't work: ${String((e as Error)?.message ?? e).slice(0, 150)}` });
       throw e;
     }
   }
@@ -138,12 +139,11 @@ export function createSteer({ rooms, run, deploy, build, built, jobs, history, p
       const versions = r.build.versions ?? [];
       if (r.build.status !== "live" || versions.length < 2 || pages.length < 2) throw new RoomError(409, "nothing to undo yet");
       const back = pages[pages.length - 2]; const to = versions[versions.length - 2].n;
+      if (!back) throw new RoomError(409, `version ${to} couldn't be loaded`); // its saved file was unreadable at startup
       const job = (jobs.get(roomId) ?? Promise.resolve()).catch(() => {}).then(async () => {
         rooms.setBuild(roomId, { status: "deploying", stage: "publishing", step: `Going back to version ${to}` });
         try {
-          const url = await deploy(roomId, back);
-          built.set(roomId, back);
-          history.set(roomId, [...history.get(roomId) ?? [], back]);
+          const url = await publish(roomId, back, { built, history, deploy, atomic });
           const vs = room(roomId).build.versions ?? [];
           rooms.setBuild(roomId, { status: "live", stage: undefined, step: "Live", url, versions: [...vs, { n: vs.length + 1, url: versionUrl(roomId, vs.length + 1, url), at: now(), change: `Back to version ${to}` }] });
         } catch (e) {

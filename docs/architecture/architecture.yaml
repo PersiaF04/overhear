@@ -13,8 +13,28 @@ externalSystems:
     description: Web Speech API in Chrome, one mic per laptop
   - id: claude
     name: Claude (claude -p)
-    description: Headless Claude Code runs each agent turn
+    description: Headless Claude Code runs each agent turn; hosted, OVERHEAR_MODEL=api calls the Anthropic Messages API instead
+  - id: elevenlabs
+    name: ElevenLabs
+    description: Speech-to-text diarisation for shared mics and text-to-speech for spoken replies
+  - id: appapi
+    name: The app's own API
+    description: Whatever external service a built app calls through the app-key proxy
+  - id: github
+    name: GitHub
+    description: An existing repo a room brings in (#92), read over the REST API and raw files
+  - id: oauth
+    name: GitHub and Google sign-in
+    description: Optional OAuth (code + PKCE) so a person stays themselves across devices (#94)
 containers:
+  - id: sharedmic
+    name: Shared mic diarisation
+    technology: Python, ElevenLabs STT
+    description: One mic on the table; each voice is attributed to a person
+  - id: voiceagent
+    name: Voice agent front end
+    technology: Python (PolyAI)
+    description: Joins the room like a person and talks through the idea aloud
   - id: ui
     name: Room UI
     technology: React 19, Vite, Tailwind v4, Excalidraw
@@ -31,14 +51,40 @@ containers:
     name: Replay script
     technology: JSON fixtures
     description: Recorded conversation and agent outputs for the offline demo
+  - id: vault
+    name: Per-room accounts vault
+    technology: Node 22 (server/accounts.ts), in memory
+    description: Host tokens for Vercel, GitHub and the AI builder; write-only, never broadcast
+  - id: appproxy
+    name: App-key proxy
+    technology: Node 22 (server routes)
+    description: A built app calls secrets.fetch; the server attaches the room's key and calls the API
+  - id: auth
+    name: Sign-in
+    technology: Node 22 (server/auth/*), signed cookies, data/users.json
+    description: Optional accounts; guests still join by link. Lists your rooms and gives your join key to each device
+  - id: datastore
+    name: One-shot app data store
+    technology: JSON files on the server (server/backends/store.ts)
+    description: Data saved by one-shot apps survives restarts and redeploys
 relations:
   - { from: teammate, to: ui, description: Talks and approves, technology: browser }
   - { from: ui, to: webspeech, description: Transcribes own mic, technology: Web Speech API }
   - { from: ui, to: server, description: Sends lines and votes; receives room state, technology: HTTPS JSON + SSE }
+  - { from: sharedmic, to: elevenlabs, description: Diarises the room's voices, technology: ElevenLabs STT }
+  - { from: sharedmic, to: server, description: Speaker lines, one per voice }
+  - { from: voiceagent, to: server, description: Joins the room and talks like a person }
+  - { from: server, to: elevenlabs, description: Speaks replies aloud, technology: ElevenLabs TTS }
   - { from: server, to: coordinator, description: New lines and directives }
-  - { from: coordinator, to: claude, description: One prompt per agent turn, technology: claude -p JSON }
+  - { from: coordinator, to: claude, description: One prompt per agent turn, technology: claude -p JSON or streamed Messages API }
   - { from: coordinator, to: server, description: Notes and proposals }
   - { from: replay, to: server, description: Plays the demo conversation }
+  - { from: server, to: github, description: Reads a repo's tree and key files to map it, technology: HTTPS REST }
+  - { from: ui, to: vault, description: Tokens once, write-only, technology: HTTPS JSON }
+  - { from: ui, to: auth, description: Sign in, my rooms, my key, technology: HTTPS JSON + cookie }
+  - { from: auth, to: oauth, description: Exchanges the code once; keeps no provider token, technology: HTTPS OAuth 2 }
+  - { from: server, to: datastore, description: Reads and writes built-app data }
+  - { from: appproxy, to: appapi, description: Calls with the room's key, technology: HTTPS }
 flows:
   - name: Talk to drawing
     steps:
@@ -50,3 +96,13 @@ flows:
     steps:
       - Someone says "helper, ..."; the line is marked as a directive.
       - The coordinator interrupts the matching agent and re-runs it with the instruction first.
+  - name: Shared mic at the table
+    steps:
+      - One mic on the table hears the whole room; ElevenLabs splits the audio by voice.
+      - Each line reaches the server already tagged with its speaker, so one voice is one person.
+      - The voice agent front end listens like another teammate and speaks its replies aloud.
+  - name: One-shot app
+    steps:
+      - The host picks One shot; the builder writes a working app that saves its data.
+      - The app's reads and writes go to the one-shot data store, so data survives redeploys.
+      - When the app needs its own API, it calls secrets.fetch; the app-key proxy attaches the room's key — the key never reaches the page.

@@ -1,11 +1,20 @@
 // Typed helpers for every route in src/shared/contract.ts.
-import { API, type AccountKind, type AppKey, type ApprovalMode, type BuildMode, type ConnectedAccount, type Note, type NoteKind, type Participant, type Proposal, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
+import { API, type AccountKind, type AppKey, type ApprovalMode, type BuildMode, type ConnectedAccount, type ExportedIssue, type Note, type NoteKind, type Participant, type Proposal, type Recap, type RoomState, type Utterance, type Vote } from "../shared/contract.ts";
 
 /** Headers for a POST in a room: the secret this browser got when it joined (#54). */
 export function authHeaders(url: string): Record<string, string> {
   const room = /\/api\/rooms\/([^/]+)\//.exec(url)?.[1];
   const key = room ? loadIdentity(decodeURIComponent(room))?.key : undefined;
-  return { "content-type": "application/json", ...(key ? { "x-overhear-key": key } : {}) };
+  const create = url === API.createRoom ? createToken() : undefined;
+  return { "content-type": "application/json", ...(key ? { "x-overhear-key": key } : {}), ...(create ? { "x-overhear-create-token": create } : {}) };
+}
+
+/** OVERHEAR_CREATE_TOKEN (docs/hosting.md): the owner opens the site once as /?create=<token>; this browser keeps it
+ * for this origin and sends it only when starting a room. Never in the bundle. */
+function createToken(): string | undefined {
+  const fromUrl = typeof location === "undefined" ? null : new URLSearchParams(location.search).get("create");
+  if (fromUrl) { localStorage.setItem("overhear:create-token", fromUrl); history.replaceState(null, "", location.pathname); }
+  return fromUrl ?? (typeof localStorage === "undefined" ? undefined : localStorage.getItem("overhear:create-token") ?? undefined);
 }
 
 async function call<T>(url: string, body?: unknown): Promise<T> {
@@ -14,7 +23,15 @@ async function call<T>(url: string, body?: unknown): Promise<T> {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error ?? `HTTP ${res.status}`);
+    // #132: the server lost this room's key hashes — the saved identity is dead; clear it and re-prompt.
+    if (res.status === 403 && /join the room again/i.test(String(err.error))) {
+      const room = /\/api\/rooms\/([^/]+)\//.exec(url)?.[1];
+      if (room) {
+        localStorage.removeItem(key(decodeURIComponent(room)));
+        dispatchEvent(new Event("overhear:rejoin"));
+      }
+    }
+    throw Object.assign(new Error(err.error ?? `HTTP ${res.status}`), { status: res.status });
   }
   return res.status === 204 || res.status === 202 ? (undefined as T) : res.json();
 }
@@ -35,12 +52,20 @@ export const api = {
   replay: (roomId: string, script = "demo") => call<void>(API.replay(roomId), { script }),
   mute: (roomId: string, participantId: string, targetId: string, muted: boolean) =>
     call<void>(API.mute(roomId), { participantId, targetId, muted }),
+  /** docs/shared-mic.md: "That's me" — claim a shared-mic voice, or give it back (remove). */
+  claimSpeaker: (roomId: string, participantId: string, speakerId: string, remove = false) =>
+    call<void>(API.claimSpeaker(roomId, speakerId), { participantId, ...(remove ? { remove: true } : {}) }),
   /** docs/room-control.md: any member edits, reprioritises or removes a note; 204 when removed. */
   updateNote: (roomId: string, participantId: string, noteId: string,
     patch: { text?: string; kind?: NoteKind; priority?: Note["priority"]; remove?: true }) =>
     call<Note | void>(`/api/rooms/${roomId}/notes/${noteId}`, { participantId, ...patch }),
   build: (roomId: string, participantId: string, mode: BuildMode = "page") => call<void>(API.build(roomId), { participantId, mode }),
   saveRepo: (roomId: string, participantId: string) => call<void>(API.saveRepo(roomId), { participantId }),
+  // docs/existing-repo.md (#92): host adds a GitHub repo (202, read in background) or clears it (204).
+  addRepo: (roomId: string, participantId: string, url: string) =>
+    call<void>(API.repo(roomId), { participantId, url }),
+  removeRepo: (roomId: string, participantId: string) =>
+    call<void>(API.repo(roomId), { participantId, remove: true }),
   // docs/accounts.md: host connects a service token (400 {error} in plain words when wrong) or disconnects it (204).
   connectAccount: (roomId: string, participantId: string, kind: AccountKind, token: string) =>
     call<ConnectedAccount>(API.accounts(roomId), { participantId, kind, token }),
@@ -62,7 +87,42 @@ export const api = {
     const res = await fetch(`/api/rooms/${roomId}/build/preview`);
     return res.ok ? res.text() : null;
   },
+  // docs/privacy.md (#119)
+  consent: (roomId: string, participantId: string) =>
+    call<void>(API.consent(roomId), { participantId }),
+  setRetention: (roomId: string, participantId: string, retentionDays: number) =>
+    call<void>(API.privacy(roomId), { participantId, retentionDays }),
+  deleteData: (roomId: string, participantId: string, what: "transcript" | "room") =>
+    call<void>(API.deleteData(roomId), { participantId, what }),
+  /** Room JSON for download; the join key rides the header, never the URL. */
+  exportData: async (roomId: string): Promise<Blob> => {
+    const res = await fetch(API.exportData(roomId), { headers: authHeaders(API.exportData(roomId)) });
+    if (!res.ok) throw new Error("Couldn't export the room");
+    return res.blob();
+  },
+  // docs/recap.md (#121): what the meeting left behind — members only, key in the header.
+  recap: (roomId: string) =>
+    getJson<Recap>(`${API.recap(roomId)}?format=json`),
+  recapMarkdown: async (roomId: string): Promise<string> => {
+    const res = await fetch(`${API.recap(roomId)}?format=md`, { headers: authHeaders(API.recap(roomId)) });
+    if (!res.ok) throw new Error("Couldn't get the recap");
+    return res.text();
+  },
+  /** Host only: every todo becomes a GitHub issue in `repo` ("owner/name"); already-exported come back created:false. */
+  exportGithubIssues: (roomId: string, participantId: string, repo: string) =>
+    call<{ issues: ExportedIssue[] }>(API.exportGithubIssues(roomId), { participantId, repo }),
+  /** #122: join the launch list; 204 even when the email is already on it. */
+  waitlist: (email: string) => call<void>(API.waitlist, { email }),
 };
+
+async function getJson<T>(url: string): Promise<T> {
+  const res = await fetch(url, { headers: authHeaders(url) });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ error: res.statusText }));
+    throw Object.assign(new Error(err.error ?? `HTTP ${res.status}`), { status: res.status });
+  }
+  return res.json();
+}
 
 export interface Identity { participantId: string; name: string; key?: string }
 const key = (roomId: string) => `overhear:${roomId}`;

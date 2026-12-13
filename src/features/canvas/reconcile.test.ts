@@ -22,8 +22,21 @@ test("growth appends the new ids and still replaces changed ones", () => {
 test("shrink removes absent ids but keeps local-only elements", () => {
   const scene = [el("a"), el("b"), el("mine")];
   const { elements, added } = reconcileScene(scene, new Set(["a", "b"]), [el("a")]);
-  assert.deepEqual(ids(elements), ["mine", "a"]);
+  assert.deepEqual(ids(elements), ["a", "mine"]);
   assert.deepEqual(ids(added), []);
+});
+
+test("local edits to a surviving approved element are kept", () => {
+  const scene: { id: string; x?: number }[] = [{ id: "a", x: 999 }, el("b")];
+  const next = [el("a"), el("b")]; // same ids: unchanged content server-side
+  const { elements } = reconcileScene<{ id: string; x?: number }>(scene, new Set(["a", "b"]), next);
+  assert.equal(elements[0].x, 999); // the scene version, not the snapshot copy
+});
+
+test("new elements land under local annotations drawn on top", () => {
+  const scene = [el("a"), el("mine")]; // "mine" was drawn above approved "a"
+  const { elements } = reconcileScene(scene, new Set(["a"]), [el("a"), el("x")]);
+  assert.deepEqual(ids(elements), ["a", "x", "mine"]);
 });
 
 test("local elements survive an unchanged or empty snapshot", () => {

@@ -14,7 +14,7 @@ async function call<T>(url: string, body?: unknown): Promise<T> {
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ error: res.statusText }));
-    throw new Error(err.error ?? `HTTP ${res.status}`);
+    throw Object.assign(new Error(err.error ?? `HTTP ${res.status}`), { status: res.status });
   }
   return res.status === 204 || res.status === 202 ? (undefined as T) : res.json();
 }
@@ -44,6 +44,11 @@ export const api = {
     call<Note | void>(`/api/rooms/${roomId}/notes/${noteId}`, { participantId, ...patch }),
   build: (roomId: string, participantId: string, mode: BuildMode = "page") => call<void>(API.build(roomId), { participantId, mode }),
   saveRepo: (roomId: string, participantId: string) => call<void>(API.saveRepo(roomId), { participantId }),
+  // docs/existing-repo.md (#92): host adds a GitHub repo (202, read in background) or clears it (204).
+  addRepo: (roomId: string, participantId: string, url: string) =>
+    call<void>(API.repo(roomId), { participantId, url }),
+  removeRepo: (roomId: string, participantId: string) =>
+    call<void>(API.repo(roomId), { participantId, remove: true }),
   // docs/accounts.md: host connects a service token (400 {error} in plain words when wrong) or disconnects it (204).
   connectAccount: (roomId: string, participantId: string, kind: AccountKind, token: string) =>
     call<ConnectedAccount>(API.accounts(roomId), { participantId, kind, token }),

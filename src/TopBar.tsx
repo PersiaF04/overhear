@@ -5,6 +5,7 @@ import { AccountsMenu } from "./features/accounts/AccountsMenu.tsx";
 import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 import { DemoMenu } from "./features/demo/DemoMenu.tsx";
 import { JoinQr } from "./features/share/JoinQr.tsx";
+import { PrivacyMenu } from "./features/privacy/PrivacyMenu.tsx";
 
 export function TopBar({ room, me }: PanelProps) {
   const [copied, setCopied] = useState<string | null>(null);
@@ -14,7 +15,7 @@ export function TopBar({ room, me }: PanelProps) {
     setTimeout(() => setCopied(null), 1500);
   }
   return (
-    <header className="col-span-3 flex items-center gap-4 border-b border-line bg-panel px-4">
+    <header className="col-span-3 flex items-center gap-4 border-b border-line bg-panel px-4 max-[900px]:gap-2 max-[900px]:overflow-x-auto">
       <a href="/" className="flex items-center gap-2 text-xl font-semibold tracking-tight">
         <span className="size-2.5 rounded-full bg-air" aria-hidden /><span className="max-[900px]:sr-only">Overhear</span>
       </a>
@@ -25,6 +26,7 @@ export function TopBar({ room, me }: PanelProps) {
       <JoinQr roomId={room.id} />
       <div id="agents-slot" className="min-w-0 flex-1 max-[900px]:hidden"><AgentsStrip room={room} me={me} /></div>
       <AccountsMenu room={room} me={me} />
+      <PrivacyMenu room={room} me={me} />
       <People room={room} me={me} />
       <div className="max-[900px]:hidden"><DemoMenu room={room} me={me} /></div>
     </header>
@@ -62,7 +64,10 @@ function People({ room, me }: PanelProps) {
           {people.slice(0, 4).map((p) => <span key={p.id} className="size-2.5 rounded-full ring-2 ring-panel" style={{ background: p.color }} />)}
         </span>
         <span className="font-medium">{people.length} {people.length === 1 ? "person" : "people"}</span>
-        {live > 0 && <span className="text-muted">· {live} listening</span>}
+        {/* #119: nobody is listened to without it showing — a live dot and count while anyone's mic is on. */}
+        {live > 0 && <span className="flex items-center gap-1.5 text-air" role="status" aria-live="polite">
+          <span className="size-2 rounded-full bg-air motion-safe:animate-pulse" aria-hidden />{live} listening
+        </span>}
         <span className="text-muted" aria-hidden>{open ? "▴" : "▾"}</span>
       </button>
       {open && (

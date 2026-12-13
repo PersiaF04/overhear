@@ -67,7 +67,8 @@ test("recap route: members only, json and markdown", async () => {
 test("recap: literal text in Markdown, full app links, one summary at a time per room", async () => {
   assert.equal(esc("Support List<T> & *bold*"), "Support List&lt;T&gt; &amp; \\*bold\\*");
   assert.deepEqual(["1. first", "- dash", "~~gone~~"].map(esc), ["1\\. first", "\\- dash", "\\~\\~gone\\~\\~"]);
-  assert.equal(esc("see https://x.test/~a_b *now*"), "see https://x.test/~a_b \\*now\\*");
+  assert.equal(esc("see https://x.test/~a_b. *now*"), "see <https://x.test/~a_b>. \\*now\\*");
+  assert.equal(esc("(wiki https://w.test/A_(b)) end"), "(wiki <https://w.test/A_(b)>) end");
   const { rooms, id } = room();
   rooms.setBuild(id, { url: "/apps/x/", versions: [{ n: 1, url: "/apps/x/v/1/", at: 1 }] });
   let release!: (s: string) => void, calls = 0;

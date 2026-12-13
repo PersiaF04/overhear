@@ -35,10 +35,16 @@ class SpeakerBank:
         env = os.environ.get("OVERHEAR_SPEAKER_THRESHOLD", "0.75")
         self.threshold = float(env) if threshold is None else threshold
         self.embedder = embedder
-        self.voices = {}  # voice id -> [vector, weight]
+        self.voices = {}  # voice id -> [vector, weight]; memory only, never written to disk (#163)
+        self.dropped = 0  # voices forgotten so far, so a new voice never reuses an old one's id
+
+    def forget(self):
+        """#163: drops every stored voice embedding (voice matching turned off, or the session ended)."""
+        self.dropped += len(self.voices)
+        self.voices.clear()
 
     def _add(self, vec, weight):
-        vid = f"voice_{len(self.voices) + 1}"
+        vid = f"voice_{self.dropped + len(self.voices) + 1}"
         self.voices[vid] = [vec, weight]  # weight 0: from a short turn, so its first long turn replaces it
         return vid
 

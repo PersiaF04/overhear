@@ -18,22 +18,27 @@ import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault } from "./accounts.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
+import { createJsonRoomStore } from "./persist/rooms.ts";
+import { loadAppFiles } from "./persist/apps.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
 const maxClaude = () => Math.max(1, Math.floor(Number(process.env.OVERHEAR_MAX_CLAUDE)) || 1);
 
-export const rooms = createRooms();
+// Rooms and built apps survive a restart (#94): data/rooms and data/apps. OVERHEAR_PERSIST=0 keeps everything in memory (as tests do).
+const persist = process.env.OVERHEAR_PERSIST !== "0" && !process.env.NODE_TEST_CONTEXT;
+export const rooms = createRooms(persist ? { store: createJsonRoomStore("data/rooms") } : {});
+const saved = persist ? loadAppFiles("data/apps") : undefined;
 const replay = createReplay(rooms);
 // One shared limiter: a build waits for agent turns instead of spawning another claude process.
 const run = limitConcurrency(runClaude, maxClaude());
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
-const apps = new Map<string, string>();
-const built = new Map<string, string>();
+const apps = saved?.apps ?? new Map<string, string>();
+const built = saved?.built ?? new Map<string, string>();
 const previews = new Map<string, string>();
 const running = new Map<string, AbortController>();
 const jobs = new Map<string, Promise<void>>();
-const history = new Map<string, string[]>();
+const history = saved?.history ?? new Map<string, string[]>();
 // One shot: every built app can have its own saved, shared data (docs/one-shot.md). Built-in provider: JSON files in data/apps-db.
 const store = createFileStore("data/apps-db", (app) => { if (rooms.get(app)) rooms.setBuild(app, { data: store.summary(app) }); });
 const dataRoutes = createDataRoutes(store, (app) => apps.has(app) || rooms.get(app)?.build.mode === "oneshot");
@@ -44,6 +49,8 @@ const vault = createVault({
   publish: (roomId, a) => { if (rooms.get(roomId)) rooms.setAccounts(roomId, a); },
   defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: true }), // builds always have the server's claude CLI; OVERHEAR_AGENTS only stops the listening agents
 });
+// Tokens are never saved, so a reloaded room shows only the server's defaults until its host reconnects.
+for (const roomId of rooms.ids()) rooms.setAccounts(roomId, vault.view(roomId));
 const ownDeploy = createDeploy(process.env, { apps });
 // A room that connected Vercel deploys to its own account (#52); otherwise the server's (or /apps hosting).
 const roomVercel = (roomId: string) => vault.token(roomId, "vercel");
@@ -129,5 +136,8 @@ if (import.meta.main) {
     process.on("uncaughtException", (e) => console.error("uncaught:", e));
     process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e));
     console.log(`overhear server on :${port}`);
+    // Write pending room saves before exiting.
+    process.on("beforeExit", () => rooms.flush());
+    for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => { rooms.flush(); process.exit(0); });
   });
 }

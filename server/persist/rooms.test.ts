@@ -117,3 +117,41 @@ test("remove deletes the room's file; no temp files are left behind", () => {
   createJsonRoomStore(dir).remove(room.id);
   assert.deepEqual(readdirSync(dir), []);
 });
+
+test("a keys file holding null (or junk) doesn't stop other rooms loading; its host slot opens again", () => {
+  const dir = fresh();
+  const a = seeded(dir);
+  const store = createJsonRoomStore(dir, quiet);
+  const b = createRooms({ store, saveDelayMs: 10_000, id: (k) => (k === "room" ? "ROOMB" : `b${Math.random()}`) });
+  const bRoom = b.createRoom("B"); const bo = b.join(bRoom.id, "Bo"); b.flush();
+  writeFileSync(join(dir, `${a.room.id}.keys.json`), "null");
+  writeFileSync(join(dir, `${bRoom.id}.keys.json`), JSON.stringify({ ...JSON.parse(readFileSync(join(dir, `${bRoom.id}.keys.json`), "utf8")), x: 5, y: "zz" }));
+  const again = createRooms({ store: createJsonRoomStore(dir, quiet) });
+  assert.equal(again.keyMatches(bo.id, b.keyOf(bo.id)), true);
+  assert.equal(again.get(bRoom.id)!.hostId, bo.id);
+  assert.equal(again.get(a.room.id)!.hostId, null);
+  assert.equal(again.keyMatches(a.ana.id, a.rooms.keyOf(a.ana.id)), false);
+});
+
+test("a missing keys file: the old host can't prove who they are, so the next to join becomes host", () => {
+  const dir = fresh();
+  const { room } = seeded(dir);
+  rmSync(join(dir, `${room.id}.keys.json`));
+  const lines: string[] = [];
+  const again = createRooms({ store: createJsonRoomStore(dir, (l) => lines.push(l)) });
+  const zed = again.join(room.id, "Zed");
+  assert.equal(again.get(room.id)!.hostId, zed.id);
+  assert.equal(lines.length, 1);
+});
+
+test("a failed save stays pending and is written by the next flush", () => {
+  let broken = true; const saves: number[] = [];
+  const store: RoomStore = { loadAll: () => [], save: (r) => { if (broken) throw new Error("disk full"); saves.push(r.version); }, remove: () => {} };
+  const s = debouncedSaver(store, () => ({}), 10_000, quiet);
+  s.schedule({ id: "A", version: 3 } as RoomState);
+  s.flush();
+  assert.deepEqual(saves, []);
+  broken = false;
+  s.flush();
+  assert.deepEqual(saves, [3]);
+});

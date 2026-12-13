@@ -90,7 +90,9 @@ export function createRoutes(deps: RouteDeps) {
       rooms.setMuted(id, str(b, "participantId"), str(b, "targetId"), b.muted);
       send(res, 204);
     },
-    nudge: (id, _b, res) => {
+    nudge: (id, b, res) => {
+      // Members only (readAs already checked the key): a nudge runs every agent, possibly on the room's own AI key.
+      if (!rooms.get(id)!.participants.some((p) => p.id === str(b, "participantId"))) throw new RoomError(403, "join the room first");
       // Say when the nudge goes nowhere, so the Demo menu can tell the user (#23).
       const agents = rooms.getCoordinator();
       if (!agents) throw new RoomError(503, "the agents are off on this server");

@@ -217,11 +217,14 @@ test("#23: nudge says 409 while a replay plays, 202 otherwise", async () => {
     let replaying = true; const nudged: string[] = [];
     rooms.setCoordinator({ onUtterance: () => {}, nudge: (r) => { if (replaying) return false; nudged.push(r); } });
     const { roomId } = await (await post("/api/rooms", {})).json();
-    const res = await post(`/api/rooms/${roomId}/nudge`, {});
+    const me = await (await post(`/api/rooms/${roomId}/join`, { name: "Ana" })).json();
+    assert.equal((await post(`/api/rooms/${roomId}/nudge`, {})).status, 400);
+    assert.equal((await post(`/api/rooms/${roomId}/nudge`, { participantId: "stranger" })).status, 403);
+    const res = await post(`/api/rooms/${roomId}/nudge`, { participantId: me.id });
     assert.equal(res.status, 409);
     assert.match((await res.json()).error, /replay/);
     replaying = false;
-    assert.equal((await post(`/api/rooms/${roomId}/nudge`, {})).status, 202);
+    assert.equal((await post(`/api/rooms/${roomId}/nudge`, { participantId: me.id })).status, 202);
     assert.deepEqual(nudged, [roomId]);
   } finally { stop(); }
 });

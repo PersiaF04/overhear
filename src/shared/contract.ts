@@ -240,6 +240,23 @@ export interface RoomRepo {
   at: number;
 }
 
+/** #120: what the room has spent so far, and its caps (docs/usage.md). Chars stand in for tokens (about 4 chars a token). */
+export interface RoomUsage {
+  /** Model calls of any kind: agent turns, builds, changes, repo mapping. */
+  runs: number;
+  /** "Build it" presses that started. */
+  builds: number;
+  /** "Change something…" requests that started applying. */
+  changes: number;
+  /** Characters sent to and received from the model. */
+  inputChars: number;
+  outputChars: number;
+  /** The caps in force for this room (server default, lowered by the host, or raised by the room's own Anthropic key). */
+  limits: { runs: number; builds: number };
+  /** Set once a cap is hit: builds and changes are refused and the agents stop. */
+  capped?: "runs" | "builds";
+}
+
 export interface RoomState {
   id: string;
   title: string;
@@ -259,6 +276,8 @@ export interface RoomState {
   accounts?: AccountsState;
   /** #92: the existing repo this room works on, if the host added one. */
   repo?: RoomRepo;
+  /** #120: usage counters and caps. Absent on older servers. */
+  usage?: RoomUsage;
   /** Increments on every change. */
   version: number;
 }
@@ -299,6 +318,9 @@ export const API = {
   /** POST { participantId, url } -> 202 (host only): read a GitHub repo and map it; RoomState.repo shows progress.
    * 400 { error } for a URL that isn't a GitHub repo. POST { participantId, remove: true } -> 204 clears it. */
   repo: (roomId: string) => `/api/rooms/${roomId}/repo`,
+  /** POST { participantId, runs?, builds? } -> 200 RoomUsage (host only, #120): lower the room's caps.
+   * Never above the server's max (higher with the room's own Anthropic key); 400 { error } in plain words otherwise. */
+  limits: (roomId: string) => `/api/rooms/${roomId}/limits`,
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,
 } as const;

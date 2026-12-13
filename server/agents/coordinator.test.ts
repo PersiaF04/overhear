@@ -95,3 +95,20 @@ test("model failure leaves the agent waiting, never throws", async () => {
   assert.ok(f.statuses.slice(-3).every((s) => s.state === "waiting" && s.task === "Model unavailable"));
   mock.timers.reset();
 });
+
+test("#93: a revision is laid out where the drawing is, with revises and before", async () => {
+  const t = setup();
+  t.room.canvas = [{ type: "rectangle", id: "old-0", x: 2000, y: 50, width: 100, height: 100 }, { type: "rectangle", id: "other", x: 0, y: 0, width: 10, height: 10 }];
+  t.room.drawings = [{ id: "d1", title: "Login", kind: "mockup", agentId: "sketcher", elementIds: ["old-0"], version: 1, proposalId: "p", updatedAt: 0 }];
+  t.c.nudge("r");
+  t.of("Sketcher")[0].resolve(JSON.stringify({ ...JSON.parse(DRAW), revises: "d1" })); await flush();
+  mock.timers.tick(1000); await flush();
+  const p = t.room.proposals[0];
+  assert.equal(p.revises, "d1");
+  assert.deepEqual(p.before!.map((e) => e.id), ["old-0"]);
+  assert.deepEqual([p.elements[0].x, p.elements[0].y], [2000, 50]);
+  t.of("Architect")[0].resolve(JSON.stringify({ ...JSON.parse(DRAW), revises: "d1" })); await flush();
+  mock.timers.tick(1000); await flush();
+  assert.equal(t.room.proposals[1].revises, undefined, "another agent's drawing id: drawn as a new one");
+  mock.timers.reset();
+});

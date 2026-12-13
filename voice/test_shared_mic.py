@@ -62,12 +62,14 @@ class RoomTest(unittest.TestCase):
             srv.server_close()
         self.assertEqual(FakeServer.calls, [
             ("/api/rooms/ABCDE/join", {"name": "Speaker 1", "kind": "shared-mic-speaker"}),
+            ("/api/rooms/ABCDE/consent", {"participantId": "p1"}),
             ("/api/rooms/ABCDE/utterances", {"participantId": "p1", "text": "one"}),
             ("/api/rooms/ABCDE/join", {"name": "Speaker 2", "kind": "shared-mic-speaker"}),
-            ("/api/rooms/ABCDE/utterances", {"participantId": "p3", "text": "two"}),
+            ("/api/rooms/ABCDE/consent", {"participantId": "p4"}),
+            ("/api/rooms/ABCDE/utterances", {"participantId": "p4", "text": "two"}),
             ("/api/rooms/ABCDE/utterances", {"participantId": "p1", "text": "three"}),
         ])
-        self.assertEqual(FakeServer.keys, [None, "k1", None, "k3", "k1"])
+        self.assertEqual(FakeServer.keys, [None, "k1", "k1", None, "k4", "k4", "k1"])
 
 
 class FakeSocket:

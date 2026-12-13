@@ -73,6 +73,12 @@ class Room:
             joined = self._post("/join", {"name": name, "kind": "shared-mic-speaker"})  # a voice, not a person (#104)
             self.ids[speaker_id] = joined["id"]
             self.keys[joined["id"]] = joined.get("key")
+            # #119: whoever runs the shared mic accepts for the voices it adds (docs/privacy.md); 404 = an older server.
+            try:
+                self._post("/consent", {"participantId": joined["id"]})
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
             self.names[speaker_id] = name
         return self.ids[speaker_id]
 

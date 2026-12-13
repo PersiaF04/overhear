@@ -6,6 +6,8 @@ with GitHub or Google only adds two things:
 - **You stay you across devices.** Join a room signed in and your participant is linked to your account
   (`Participant.userId`). On your phone, signed in to the same account, `POST /api/me/rooms/:id/key` gives you the
   same participant and key, so you are not a second person in the room.
+  Listening is tracked per device (#189): each tab sends a random `deviceId` with `POST /listening` and on its
+  event stream, and you count as listening while any of your devices is. Requests without one behave as before.
 - **My rooms.** `GET /api/me/rooms` lists the rooms you hosted or joined while signed in, newest first.
 
 Nothing else changes: hosts are still the first to join, guests can do everything members can, and nothing asks

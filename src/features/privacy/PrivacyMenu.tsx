@@ -57,6 +57,12 @@ export function PrivacyMenu({ room, me }: PanelProps) {
                 <button className="rounded-md border border-line px-2 py-1 hover:bg-ground" onClick={saveDays} disabled={!days}>Save</button>
               </label>
               <p className="mt-1 text-xs text-muted">Quiet rooms delete themselves{room.retentionDays ? ` after ${room.retentionDays} days` : ""}.</p>
+              <label className="mt-3 flex items-center gap-2">
+                <input type="checkbox" checked={!!room.voiceMatching}
+                  onChange={(e) => void run(api.setVoiceMatching(room.id, me!.id, e.target.checked))} />
+                <span className="flex-1">Voice matching</span>
+              </label>
+              <p className="mt-1 text-xs text-muted">The shared mic can match voices so people can say "That's me". Voice data stays in memory only; switching this off unclaims every voice.</p>
               <div className="mt-3 flex flex-col gap-1.5">
                 {(["transcript", "room"] as const).map((what) => (
                   confirm === what ? (

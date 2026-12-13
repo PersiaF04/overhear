@@ -37,9 +37,9 @@ class SpeakerBank:
         self.embedder = embedder
         self.voices = {}  # voice id -> [vector, weight]
 
-    def _add(self, vec):
+    def _add(self, vec, weight):
         vid = f"voice_{len(self.voices) + 1}"
-        self.voices[vid] = [vec, 1]
+        self.voices[vid] = [vec, weight]  # weight 0: from a short turn, so its first long turn replaces it
         return vid
 
     def _update(self, vid, vec):
@@ -71,7 +71,7 @@ class SpeakerBank:
                 continue
             free = [vid for vid in known if vid not in out.values()]
             if s in long or not free:  # ElevenLabs split them within the chunk: never merge two chunk speakers
-                out[s] = self._add(vecs[s])
+                out[s] = self._add(vecs[s], int(s in long))
             else:  # a short "yeah" goes to the nearest free voice rather than starting a new person
                 out[s] = max(free, key=lambda vid: cosine(vecs[s], self.voices[vid][0]))
         return out

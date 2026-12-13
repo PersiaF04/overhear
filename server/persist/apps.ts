@@ -3,7 +3,7 @@
 // which page is live (what /apps/:room/ serves), which is the latest code, and the versions in order. Writing index.json is
 // the one commit point, so a room's live page, code and history on disk always change together or not at all (#135).
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { injectKit } from "../build/kit.ts";
 
@@ -101,4 +101,10 @@ export function loadAppFiles(dir: string, log: (line: string) => void = console.
     } finally { held.delete(roomId); }
   };
   return { apps, built, history, atomic };
+}
+
+/** #119: a deleted room's saved pages go too, so a restart can't bring its app back. Throws if the disk refuses. */
+export function removeAppFiles(dir: string, roomId: string): void {
+  const d = safe(roomId);
+  if (d) rmSync(join(dir, d), { recursive: true, force: true });
 }

@@ -27,7 +27,7 @@ import { clientErrorsRoute, createErrorLog, errorsRoute } from "./ops/errors.ts"
 import { createIssueExporter } from "./recap/issues.ts";
 import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from "./build/github.ts";
 import { createJsonRoomStore } from "./persist/rooms.ts";
-import { appPages, loadAppFiles } from "./persist/apps.ts";
+import { appPages, loadAppFiles, removeAppFiles } from "./persist/apps.ts";
 import { startRetention, sweepOrphanData } from "./privacy.ts";
 import { authFromEnv, createAuthRoutes, isAuthPath } from "./auth/routes.ts";
 
@@ -149,6 +149,7 @@ deps.repo = createRepoReader({ rooms, run, token: (roomId) => vault.token(roomId
 const routes = createRoutes(deps);
 function forget(roomId: string): void {
   store.drop(roomId); // first: if the disk refuses, nothing else is gone and the delete can be retried
+  if (persist) removeAppFiles("data/apps", roomId); // the built app's saved pages (#94), or a restart would serve it again
   running.get(roomId)?.abort();
   for (const m of [apps, built, previews, running, jobs, history]) m.delete(roomId);
   for (const kind of KINDS) vault.disconnect(roomId, kind);

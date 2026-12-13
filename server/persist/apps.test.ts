@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appPages, loadAppFiles, publish } from "./apps.ts";
+import { appPages, loadAppFiles, publish, removeAppFiles } from "./apps.ts";
 
 const root = mkdtempSync(join(tmpdir(), "overhear-apps-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -150,4 +150,16 @@ test("one unreadable page doesn't hide the room's other pages", async () => {
   assert.equal(b.apps.get("R"), "live page");
   assert.equal(b.built.get("R"), undefined);
   assert.equal(lines.length, 2); // the code and version 1 (the same file)
+});
+
+test("a deleted room's saved app is gone after a restart; other rooms keep theirs (#119)", () => {
+  const dir = fresh();
+  const a = loadAppFiles(dir);
+  a.apps.set("ROOM1", "<p>one</p>");
+  a.apps.set("ROOM2", "<p>two</p>");
+  removeAppFiles(dir, "ROOM1");
+  removeAppFiles(dir, "../"); // never leaves the folder
+  const b = loadAppFiles(dir);
+  assert.equal(b.apps.get("ROOM1"), undefined);
+  assert.equal(b.apps.get("ROOM2"), "<p>two</p>");
 });

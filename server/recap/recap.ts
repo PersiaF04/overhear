@@ -22,7 +22,8 @@ export function buildRecap(room: RoomState, now: () => number = Date.now): Recap
 }
 
 /** Room text is literal: "Support List<T>" must not turn into HTML or emphasis. */
-export const esc = (t: string) => t.replace(/[\\`*_[\]<>&#|]/g, (c) => c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : `\\${c}`);
+export const esc = (t: string) => t.replace(/[\\`*_[\]<>&#|~]/g, (c) => c === "<" ? "&lt;" : c === ">" ? "&gt;" : c === "&" ? "&amp;" : `\\${c}`)
+  .replace(/^(\s*)(\d+)([.)])/, "$1$2\\$3").replace(/^(\s*)([-+=])/, "$1\\$2");
 const line = (n: Note) => `- ${n.priority && n.priority !== "normal" ? `**${n.priority}** ` : ""}${esc(n.text)}${n.by ? ` (${esc(n.by)})` : ""}`;
 
 /** Laptop-hosted apps have /apps/... paths; make them full links so a pasted recap still works. */

@@ -18,7 +18,7 @@ class RealtimeTest(unittest.TestCase):
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         self.assertEqual(f"{u.scheme}://{u.netloc}{u.path}", "wss://api.elevenlabs.io/v1/speech-to-text/realtime")
         self.assertEqual((q["model_id"], q["audio_format"], q["commit_strategy"], q["diarize"], q["include_timestamps"]),
-                         ("scribe_v2_realtime", "pcm_16000", "vad", "true", "true"))
+                         ("scribe_v3_live", "pcm_16000", "vad", "true", "true"))
 
     def test_audio_message(self):
         m = json.loads(audio_message(b"\x01\x00\x02\x00"))
@@ -50,6 +50,11 @@ class RealtimeTest(unittest.TestCase):
             stream_stt.KEEP_SECONDS = keep
         self.assertEqual(words[0]["speaker_id"], "speaker_0")
         self.assertEqual(pcm, bytes(range(40, 50)))
+
+    def test_unresolved_speaker_stays_with_the_word_before(self):
+        words, _ = Segments(rate=10).handle({"message_type": "diarized_transcript", "segment_index": 2, "text": "a b", "words": [
+            w("a", "speaker_3", 0.0, 0.1), w("b", None, 0.1, 0.2)]})
+        self.assertEqual([x["speaker_id"] for x in words], ["speaker_3", "speaker_3"])
 
     def test_errors_are_reported_not_raised(self):
         self.assertIsNone(Segments().handle({"message_type": "quota_exceeded", "error": "out of credits"}))

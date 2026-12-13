@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { joinRoom, lastName, loadIdentity } from "./lib/api.ts";
+import { api, joinRoom, lastName, loadIdentity } from "./lib/api.ts";
+import type { Participant } from "./shared/contract.ts";
 import { useRoom } from "./lib/useRoom.ts";
 import { TopBar } from "./TopBar.tsx";
 import { TranscriptRail } from "./features/transcript/TranscriptRail.tsx";
@@ -14,15 +15,22 @@ import { LiveApp } from "./features/app/LiveApp.tsx";
 
 export function Room({ roomId }: { roomId: string }) {
   const [pid, setPid] = useState(() => { const me = loadIdentity(roomId); return me?.key ? me.participantId : null; });
-  const { room, me, error } = useRoom(roomId, pid);
+  const { room, me, error, deleted } = useRoom(roomId, pid);
   const phone = useNarrow();
 
+  if (deleted) return (
+    <main className="grid h-full place-items-center text-xl text-muted">
+      <a href="/" className="underline">This room was deleted. Back to the start</a>
+    </main>
+  );
   if (!room) return (
     <main className="grid h-full place-items-center text-xl text-muted">
       {error ? <a href="/" className="underline">Room {roomId} not found. Start a new one</a> : `Connecting to ${roomId}…`}
     </main>
   );
   if (!pid) return <JoinPrompt roomId={roomId} onJoined={setPid} />;
+  // #119: nobody's voice is used until they agree — people only, not voice helpers' speaker rows.
+  if (me && me.kind !== "shared-mic-speaker" && !me.consentedAt) return <ConsentPrompt roomId={roomId} me={me} />;
 
   const props = { room, me };
   if (phone) return <><PhoneRoom {...props} /><ResearchPopup {...props} /><LiveApp {...props} /></>;
@@ -64,6 +72,29 @@ function JoinPrompt({ roomId, onJoined }: { roomId: string; onJoined: (id: strin
         <button className="btn btn-air h-12 text-base" disabled={busy}>Join</button>
         {error && <p role="alert" className="text-air">{error}</p>}
       </form>
+    </main>
+  );
+}
+
+/** #119: one plain step before the room — agreeing lets the server listen and take what you say. */
+function ConsentPrompt({ roomId, me }: { roomId: string; me: Participant }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function agree() {
+    if (busy) return;
+    setBusy(true);
+    try { await api.consent(roomId, me.id); } catch (err) { setError((err as Error).message); setBusy(false); }
+  }
+  return (
+    <main className="grid h-full place-items-center px-6">
+      <div className="flex w-full max-w-sm flex-col gap-3">
+        <h1 className="text-3xl font-semibold">Before you join</h1>
+        <p className="text-muted">This room turns what you say into text and notes for everyone here. Audio is never stored.</p>
+        <button className="btn btn-air h-12 text-base" onClick={agree} disabled={busy}>
+          {busy ? "Joining…" : "Agree and join"}
+        </button>
+        {error && <p role="alert" className="text-air">{error}</p>}
+      </div>
     </main>
   );
 }

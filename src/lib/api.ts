@@ -65,6 +65,19 @@ export const api = {
     const res = await fetch(`/api/rooms/${roomId}/build/preview`);
     return res.ok ? res.text() : null;
   },
+  // docs/privacy.md (#119)
+  consent: (roomId: string, participantId: string) =>
+    call<void>(API.consent(roomId), { participantId }),
+  setRetention: (roomId: string, participantId: string, retentionDays: number) =>
+    call<void>(API.privacy(roomId), { participantId, retentionDays }),
+  deleteData: (roomId: string, participantId: string, what: "transcript" | "room") =>
+    call<void>(API.deleteData(roomId), { participantId, what }),
+  /** Room JSON for download; the join key rides the header, never the URL. */
+  exportData: async (roomId: string): Promise<Blob> => {
+    const res = await fetch(API.exportData(roomId), { headers: authHeaders(API.exportData(roomId)) });
+    if (!res.ok) throw new Error("Couldn't export the room");
+    return res.blob();
+  },
 };
 
 export interface Identity { participantId: string; name: string; key?: string }

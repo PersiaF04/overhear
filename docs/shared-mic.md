@@ -6,6 +6,11 @@ these participants are voices, not people with their own browser (`Participant.k
 
 - **Stable speakers** (`voice/speakers.py`): ElevenLabs renumbers speakers in every chunk; a voice embedding per
   speaker keeps "Speaker 2" the same person all session.
+- **Streaming** (`voice/stream_stt.py`): the mic streams to ElevenLabs realtime speech-to-text over a WebSocket
+  (`scribe_v2_realtime`, `commit_strategy=vad`, `diarize=true`, `include_timestamps=true`). After each pause it sends a
+  `diarized_transcript` with speaker ids and word times; those words and the matching audio go through the same
+  stable-speaker and echo-guard steps, so a line shows up within about 2 s. `--batch` keeps the old ~12 s chunks
+  (`POST /v1/speech-to-text`); without the `websockets` package it falls back to them.
 - **Echo guard** (`voice/echo.py`): lines that repeat what Overhear just said out loud are dropped.
 
 ## "That's me": claiming a voice

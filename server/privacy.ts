@@ -50,6 +50,8 @@ export function privacyActions(rooms: Rooms, who: (b: Body) => string, now: () =
         for (const p of room.proposals) p.basedOn = [];
         room.build.brief = undefined; // the brief quotes what was said
       });
+      rooms.saveNow(id); // on disk before the 204, or a crash would bring the lines back
+
     },
   };
 }

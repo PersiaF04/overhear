@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { createRooms } from "./room.ts";
 import { createJsonRoomStore } from "./persist/rooms.ts";
 import { createRoutes } from "./routes.ts";
-import { serverRetentionDays, startRetention, sweepExpired, sweepOrphanData } from "./privacy.ts";
+import { privacyActions, serverRetentionDays, startRetention, sweepExpired, sweepOrphanData } from "./privacy.ts";
 import { json, type Joined } from "./testing.ts";
 import type { RoomState } from "../src/shared/contract.ts";
 
@@ -205,5 +205,21 @@ test("the retention sweep leaves no data/rooms files for the rooms it deletes", 
     assert.deepEqual(sweepExpired(rooms, () => t), [room.id]);
     rooms.flush();
     assert.deepEqual(readdirSync(dir), []);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a transcript wipe is on disk before it answers: a crash right after doesn't bring the lines back", () => {
+  const dir = mkdtempSync(join(tmpdir(), "overhear-wipe-"));
+  try {
+    const rooms = createRooms({ store: createJsonRoomStore(dir, () => {}), saveDelayMs: 60_000 });
+    const room = rooms.createRoom("t");
+    const ana = rooms.join(room.id, "Ana");
+    rooms.addUtterance(room.id, "Ana", "a secret line", ana.id);
+    rooms.flush(); // the line is on disk
+    rooms.addUtterance(room.id, "Ana", "another", ana.id);
+    privacyActions(rooms, () => ana.id).delete(room.id, { what: "transcript" });
+    // No flush, no shutdown hook: a fresh server on the same folder.
+    const back = createRooms({ store: createJsonRoomStore(dir, () => {}) }).get(room.id)!;
+    assert.deepEqual(back.transcript, []);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

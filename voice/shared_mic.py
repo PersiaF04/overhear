@@ -78,6 +78,7 @@ class Room:
         self.names = {}  # speaker_id -> "Speaker N"
         self.ids = {}  # speaker_id -> participant id
         self.keys = {}  # participant id -> join key, sent with each of their lines (#54)
+        self.pending = {}  # speaker_id -> participant id joined but not yet consented (#119); retried on their next line
 
     def _post(self, path, body):
         headers = {"content-type": "application/json"}
@@ -89,19 +90,24 @@ class Room:
             return json.loads(raw) if raw else None
 
     def participant(self, speaker_id):
-        if speaker_id not in self.ids:
+        if speaker_id in self.ids:
+            return self.ids[speaker_id]
+        if speaker_id not in self.pending:
             name = speaker_name(speaker_id, self.names)
             joined = self._post("/join", {"name": name, "kind": "shared-mic-speaker"})  # a voice, not a person (#104)
-            self.ids[speaker_id] = joined["id"]
-            self.keys[joined["id"]] = joined.get("key")
-            # #119: whoever runs the shared mic accepts for the voices it adds (docs/privacy.md); 404 = an older server.
-            try:
-                self._post("/consent", {"participantId": joined["id"]})
-            except urllib.error.HTTPError as e:
-                if e.code != 404:
-                    raise
             self.names[speaker_id] = name
-        return self.ids[speaker_id]
+            self.keys[joined["id"]] = joined.get("key")
+            self.pending[speaker_id] = joined["id"]
+        pid = self.pending[speaker_id]
+        # #119: whoever runs the shared mic accepts for the voices it adds (docs/privacy.md); 404 = an older server.
+        # If this fails, the speaker stays pending (same participant, no second join) and is retried on its next line.
+        try:
+            self._post("/consent", {"participantId": pid})
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+        self.ids[speaker_id] = self.pending.pop(speaker_id)
+        return pid
 
     def alias(self, old, new):
         """ElevenLabs merged speaker old into new: if only old has joined, new keeps its participant (claims, mutes)."""

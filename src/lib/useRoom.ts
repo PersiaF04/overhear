@@ -3,6 +3,7 @@
 // first snapshot through, so the room is also fetched every 1.5 s after a short grace. Newer versions always win.
 import { useEffect, useState } from "react";
 import { API, type Participant, type RoomState } from "../shared/contract.ts";
+import { deviceId } from "./api.ts";
 
 const SSE_GRACE_MS = 3000;
 const POLL_MS = 1500;
@@ -22,7 +23,7 @@ export function useRoom(roomId: string, participantId: string | null) {
       setError(null);
     };
 
-    const q = participantId ? `?participantId=${encodeURIComponent(participantId)}` : "";
+    const q = participantId ? `?participantId=${encodeURIComponent(participantId)}&deviceId=${deviceId}` : "";
     const es = new EventSource(API.events(roomId) + q);
     es.addEventListener("state", (e) => {
       accept(JSON.parse((e as MessageEvent).data));

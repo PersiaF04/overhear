@@ -13,6 +13,24 @@ refuses to turn on their listening or take their lines (403). Everyone can see w
 The voice helpers (`voice/overhear_voice.py`, `voice/shared_mic.py`) accept on join for the voices they add; whoever
 runs them has asked the people at the table first.
 
+## Voice matching is off unless the host turns it on (#163)
+
+Telling voices apart ("Speaker 1 said this, Speaker 2 said that") is all the shared mic does by default. Linking a voice
+to a named person, or keeping a voice print to recognise someone later, may count as biometric data under UK and EU law,
+so it needs two separate yeses:
+
+- **The host** turns voice matching on for the room (`RoomState.voiceMatching`, `POST /api/rooms/:id/voice-matching`).
+  It starts off. Turning it off undoes every "That's me", so each voice's lines go back to "Speaker N".
+- **Each person** who says "That's me" agrees first, on top of the transcription consent above. The claim must carry
+  `voiceConsent: true`; without it the server refuses (400), and while matching is off it refuses every claim (403).
+  Agreeing sets `Participant.voiceConsentAt`.
+
+While matching is off, `voice/shared_mic.py` keeps no voice embeddings at all: it doesn't even load the voice model, and
+speakers are separated only by ElevenLabs' speaker labels (with `--batch`, whose labels restart every chunk, the lines
+all go to one "Shared mic" speaker). When matching is on, the embeddings live in the program's
+memory only. They are dropped the moment the host turns matching off and when the program stops, and are never written
+to disk or sent to the server. Overhear never guesses emotion or mood from the sound of anyone's voice.
+
 ## What is stored
 
 | What | Where | For how long |
@@ -28,6 +46,7 @@ notes and drawings. None of them get keys or tokens.
 ## What is never stored
 
 - **Audio.** Only the finished text lines reach the server.
+- **Voice embeddings** (#163): memory only, on the laptop running the shared mic, and only while voice matching is on.
 - **Join keys** (each person's sign-in for the room): never in `RoomState`, logs or exports; on disk only as SHA-256 hashes.
 - **Account tokens and app keys** (#52): memory only, never in `RoomState`, files, logs or exports.
 
@@ -58,5 +77,6 @@ and is never logged. To stop sign-up floods the server remembers which IP addres
 memory only.
 
 To be removed, ask the server's owner. They run
-`curl -X DELETE -H "x-overhear-admin-token: $OVERHEAR_ADMIN_TOKEN" "https://<server>/api/waitlist?email=you@example.com"`
+`curl --get -X DELETE --data-urlencode "email=you+tag@example.com" -H "x-overhear-admin-token: $OVERHEAR_ADMIN_TOKEN" https://<server>/api/waitlist`
+(`--data-urlencode` keeps a `+` in the address from turning into a space)
 (on when `OVERHEAR_ADMIN_TOKEN` is set), or delete your entry from `data/waitlist.json` by hand and restart the server.

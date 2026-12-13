@@ -324,6 +324,28 @@ export interface Recap {
 /** #121: one todo after "Export to GitHub issues". created false = it was already exported; url is the existing issue. */
 export interface ExportedIssue { noteId: string; url: string; created: boolean }
 
+/** #95: one thing a room of the team decided, planned or imagined, from team memory (docs/team-memory.md). Note text only, never transcript. */
+export interface MemoryEntry {
+  /** The Decision, Todo or Idea node's id. */
+  id: string;
+  kind: "decision" | "todo" | "idea";
+  text: string;
+  /** When the note was made. */
+  at: number;
+  /** The room it came from: its id and title. */
+  room: { id: string; title: string };
+  /** What it is about: labels of the repo parts (RepoMap nodes) and repos ("owner/name") it names. */
+  about: string[];
+}
+
+/** #95: GET API.teamMemory: what the team decided before, newest first (at most 50). */
+export interface TeamMemory {
+  team: string;
+  /** The ?about= asked for (a part's label or "owner/name"); absent = everything the team remembers. */
+  about?: string;
+  entries: MemoryEntry[];
+}
+
 export interface RoomState {
   id: string;
   title: string;
@@ -442,9 +464,13 @@ export const API = {
   /** #94 POST -> { participantId, key }: your join key for a room you joined while signed in, on any device;
    * store it like a join reply. 401 when not signed in, 404 if you haven't joined that room signed in. */
   myKey: (roomId: string) => `/api/me/rooms/${roomId}/key`,
-  /** #122 POST { email, note? } -> 204 (also 204 if already on the list). email max 254 chars, note max 280.
+  /** #122 POST { email, note? } with content-type: application/json (415 otherwise) -> 204 (also 204 if already on the list). email max 254 chars, note max 280.
    * 400 { error } in plain words for a bad email or note; 429 { error } after 5 sign-ups an hour from one IP. */
   waitlist: "/api/waitlist",
+  /** #95 GET ?about=<part label | owner/name> -> TeamMemory: what this team decided before, in which room and when.
+   * Until accounts carry teams (#94), the team is the server's OVERHEAR_TEAM (docs/team-memory.md); 404 for any other team.
+   * Needs the x-overhear-team-key header equal to OVERHEAR_TEAM_KEY (403 otherwise); 404 while either is unset. */
+  teamMemory: (team: string) => `/api/teams/${encodeURIComponent(team)}/memory`,
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change;
    * event "deleted" (#119) just before the server closes the stream because the room was deleted. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,

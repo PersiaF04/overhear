@@ -11,6 +11,8 @@ const STEPS = [
 export function Landing() {
   const [name, setName] = useState(lastName);
   const [code, setCode] = useState("");
+  const [email, setEmail] = useState("");
+  const [listed, setListed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,14 +73,18 @@ export function Landing() {
           <button className="btn h-12" disabled={busy || code.length !== 5}>Join</button>
         </form>
 
-        <form className="mt-6 border-t border-line pt-6" onSubmit={(e) => e.preventDefault()}>
+        <form className="mt-6 border-t border-line pt-6" onSubmit={(e) => {
+          e.preventDefault(); setError(null);
+          void api.waitlist(email.trim()).then(() => setListed(true)).catch((err) => setError((err as Error).message));
+        }}>
           <label className="flex flex-col gap-2 text-sm font-medium text-muted">Hear when it opens
             <span className="flex gap-3">
-              <input className="field h-12 flex-1" type="email" placeholder="you@example.com" disabled title="Sign-ups aren't open yet" />
-              <button className="btn h-12" disabled title="Sign-ups aren't open yet">Tell me</button>
+              <input className="field h-12 flex-1" type="email" value={email} maxLength={254}
+                onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" required disabled={listed} />
+              <button className="btn h-12" disabled={listed}>Tell me</button>
             </span>
           </label>
-          <p className="mt-2 text-xs text-muted">Built at a hackathon — the launch list opens soon.</p>
+          <p className="mt-2 text-xs text-muted">{listed ? "You're on the list." : "Built at a hackathon — the launch list opens soon."}</p>
         </form>
 
         {error && <p role="alert" className="mt-4 text-base text-air">{error}</p>}

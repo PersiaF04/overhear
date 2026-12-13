@@ -80,6 +80,51 @@ test("closing a participant's last SSE stream clears their listening flag", asyn
   } finally { stop(); }
 });
 
+test("#189: listening is per device; one device stopping or closing its stream leaves the other listening", async () => {
+  const { rooms, base, post, stop } = await start();
+  const room = rooms.createRoom("t");
+  const ana = rooms.join(room.id, "Ana");
+  const listening = () => rooms.get(room.id)!.participants[0].listening;
+  const set = (deviceId: string, on: boolean) => post(`/api/rooms/${room.id}/listening`, { participantId: ana.id, listening: on, deviceId });
+  const ac = new AbortController();
+  try {
+    assert.equal((await post(`/api/rooms/${room.id}/consent`, { participantId: ana.id })).status, 204); // #119
+    assert.equal((await set("phone", true)).status, 204);
+    assert.equal((await set("laptop", true)).status, 204);
+    assert.equal((await set("phone", false)).status, 204);
+    assert.equal(listening(), true, "the laptop is still listening");
+    assert.equal((await set("phone", true)).status, 204);
+    const res = await fetch(`${base}/api/rooms/${room.id}/events?participantId=${ana.id}&deviceId=phone`, { signal: ac.signal });
+    await res.body!.getReader().read();
+    const keep = await fetch(`${base}/api/rooms/${room.id}/events?participantId=${ana.id}&deviceId=laptop`);
+    await keep.body!.getReader().read();
+    ac.abort();
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(listening(), true, "closing the phone's stream leaves the laptop listening");
+    assert.equal((await set("laptop", false)).status, 204);
+    assert.equal(listening(), false);
+    assert.equal((await post(`/api/rooms/${room.id}/listening`, { participantId: ana.id, listening: true, deviceId: 7 })).status, 400);
+  } finally { stop(); }
+});
+
+test("#189: a closed stream clears its device's listening", async () => {
+  const { rooms, base, post, stop } = await start();
+  const room = rooms.createRoom("t");
+  const ana = rooms.join(room.id, "Ana");
+  const listening = () => rooms.get(room.id)!.participants[0].listening;
+  const ac = new AbortController();
+  try {
+    const other = await fetch(`${base}/api/rooms/${room.id}/events?participantId=${ana.id}&deviceId=laptop`);
+    await other.body!.getReader().read();
+    await post(`/api/rooms/${room.id}/listening`, { participantId: ana.id, listening: true, deviceId: "phone" });
+    const res = await fetch(`${base}/api/rooms/${room.id}/events?participantId=${ana.id}&deviceId=phone`, { signal: ac.signal });
+    await res.body!.getReader().read();
+    ac.abort();
+    for (let i = 0; i < 50 && listening(); i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(listening(), false, "the phone's stream closed while the laptop's stays open");
+  } finally { stop(); }
+});
+
 test("a malformed request target gets an error response, not a crash", async () => {
   const { base, stop } = await start();
   const { request } = await import("node:http");

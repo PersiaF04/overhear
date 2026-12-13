@@ -29,7 +29,7 @@ import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from
 import { createJsonRoomStore } from "./persist/rooms.ts";
 import { appPages, loadAppFiles } from "./persist/apps.ts";
 import { startRetention, sweepOrphanData } from "./privacy.ts";
-import { authFromEnv, createAuthRoutes, isAuthPath } from "./auth/routes.ts";
+import { authFromEnv, createAuthRoutes, isAuthPath, signedIn } from "./auth/routes.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
@@ -156,7 +156,9 @@ function forget(roomId: string): void {
   for (const k of vault.view(roomId).appKeys) vault.removeAppKey(roomId, k.name);
 }
 // Optional sign-in (#94, docs/accounts-signin.md): off unless OVERHEAR_SESSION_SECRET and a provider are set.
-const authRoutes = createAuthRoutes(authFromEnv(process.env), rooms);
+const auth = authFromEnv(process.env);
+const authRoutes = createAuthRoutes(auth, rooms);
+deps.signedIn = signedIn(auth);
 const serveUi = createStatic();
 
 /** Laptop-hosted apps: the live page and each exact version (one-shot pages get the kit as they are served). */

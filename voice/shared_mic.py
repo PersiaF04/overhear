@@ -39,10 +39,16 @@ def group_lines(words):
     return [(s, " ".join(t.split())) for s, t in lines if t.strip()]
 
 
+SHARED = "mic"  # lines from a voice that isn't matched across chunks: one "Shared mic" participant
+SHARED_NAME = "Shared mic"
+
+
 def stable_lines(words, pcm, bank, rate=RATE):
-    """group_lines with chunk speaker numbers replaced by the session's stable voice ids (as-is without a bank)."""
+    """group_lines with chunk speaker numbers replaced by the session's stable voice ids.
+    A batch chunk's speaker numbers mean nothing in the next chunk (speaker_0 may be someone else), so without a match
+    (voice matching off, #163, or no model) lines go to SHARED: never to another chunk's speaker, their claim or mute."""
     ids = bank.match(words, pcm, rate) if bank else {}
-    return [(ids.get(s, s), text) for s, text in group_lines(words)]
+    return [(ids.get(s, SHARED), text) for s, text in group_lines(words)]
 
 
 class Matching:
@@ -93,7 +99,7 @@ class Room:
         if speaker_id in self.ids:
             return self.ids[speaker_id]
         if speaker_id not in self.pending:
-            name = speaker_name(speaker_id, self.names)
+            name = SHARED_NAME if speaker_id == SHARED else speaker_name(speaker_id, {k: v for k, v in self.names.items() if k != SHARED})
             joined = self._post("/join", {"name": name, "kind": "shared-mic-speaker"})  # a voice, not a person (#104)
             self.names[speaker_id] = name
             self.keys[joined["id"]] = joined.get("key")

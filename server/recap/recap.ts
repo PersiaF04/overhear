@@ -55,18 +55,20 @@ const SYSTEM = "You summarise a team meeting for someone who missed it. Reply wi
 /** Recaps with a summary cached per room version; the recap still comes back (without one) if the model fails.
  * At most one summary runs per room: while it runs, newer versions reuse it, so edits can't queue model calls. */
 export function createRecapper(get: (roomId: string) => RoomState | undefined, run?: RunModel, now: () => number = Date.now) {
-  const cache = new Map<string, { version: number; running: boolean; summary?: Promise<string | undefined> }>();
+  // stale: the run was refused before reaching the model (the server's daily cap, #118), so the next ask tries again.
+  const cache = new Map<string, { version: number; running: boolean; stale?: boolean; summary?: Promise<string | undefined> }>();
   return async (roomId: string): Promise<Recap | undefined> => {
     const room = get(roomId);
     if (!room) return undefined;
     const recap = buildRecap(room, now);
     let hit = cache.get(roomId);
-    if (!hit || (hit.version !== room.version && !hit.running)) {
+    if (!hit || ((hit.stale || hit.version !== room.version) && !hit.running)) {
       const prompt = toMarkdown(recap) + "\n\n## Transcript (last lines)\n" +
         room.transcript.filter((u) => !u.ignored).slice(-80).map((u) => `${u.speakerName}: ${u.text}`).join("\n");
+      const next: NonNullable<typeof hit> = { version: room.version, running: false };
       const summary = run?.({ system: SYSTEM, prompt, timeoutMs: 60_000, roomId })
-        .then((t) => t.trim().slice(0, 1200) || undefined, () => undefined);
-      const next = { version: room.version, running: !!summary, summary };
+        .then((t) => t.trim().slice(0, 1200) || undefined, (e) => { if ((e as { unrun?: boolean })?.unrun) next.stale = true; return undefined; });
+      Object.assign(next, { running: !!summary, summary });
       void summary?.finally(() => { next.running = false; });
       cache.set(roomId, (hit = next));
     }

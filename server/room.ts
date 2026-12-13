@@ -4,7 +4,7 @@ import { isDirective } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
 import { debouncedSaver, restored, type RoomStore } from "./persist/rooms.ts";
-import { claim, owner, silenced } from "./speakers.ts";
+import { claim, owner, setMatching, silenced } from "./speakers.ts";
 import { serverRetentionDays } from "./privacy.ts";
 
 export const PALETTE = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
@@ -96,19 +96,34 @@ export function createRooms(opts: RoomsOptions = {}) {
     return room;
   }
 
-  function join(roomId: string, name: string, kind?: Participant["kind"]): Participant {
+  /** user (#94): joined signed in. Links the participant and uses the user's derived key; joining again returns the same one. */
+  function join(roomId: string, name: string, kind?: Participant["kind"], user?: { id: string; key: (participantId: string) => string }): Participant {
     const room = must(roomId);
+    if (kind === "shared-mic-speaker") user = undefined; // a voice the shared mic heard is nobody's account
+    const again = user && keyFor(roomId, user.id, user.key);
+    if (again) return member(room, again.participantId);
     const p: Participant = {
       id: id("item"), name, color: PALETTE[room.participants.length % PALETTE.length], listening: false, muted: false, joinedAt: now(),
-      ...kind && { kind },
+      ...kind && { kind }, ...user && { userId: user.id },
     };
     room.participants.push(p);
     if (!room.hostId) room.hostId = p.id;
-    const key = randomBytes(18).toString("base64url");
+    const key = user ? user.key(p.id) : randomBytes(18).toString("base64url");
     issued.set(p.id, key);
     hashes.set(p.id, sha(key));
     changed(room);
     return p;
+  }
+
+  /** #94: the signed-in user's participant in a room and their derived key, registered again in case it changed
+   * (a new session secret, or lost key hashes): otherwise the key handed out could never act (Devin Review, #184). */
+  function keyFor(roomId: string, userId: string, key: (participantId: string) => string): { participantId: string; key: string } | undefined {
+    const room = rooms.get(roomId), p = room?.participants.find((x) => x.userId === userId);
+    if (!room || !p) return undefined;
+    const k = key(p.id);
+    issued.set(p.id, k);
+    if (!keyMatches(p.id, k)) { hashes.set(p.id, sha(k)); saver?.schedule(room); }
+    return { participantId: p.id, key: k };
   }
 
   /** The secret this participant got at join (never in RoomState, which every browser sees). Memory only, for the join reply. */
@@ -120,9 +135,20 @@ export function createRooms(opts: RoomsOptions = {}) {
     return !!want && !!key && timingSafeEqual(want, sha(key));
   }
 
-  function setListening(roomId: string, participantId: string, listening: boolean): void {
+  /** #189: one signed-in person on two devices is one participant, so listening is tracked per device (memory only). */
+  const devices = new Map<string, Set<string>>();
+  /** With a deviceId, only that device starts or stops, and the person listens while any device does.
+   * Without one (older clients), the flag is set outright, as before #189. */
+  function setListening(roomId: string, participantId: string, listening: boolean, deviceId?: string): void {
     const room = must(roomId);
-    member(room, participantId).listening = listening;
+    const p = member(room, participantId);
+    const key = `${roomId}/${participantId}`;
+    const set = devices.get(key) ?? new Set<string>();
+    if (deviceId === undefined) set.clear();
+    else if (listening) set.add(deviceId);
+    else set.delete(deviceId);
+    if (set.size) devices.set(key, set); else devices.delete(key);
+    p.listening = deviceId === undefined ? listening : set.size > 0;
     settle(room);
     changed(room);
   }
@@ -269,13 +295,20 @@ export function createRooms(opts: RoomsOptions = {}) {
   }
 
   /** "That's me" on a shared-mic speaker, or with remove its undo (#104, server/speakers.ts). */
-  function claimSpeaker(roomId: string, participantId: string, speakerId: string, remove = false): Participant {
+  function claimSpeaker(roomId: string, participantId: string, speakerId: string, remove = false, voiceConsent = false): Participant {
     const room = must(roomId);
     const speaker = room.participants.find((x) => x.id === speakerId);
     if (!speaker) throw new RoomError(404, "speaker not found");
-    const p = claim(room, member(room, participantId), speaker, remove);
+    const p = claim(room, member(room, participantId), speaker, remove, voiceConsent, now());
     changed(room);
     return p;
+  }
+
+  /** #163: the host's voice matching switch (server/speakers.ts). */
+  function setVoiceMatching(roomId: string, participantId: string, on: boolean): void {
+    const room = must(roomId);
+    setMatching(room, member(room, participantId), on);
+    changed(room);
   }
 
   /** #121: remembers where a note was exported, so it is never exported twice. */
@@ -378,12 +411,20 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    update, removeRoom, saveNow, list: () => [...rooms.values()],
-    createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
+    update, removeRoom, saveNow, setVoiceMatching, list: () => [...rooms.values()],
+    createRoom, join, claimSpeaker, keyOf, keyFor, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */
     ids: () => [...rooms.keys()],
+    /** #94: an account was deleted: its people stay in their rooms as guests (keeping their keys). */
+    unlinkUser(userId: string) {
+      for (const room of rooms.values()) {
+        const linked = room.participants.filter((p) => p.userId === userId);
+        for (const p of linked) delete p.userId;
+        if (linked.length) changed(room);
+      }
+    },
     /** Writes pending saves now; call on shutdown. */
     flush: () => saver?.flush(),
   };

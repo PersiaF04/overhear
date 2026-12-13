@@ -42,7 +42,7 @@ const kitBase = (roomId: string) => `${process.env.PUBLIC_URL ?? ""}/apps/${room
 let githubDefault = false;
 const vault = createVault({
   publish: (roomId, a) => { if (rooms.get(roomId)) rooms.setAccounts(roomId, a); },
-  defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: process.env.OVERHEAR_AGENTS !== "off" }),
+  defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: true }), // builds always have the server's claude CLI; OVERHEAR_AGENTS only stops the listening agents
 });
 const ownDeploy = createDeploy(process.env, { apps });
 // A room that connected Vercel deploys to its own account (#52); otherwise the server's (or /apps hosting).

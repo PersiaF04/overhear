@@ -18,7 +18,7 @@ import { injectKit, MEMORY_KIT } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault } from "./accounts.ts";
-import { createUsage } from "./usage.ts";
+import { createDailyCap, createUsage } from "./usage.ts";
 import { createRepoReader } from "./repo/reader.ts";
 import { proposeCurrent } from "./repo/context.ts";
 import { createRecapper } from "./recap/recap.ts";
@@ -46,8 +46,11 @@ const replay = createReplay(rooms);
 // Per-room usage counters and caps (#120, docs/usage.md): every call is counted (and refused once capped) before it queues.
 const runModel = pickRunModel();
 const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic") });
+const dailyRun = createDailyCap(); // a public server's whole-day guard on its own key (docs/hosting.md)
 const run = usage.wrap(limitConcurrency(usage.recheck((input) => {
   const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
+  const over = apiKey ? undefined : dailyRun();
+  if (over) return Promise.reject(over);
   return runModel(apiKey ? { ...input, apiKey } : input);
 }), maxClaude()));
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
@@ -112,6 +115,7 @@ export const deps: RouteDeps = {
   build,
   steer,
   usage,
+  createToken: process.env.OVERHEAR_CREATE_TOKEN || undefined,
   speak: createTts(),
   previews,
   recap: createRecapper((id) => rooms.get(id), run),

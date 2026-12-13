@@ -250,3 +250,21 @@ test("#54: acting as someone needs their join key; the public id alone is refuse
     assert.equal((await spoof({ "x-overhear-key": host.key })).status, 204);
   } finally { stop(); }
 });
+
+test("routes: with a create token set, starting a room needs it (403 without or wrong); joining doesn't", async () => {
+  const rooms = createRooms();
+  const routes = createRoutes({ rooms, createToken: "s3cret" });
+  const server = createServer((req, res) => void routes(req, res));
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const create = (token?: string) => fetch(`${base}/api/rooms`, { method: "POST", body: "{}", headers: token ? { "x-overhear-create-token": token } : {} });
+  try {
+    assert.equal((await create()).status, 403);
+    assert.equal((await create("wrong")).status, 403);
+    const ok = await create("s3cret");
+    assert.equal(ok.status, 201);
+    const { roomId } = await ok.json() as { roomId: string };
+    const join = await fetch(`${base}/api/rooms/${roomId}/join`, { method: "POST", body: JSON.stringify({ name: "Ana" }) });
+    assert.equal(join.status, 200);
+  } finally { server.closeAllConnections(); server.close(); }
+});

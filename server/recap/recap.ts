@@ -68,7 +68,7 @@ export function createRecapper(get: (roomId: string) => RoomState | undefined, r
       const next: NonNullable<typeof hit> = { version: room.version, running: false };
       const summary = run?.({ system: SYSTEM, prompt, timeoutMs: 60_000, roomId })
         .then((t) => t.trim().slice(0, 1200) || undefined, (e) => { if ((e as { unrun?: boolean })?.unrun) next.stale = true; return undefined; });
-      Object.assign(next, { running: !!summary, summary });
+      Object.assign(next, { version: room.version, running: !!summary, summary }); // after run(): charging the run bumps the version
       void summary?.finally(() => { next.running = false; });
       cache.set(roomId, (hit = next));
     }

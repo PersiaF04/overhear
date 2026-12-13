@@ -4,6 +4,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import type { AccountKind, ExportedIssue, Participant, Recap, RoomState } from "../src/shared/contract.ts";
 import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
+import { mustConsent, privacyActions } from "./privacy.ts";
 import { toMarkdown, withOrigin } from "./recap/recap.ts";
 
 export type Replay = (roomId: string, script: string) => void | Promise<void>;
@@ -86,6 +87,7 @@ export function createRoutes(deps: RouteDeps) {
     if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can connect accounts");
   };
   const heartbeatMs = deps.heartbeatMs ?? 15_000;
+  const privacy = privacyActions(rooms, (b) => str(b, "participantId"));
 
   const post: Record<string, Handler> = {
     join: (id, b, _res, _extra, req) => {
@@ -96,6 +98,7 @@ export function createRoutes(deps: RouteDeps) {
     },
     listening: (id, b, res) => {
       if (typeof b.listening !== "boolean") throw new RoomError(400, "listening must be a boolean");
+      if (b.listening) mustConsent(rooms.get(id)!, str(b, "participantId"));
       if (b.deviceId !== undefined && typeof b.deviceId !== "string") throw new RoomError(400, "deviceId must be a string");
       rooms.setListening(id, str(b, "participantId"), b.listening, b.deviceId === undefined ? undefined : str(b, "deviceId", 64));
       send(res, 204);
@@ -104,6 +107,7 @@ export function createRoutes(deps: RouteDeps) {
       const pid = str(b, "participantId");
       const p = rooms.get(id)?.participants.find((x) => x.id === pid);
       if (!p) throw new RoomError(400, "unknown participant");
+      mustConsent(rooms.get(id)!, p.id);
       return rooms.addUtterance(id, p.name, str(b, "text"), p.id);
     },
     settings: (id, b, res) => {
@@ -178,6 +182,9 @@ export function createRoutes(deps: RouteDeps) {
       return deps.vault.addAppKey(id, { name, host: str(b, "host", Infinity),
         header: typeof b.header === "string" ? b.header : undefined, value: str(b, "value", Infinity) });
     },
+    consent: (id, b, res) => { privacy.consent(id, b); send(res, 204); },
+    privacy: (id, b, res) => { privacy.privacy(id, b); send(res, 204); },
+    delete: (id, b, res) => { privacy.delete(id, b); send(res, 204); },
     limits: (id, b) => {
       if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can change the limits");
       if (!deps.usage) throw new RoomError(501, "limits not available");
@@ -218,11 +225,15 @@ export function createRoutes(deps: RouteDeps) {
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", connection: "keep-alive" });
     const push = (s: RoomState) => res.write(`event: state\ndata: ${JSON.stringify(s)}\n\n`);
     push(rooms.get(roomId)!);
-    const unsubscribe = rooms.subscribe(roomId, push);
+    // #119: a deleted room tells its streams, then closes them.
+    const unsubscribe = rooms.subscribe(roomId, push, () => { res.write("event: deleted\ndata: {}\n\n"); res.end(); done(); });
     const beat = setInterval(() => res.write(": hb\n\n"), heartbeatMs);
     const key = pid && rooms.get(roomId)?.participants.some((p) => p.id === pid) ? `${roomId}/${pid}` : "";
     if (key) streams.set(key, (streams.get(key) ?? 0) + 1);
-    req.on("close", () => {
+    let closed = false;
+    const done = () => {
+      if (closed) return;
+      closed = true;
       clearInterval(beat);
       unsubscribe();
       if (!key) return;
@@ -231,7 +242,8 @@ export function createRoutes(deps: RouteDeps) {
       if (left > 0) return void streams.set(key, left);
       streams.delete(key);
       if (rooms.get(roomId)?.participants.find((p) => p.id === pid)?.listening) rooms.setListening(roomId, pid!, false);
-    });
+    };
+    req.on("close", done);
   }
 
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {

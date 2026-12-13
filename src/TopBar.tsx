@@ -6,6 +6,7 @@ import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 import { DemoMenu } from "./features/demo/DemoMenu.tsx";
 import { JoinQr } from "./features/share/JoinQr.tsx";
 import { PrivacyMenu } from "./features/privacy/PrivacyMenu.tsx";
+import { RecapView } from "./features/recap/RecapView.tsx";
 
 export function TopBar({ room, me }: PanelProps) {
   const [copied, setCopied] = useState<string | null>(null);
@@ -27,6 +28,7 @@ export function TopBar({ room, me }: PanelProps) {
       <div id="agents-slot" className="min-w-0 flex-1 max-[900px]:hidden"><AgentsStrip room={room} me={me} /></div>
       <AccountsMenu room={room} me={me} />
       <PrivacyMenu room={room} me={me} />
+      <RecapView room={room} me={me} />
       <People room={room} me={me} />
       <div className="max-[900px]:hidden"><DemoMenu room={room} me={me} /></div>
     </header>

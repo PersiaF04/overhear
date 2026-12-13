@@ -103,15 +103,15 @@ export const api = {
     call<void>(API.deleteData(roomId), { participantId, what }),
   /** Room JSON for download; the join key rides the header, never the URL. */
   exportData: async (roomId: string): Promise<Blob> => {
-    const res = await fetch(API.exportData(roomId), { headers: authHeaders(API.exportData(roomId)) });
+    const res = await fetch(`${API.exportData(roomId)}?${who(roomId)}`, { headers: authHeaders(API.exportData(roomId)) });
     if (!res.ok) throw new Error("Couldn't export the room");
     return res.blob();
   },
   // docs/recap.md (#121): what the meeting left behind — members only, key in the header.
   recap: (roomId: string) =>
-    getJson<Recap>(`${API.recap(roomId)}?format=json`),
+    getJson<Recap>(`${API.recap(roomId)}?format=json&${who(roomId)}`),
   recapMarkdown: async (roomId: string): Promise<string> => {
-    const res = await fetch(`${API.recap(roomId)}?format=md`, { headers: authHeaders(API.recap(roomId)) });
+    const res = await fetch(`${API.recap(roomId)}?format=md&${who(roomId)}`, { headers: authHeaders(API.recap(roomId)) });
     if (!res.ok) throw new Error("Couldn't get the recap");
     return res.text();
   },
@@ -130,6 +130,9 @@ async function getJson<T>(url: string): Promise<T> {
   }
   return res.json();
 }
+
+/** The member a GET is for: the server checks the key in the header against this id (recap, export). */
+const who = (roomId: string) => `participantId=${encodeURIComponent(loadIdentity(roomId)?.participantId ?? "")}`;
 
 export interface Identity { participantId: string; name: string; key?: string }
 const key = (roomId: string) => `overhear:${roomId}`;

@@ -18,6 +18,9 @@ import { injectKit, MEMORY_KIT } from "./build/kit.ts";
 import { createBuilder } from "./build/builder.ts";
 import { createDeploy } from "./build/deploy.ts";
 import { createVault } from "./accounts.ts";
+import { createUsage } from "./usage.ts";
+import { createRepoReader } from "./repo/reader.ts";
+import { proposeCurrent } from "./repo/context.ts";
 import { createRecapper } from "./recap/recap.ts";
 import { clientErrorsRoute, createErrorLog, errorsRoute } from "./ops/errors.ts";
 import { createIssueExporter } from "./recap/issues.ts";
@@ -35,11 +38,13 @@ const replay = createReplay(rooms);
 // One shared limiter: a build waits for agent turns instead of spawning another claude process.
 // A room that connected an Anthropic key runs on it (#52); the server's own login or key otherwise.
 // OVERHEAR_MODEL=api calls the Anthropic API directly (hosting, #118); the claude CLI is the default.
+// Per-room usage counters and caps (#120, docs/usage.md): every call is counted (and refused once capped) before it queues.
 const runModel = pickRunModel();
-const run = limitConcurrency((input) => {
+const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic") });
+const run = usage.wrap(limitConcurrency(usage.recheck((input) => {
   const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
   return runModel(apiKey ? { ...input, apiKey } : input);
-}, maxClaude());
+}), maxClaude()));
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = new Map<string, string>();
 const built = new Map<string, string>();
@@ -54,7 +59,7 @@ const kitBase = (roomId: string) => `${process.env.PUBLIC_URL ?? ""}/apps/${room
 // Bring your own accounts (#52): the room's tokens are used instead of the server owner's when connected.
 let githubDefault = false;
 const vault = createVault({
-  publish: (roomId, a) => { if (rooms.get(roomId)) rooms.setAccounts(roomId, a); },
+  publish: (roomId, a) => { if (rooms.get(roomId)) { rooms.setAccounts(roomId, a); usage.refresh(roomId); } },
   defaults: () => ({ vercel: !!process.env.VERCEL_TOKEN, github: githubDefault, builder: true }), // builds always have the server's claude CLI; OVERHEAR_AGENTS only stops the listening agents
 });
 // App keys never reach the page (#52): one-shot apps call /apps/:room/secret/:name and the server adds the key.
@@ -71,8 +76,10 @@ const deploy: typeof deployPage = (roomId, html) =>
   deployPage(roomId, rooms.get(roomId)?.build.mode === "oneshot" ? injectKit(html, kitBase(roomId)) : html);
 // Laptop-hosted apps: every version keeps its own link, /apps/:room/v/:n/ (Vercel deploys already have one each).
 const versionUrl = (roomId: string, n: number, url: string) => process.env.VERCEL_TOKEN || roomVercel(roomId) ? url : `${kitBase(roomId)}v/${n}/`;
-const build = createBuilder({ rooms: watched, run, built, previews, running, jobs, history, deploy, versionUrl });
-const steer = createSteer({ rooms: watched, run, deploy, build, built, jobs, history, previews, versionUrl });
+const buildApp = createBuilder({ rooms: watched, run, built, previews, running, jobs, history, deploy, versionUrl });
+const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl }));
+/** "Build it" from the route: refused in plain words once the room is capped, else counted (#120). */
+const build: typeof buildApp = (roomId, opts) => { usage.startBuild(roomId); return buildApp(roomId, opts); };
 // "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
 const steerByVoice = (inner: Coordinator): Coordinator => ({
   nudge: (roomId) => inner.nudge(roomId),
@@ -87,13 +94,14 @@ const steerByVoice = (inner: Coordinator): Coordinator => ({
 });
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
-  rooms.setCoordinator(steerByVoice(gateCoordinator(createCoordinator(rooms, errors.watchAgents(run)), replay.isReplaying)));
+  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run))), replay.isReplaying)));
 }
 export const deps: RouteDeps = {
   rooms,
   vault,
   build,
   steer,
+  usage,
   speak: createTts(),
   previews,
   recap: createRecapper((id) => rooms.get(id), run),
@@ -114,6 +122,8 @@ deps.saveRepo = createRepoSave(rooms, built, (app) => {
   throw new Error("Connect a GitHub account in Accounts first");
 });
 void githubEnabled(process.env).then((on) => { githubDefault = on; });
+// #92: "Add a repo" reads it with the room's GitHub token when connected (anonymous otherwise) and maps it.
+deps.repo = createRepoReader({ rooms, run, token: (roomId) => vault.token(roomId, "github"), onReady: proposeCurrent(rooms) });
 const routes = createRoutes(deps);
 const serveUi = createStatic();
 

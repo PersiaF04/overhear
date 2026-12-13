@@ -10,9 +10,11 @@ const POLL_MS = 1500;
 export function useRoom(roomId: string, participantId: string | null) {
   const [room, setRoom] = useState<RoomState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [deleted, setDeleted] = useState(false);
 
   useEffect(() => {
     let alive = true;
+    let wasDeleted = false;
     let poll: ReturnType<typeof setInterval> | undefined;
     const accept = (next: RoomState) => {
       if (!alive) return;
@@ -25,12 +27,18 @@ export function useRoom(roomId: string, participantId: string | null) {
     es.addEventListener("state", (e) => {
       accept(JSON.parse((e as MessageEvent).data));
     });
-    es.onerror = () => { if (es.readyState === EventSource.CLOSED && !poll) setError("Room not found"); };
+    es.addEventListener("deleted", () => {
+      if (!alive) return;
+      wasDeleted = true;
+      setDeleted(true);
+      es.close();
+    });
+    es.onerror = () => { if (es.readyState === EventSource.CLOSED && !poll && !wasDeleted) setError("Room not found"); };
 
     const fetchOnce = async () => {
       try {
         const res = await fetch(API.room(roomId));
-        if (res.status === 404) { if (alive) setError("Room not found"); return; }
+        if (res.status === 404) { if (alive && !wasDeleted) setError("Room not found"); return; }
         if (res.ok) accept(await res.json());
       } catch { /* network blip: try again next tick */ }
     };
@@ -43,5 +51,5 @@ export function useRoom(roomId: string, participantId: string | null) {
   }, [roomId, participantId]);
 
   const me: Participant | null = room?.participants.find((p) => p.id === participantId) ?? null;
-  return { room, me, error };
+  return { room, me, error, deleted };
 }

@@ -20,6 +20,9 @@ externalSystems:
   - id: appapi
     name: The app's own API
     description: Whatever external service a built app calls through the app-key proxy
+  - id: github
+    name: GitHub
+    description: An existing repo a room brings in (#92), read over the REST API and raw files
 containers:
   - id: sharedmic
     name: Shared mic diarisation
@@ -69,6 +72,7 @@ relations:
   - { from: coordinator, to: claude, description: One prompt per agent turn, technology: claude -p JSON or streamed Messages API }
   - { from: coordinator, to: server, description: Notes and proposals }
   - { from: replay, to: server, description: Plays the demo conversation }
+  - { from: server, to: github, description: Reads a repo's tree and key files to map it, technology: HTTPS REST }
   - { from: ui, to: vault, description: Tokens once, write-only, technology: HTTPS JSON }
   - { from: server, to: datastore, description: Reads and writes built-app data }
   - { from: appproxy, to: appapi, description: Calls with the room's key, technology: HTTPS }

@@ -3,6 +3,7 @@ import { randomUUID, randomInt, randomBytes, timingSafeEqual } from "node:crypto
 import { isDirective } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
+import { debouncedSaver, restored, type RoomStore } from "./persist/rooms.ts";
 
 export const PALETTE = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#9c36b5", "#0c8599"];
 const TRANSCRIPT_LIMIT = 300;
@@ -24,6 +25,9 @@ export interface RoomsOptions {
   coordinator?: Coordinator;
   now?: () => number;
   id?: (kind: "room" | "item") => string;
+  /** Saves rooms so they survive a restart (#94); without it rooms live in memory only. */
+  store?: RoomStore;
+  saveDelayMs?: number;
 }
 
 export type Rooms = ReturnType<typeof createRooms>;
@@ -40,6 +44,8 @@ export function createRooms(opts: RoomsOptions = {}) {
   let coordinator = opts.coordinator;
   const rooms = new Map<string, RoomState>();
   const subs = new Map<string, Set<(s: RoomState) => void>>();
+  const saver = opts.store && debouncedSaver(opts.store, opts.saveDelayMs);
+  for (const r of opts.store?.loadAll() ?? []) rooms.set(r.id, restored(r, now()));
 
   function must(roomId: string): RoomState {
     const room = rooms.get(roomId);
@@ -54,6 +60,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   function changed(room: RoomState): void {
     room.version++;
     for (const fn of subs.get(room.id) ?? []) fn(room);
+    saver?.schedule(room);
   }
 
   function createRoom(title?: string): RoomState {
@@ -68,6 +75,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       version: 0,
     };
     rooms.set(roomId, room);
+    saver?.schedule(room);
     return room;
   }
 
@@ -250,5 +258,9 @@ export function createRooms(opts: RoomsOptions = {}) {
     createRoom, join, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, editNote,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
+    /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */
+    ids: () => [...rooms.keys()],
+    /** Writes pending saves now; call on shutdown. */
+    flush: () => saver?.flush(),
   };
 }

@@ -433,7 +433,7 @@ export const API = {
   /** #94 POST -> { participantId, key }: your join key for a room you joined while signed in, on any device;
    * store it like a join reply. 401 when not signed in, 404 if you haven't joined that room signed in. */
   myKey: (roomId: string) => `/api/me/rooms/${roomId}/key`,
-  /** #122 POST { email, note? } -> 204 (also 204 if already on the list). email max 254 chars, note max 280.
+  /** #122 POST { email, note? } with content-type: application/json (415 otherwise) -> 204 (also 204 if already on the list). email max 254 chars, note max 280.
    * 400 { error } in plain words for a bad email or note; 429 { error } after 5 sign-ups an hour from one IP. */
   waitlist: "/api/waitlist",
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change;

@@ -301,6 +301,14 @@ export function createRooms(opts: RoomsOptions = {}) {
     return out;
   }
 
+  /** #119: writes the room to disk now and throws if the disk refuses (it stays queued for the next try), so a wipe
+   * that answered 204 can't come back after a crash. */
+  function saveNow(roomId: string): void {
+    const room = must(roomId);
+    saver?.cancel(roomId);
+    try { opts.store?.save(room, hashesOf(room)); } catch (e) { saver?.schedule(room); throw e; }
+  }
+
   /** #119: deletes a room, its saved files and its join keys; open streams are told it is gone. */
   function removeRoom(roomId: string): void {
     const room = must(roomId);
@@ -369,7 +377,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    update, removeRoom,
+    update, removeRoom, saveNow,
     createRoom, join, claimSpeaker, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,

@@ -33,11 +33,18 @@ class GroupLinesTest(unittest.TestCase):
 class FakeServer(BaseHTTPRequestHandler):
     calls = []
     keys = []
+    fail_consent = 0  # how many consent posts answer 503 first
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["content-length"])))
         FakeServer.calls.append((self.path, body))
         FakeServer.keys.append(self.headers.get("x-overhear-key"))
+        if self.path.endswith("/consent") and FakeServer.fail_consent:
+            FakeServer.fail_consent -= 1
+            self.send_response(503)
+            self.send_header("content-length", "0")
+            self.end_headers()
+            return
         n = len(FakeServer.calls)
         out = {"id": f"p{n}", "key": f"k{n}", "name": body.get("name")} if self.path.endswith("/join") else {}
         data = json.dumps(out).encode()
@@ -51,6 +58,21 @@ class FakeServer(BaseHTTPRequestHandler):
 
 
 class RoomTest(unittest.TestCase):
+    def test_failed_consent_is_retried_on_the_next_line_without_joining_again(self):  # Devin Review #131
+        FakeServer.calls, FakeServer.keys, FakeServer.fail_consent = [], [], 1
+        srv = HTTPServer(("127.0.0.1", 0), FakeServer)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            room = Room(f"http://127.0.0.1:{srv.server_port}", "ABCDE")
+            room.post_lines([("speaker_0", "one")])  # consent 503: the line isn't posted
+            room.alias("speaker_0", "speaker_5")  # a merge while pending must not crash
+            room.post_lines([("speaker_0", "two")])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+        self.assertEqual([p.rsplit("/", 1)[1] for p, _ in FakeServer.calls], ["join", "consent", "consent", "utterances"])
+        self.assertEqual(FakeServer.calls[-1][1], {"participantId": "p1", "text": "two"})
+
     def test_each_speaker_joins_once_and_posts_lines(self):
         srv = HTTPServer(("127.0.0.1", 0), FakeServer)
         threading.Thread(target=srv.serve_forever, daemon=True).start()

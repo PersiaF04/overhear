@@ -47,3 +47,16 @@ test("routes: CORS, CRUD over HTTP, unknown apps and bad bodies", async () => {
     assert.equal((await fetch(u("/apps/R1/"))).status, 418, "not a db path: left to the caller");
   } finally { srv.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("store: drop deletes everything an app saved, on disk and in memory (#119)", () => {
+  const dir = tmp();
+  try {
+    const s = createFileStore(dir);
+    s.add("R1", "orders", { name: "desk" });
+    s.add("R2", "orders", { name: "lamp" });
+    s.drop("R1");
+    assert.deepEqual(s.list("R1", "orders"), []);
+    assert.deepEqual(createFileStore(dir).list("R1", "orders"), []);
+    assert.equal(createFileStore(dir).list("R2", "orders").length, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

@@ -309,7 +309,7 @@ export function createRooms(opts: RoomsOptions = {}) {
 
   return {
     ...ops,
-    update, removeRoom,
+    update, removeRoom, list: () => [...rooms.values()],
     createRoom, join, keyOf, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, editNote,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,

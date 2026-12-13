@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRooms } from "./room.ts";
 import { createRoutes } from "./routes.ts";
-import { serverRetentionDays } from "./privacy.ts";
+import { serverRetentionDays, startRetention, sweepExpired } from "./privacy.ts";
 import { json, type Joined } from "./testing.ts";
 import type { RoomState } from "../src/shared/contract.ts";
 
@@ -93,4 +93,43 @@ test("deleting the room tells open streams, closes them, forgets keys and calls 
     assert.deepEqual(removed, [room.id]);
     assert.equal((await fetch(base + r)).status, 404);
   } finally { stop(); }
+});
+
+test("export is members-only, by header or query key, and carries no keys", async () => {
+  const { base, room, r, host, stop } = await start();
+  try {
+    assert.equal((await fetch(`${base}${r}/export?participantId=${host.id}`)).status, 403);
+    assert.equal((await fetch(`${base}${r}/export?participantId=${host.id}&key=nope`)).status, 403);
+    const byQuery = await fetch(`${base}${r}/export?participantId=${host.id}&key=${host.key}`);
+    assert.equal(byQuery.status, 200);
+    assert.match(byQuery.headers.get("content-disposition") ?? "", /attachment/);
+    const text = await byQuery.text();
+    assert.equal(JSON.parse(text).id, room.id);
+    assert.ok(!text.includes(host.key));
+    const byHeader = await fetch(`${base}${r}/export?participantId=${host.id}`, { headers: { "x-overhear-key": host.key } });
+    assert.equal(byHeader.status, 200);
+  } finally { stop(); }
+});
+
+test("the sweep deletes only rooms quiet for longer than their retention", () => {
+  let t = 1_000;
+  const rooms = createRooms({ now: () => t });
+  const old = rooms.createRoom("old"), busy = rooms.createRoom("busy"), short = rooms.createRoom("short");
+  rooms.update(short.id, (x) => { x.retentionDays = 1; });
+  const day = 86_400_000;
+  t += 2 * day;
+  rooms.addNotes(busy.id, []);
+  assert.deepEqual(sweepExpired(rooms, () => t), [short.id]);
+  t += serverRetentionDays() * day;
+  assert.deepEqual(sweepExpired(rooms, () => t), [old.id]);
+  assert.deepEqual(rooms.list().map((x) => x.id), [busy.id]);
+});
+
+test("startRetention sweeps on its timer and stops", async () => {
+  const rooms = createRooms({ now: () => 0 });
+  const room = rooms.createRoom();
+  const stop = startRetention(rooms, { everyMs: 5, now: () => 365 * 86_400_000 });
+  for (let i = 0; i < 50 && rooms.get(room.id); i++) await new Promise((r) => setTimeout(r, 10));
+  stop();
+  assert.equal(rooms.get(room.id), undefined);
 });

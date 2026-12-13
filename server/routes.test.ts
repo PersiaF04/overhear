@@ -123,6 +123,23 @@ test("#189: a closed stream clears its device's listening", async () => {
   } finally { stop(); }
 });
 
+test("#189 review: a stream for a device that never listened can't clear someone's listening", async () => {
+  const { rooms, base, stop } = await start();
+  const room = rooms.createRoom("t");
+  const ana = rooms.join(room.id, "Ana");
+  rooms.setListening(room.id, ana.id, true);
+  const ac = new AbortController();
+  try {
+    const own = await fetch(`${base}/api/rooms/${room.id}/events?participantId=${ana.id}`);
+    await own.body!.getReader().read();
+    const spoof = await fetch(`${base}/api/rooms/${room.id}/events?participantId=${ana.id}&deviceId=made-up`, { signal: ac.signal });
+    await spoof.body!.getReader().read();
+    ac.abort();
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(rooms.get(room.id)!.participants[0].listening, true);
+  } finally { stop(); }
+});
+
 test("a malformed request target gets an error response, not a crash", async () => {
   const { base, stop } = await start();
   const { request } = await import("node:http");

@@ -131,6 +131,12 @@ export function createRooms(opts: RoomsOptions = {}) {
     return !!want && !!key && timingSafeEqual(want, sha(key));
   }
 
+  /** A person has a few devices; the oldest entry goes past this, so made-up ids can't grow memory (#189 review). */
+  const MAX_DEVICES = 8;
+  /** Stops one device only if it is listening: a stream closing for an id nobody reported changes nothing. */
+  function dropDevice(roomId: string, participantId: string, deviceId: string): void {
+    if (devices.get(`${roomId}/${participantId}`)?.has(deviceId)) setListening(roomId, participantId, false, deviceId);
+  }
   /** #189: one signed-in person on two devices is one participant, so listening is tracked per device (memory only). */
   const devices = new Map<string, Set<string>>();
   /** With a deviceId, only that device starts or stops, and the person listens while any device does.
@@ -141,7 +147,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     const key = `${roomId}/${participantId}`;
     const set = devices.get(key) ?? new Set<string>();
     if (deviceId === undefined) set.clear();
-    else if (listening) set.add(deviceId);
+    else if (listening) { set.delete(deviceId); set.add(deviceId); if (set.size > MAX_DEVICES) set.delete(set.values().next().value!); }
     else set.delete(deviceId);
     if (set.size) devices.set(key, set); else devices.delete(key);
     p.listening = deviceId === undefined ? listening : set.size > 0;
@@ -372,7 +378,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   return {
     ...ops,
     setVoiceMatching,
-    createRoom, join, claimSpeaker, keyOf, keyFor, keyMatches, setListening, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
+    createRoom, join, claimSpeaker, keyOf, keyFor, keyMatches, setListening, dropDevice, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */

@@ -17,7 +17,7 @@ runs them has asked the people at the table first.
 
 | What | Where | For how long |
 |---|---|---|
-| The room: title, people's names and colours, the transcript, notes, drawings, proposals and votes, the build's status | The server's memory, and once rooms persist (#94) one file per room in `data/rooms/` | Until the room is deleted, or `retentionDays` pass with no activity |
+| The room: title, people's names and colours, the transcript, notes, drawings, proposals and votes, the build's status | The server's memory and `data/rooms/<id>.json` (#94); `data/rooms/<id>.keys.json` holds only hashes of join keys | Until the room is deleted, or `retentionDays` pass with no activity |
 | Data a built One shot app saved | `data/apps-db/` on the server | Until the room is deleted |
 | The built app itself | `/apps/<room>/` on the server, or the Vercel / GitHub account it was published to | The server copy goes with the room; copies published to Vercel or GitHub belong to that account's owner |
 
@@ -28,7 +28,7 @@ notes and drawings. None of them get keys or tokens.
 ## What is never stored
 
 - **Audio.** Only the finished text lines reach the server.
-- **Join keys** (each person's sign-in for the room): memory only, never in `RoomState`, files, logs or exports.
+- **Join keys** (each person's sign-in for the room): never in `RoomState`, logs or exports; on disk only as SHA-256 hashes.
 - **Account tokens and app keys** (#52): memory only, never in `RoomState`, files, logs or exports.
 
 ## How long: retention

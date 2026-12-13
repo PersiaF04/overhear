@@ -1,6 +1,6 @@
 // HTTP routes for every API entry in src/shared/contract.ts. JSON in, JSON out, SSE for state.
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { AccountKind, RoomState } from "../src/shared/contract.ts";
+import type { AccountKind, Participant, RoomState } from "../src/shared/contract.ts";
 import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
 import { mustConsent, privacyActions } from "./privacy.ts";
@@ -70,7 +70,11 @@ export function createRoutes(deps: RouteDeps) {
   const privacy = privacyActions(rooms, (b) => str(b, "participantId"));
 
   const post: Record<string, Handler> = {
-    join: (id, b) => { const p = rooms.join(id, str(b, "name", 40)); return { ...p, key: rooms.keyOf(p.id) }; },
+    join: (id, b) => {
+      if (b.kind !== undefined && b.kind !== "person" && b.kind !== "shared-mic-speaker") throw new RoomError(400, "kind must be person or shared-mic-speaker");
+      const p = rooms.join(id, str(b, "name", 40), b.kind as Participant["kind"]);
+      return { ...p, key: rooms.keyOf(p.id) };
+    },
     listening: (id, b, res) => {
       if (typeof b.listening !== "boolean") throw new RoomError(400, "listening must be a boolean");
       if (b.listening) mustConsent(rooms.get(id)!, str(b, "participantId"));
@@ -235,6 +239,14 @@ export function createRoutes(deps: RouteDeps) {
           text: b.text === undefined ? undefined : str(b, "text", 500), kind: b.kind as never, priority: b.priority as never, remove: b.remove === true,
         });
         return note ? send(res, 200, note) : send(res, 204);
+      }
+      const cm = /^\/api\/rooms\/([^/]+)\/speakers\/([^/]+)\/claim$/.exec(path);
+      if (cm && req.method === "POST") {
+        if (!rooms.get(cm[1])) return send(res, 404, { error: "room not found" });
+        const b = await readAs(req, cm[1]);
+        const remove = b.remove === true;
+        const speaker = rooms.claimSpeaker(cm[1], str(b, "participantId"), cm[2], remove);
+        return remove ? send(res, 204) : send(res, 200, speaker);
       }
       const sm = /^\/api\/rooms\/([^/]+)\/build\/(change|undo)(?:\/([^/]+))?$/.exec(path);
       if (sm && req.method === "POST") {

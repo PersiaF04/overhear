@@ -1,9 +1,9 @@
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { appPages, loadAppFiles } from "./apps.ts";
+import { appPages, loadAppFiles, publish } from "./apps.ts";
 
 const root = mkdtempSync(join(tmpdir(), "overhear-apps-"));
 after(() => rmSync(root, { recursive: true, force: true }));
@@ -22,7 +22,8 @@ test("the live app, its code and every version come back after a restart", () =>
   assert.equal(b.built.get("ROOM1"), "<p>v2</p>");
   // index.ts serves /apps/:room/v/:n/ from history[n - 1].
   assert.deepEqual(b.history.get("ROOM1"), ["<p>v1</p>", "<p>v2</p>"]);
-  assert.deepEqual(readdirSync(join(dir, "ROOM1")).sort(), ["built.html", "index.json", "live.html", "v1.html", "v2.html"]);
+  // One file per distinct page (v2 is also the code) plus the index.
+  assert.equal(readdirSync(join(dir, "ROOM1")).length, 4);
 });
 
 test("a fresh build (history restarted) is what loads, not the old versions' count", () => {
@@ -78,4 +79,75 @@ test("one-shot pages are saved without the kit and get today's base URL when ser
   assert.match(pages.version("R", 1)!, /new\.example.*v1/s);
   assert.equal(appPages(a, () => false, () => base).live("R"), "<html><head></head><body>app</body></html>");
   assert.equal(pages.version("R", 2), undefined);
+});
+
+const check = (a: ReturnType<typeof loadAppFiles>, live: string, pages: string[], what: string) => {
+  assert.equal(a.apps.get("R"), live, what);
+  assert.equal(a.built.get("R"), pages.at(-1), what);
+  assert.deepEqual(a.history.get("R"), pages, what);
+};
+
+test("a publish is all-or-nothing: a failure at any step leaves page, code and history at the previous version (#135)", async () => {
+  for (const step of ["live", "history", "built", "disk"] as const) {
+    const dir = fresh();
+    const a = loadAppFiles(dir);
+    const deploy = async (id: string, html: string) => { a.apps.set(id, html); return `/apps/${id}/`; };
+    await publish("R", "v1", { ...a, deploy });
+    if (step === "disk") { rmSync(join(dir, "R"), { recursive: true }); writeFileSync(join(dir, "R"), "a file where the folder should be"); }
+    else {
+      const map = (step === "live" ? a.apps : a[step]) as Map<string, unknown>;
+      map.set = () => { throw new Error(`disk full (${step})`); };
+    }
+    await assert.rejects(publish("R", "v2", { ...a, deploy }), /disk full|couldn't save/);
+    check(a, "v1", ["v1"], step);
+    if (step !== "disk") check(loadAppFiles(dir), "v1", ["v1"], step);
+  }
+});
+
+test("a failed fresh rebuild never overwrites the saved version 1", async () => {
+  const dir = fresh();
+  const a = loadAppFiles(dir);
+  const deploy = async (id: string, html: string) => { a.apps.set(id, html); return ""; };
+  await publish("R", "old1", { ...a, deploy });
+  await publish("R", "old2", { ...a, deploy });
+  await assert.rejects(publish("R", "new1", { ...a, keep: false, deploy: async () => { throw new Error("no"); } }));
+  check(loadAppFiles(dir), "old2", ["old1", "old2"], "reload");
+});
+
+test("nothing is saved until the page is online, so a restart mid-deploy keeps the previous version", async () => {
+  const dir = fresh();
+  const a = loadAppFiles(dir);
+  await publish("R", "v1", { ...a, deploy: async (id, html) => { a.apps.set(id, html); return ""; } });
+  let finish = () => {};
+  const pending = publish("R", "v2", { ...a, deploy: (id, html) => new Promise((ok) => { finish = () => { a.apps.set(id, html); ok(""); }; }) });
+  check(loadAppFiles(dir), "v1", ["v1"], "mid-deploy restart");
+  finish(); await pending;
+  check(loadAppFiles(dir), "v2", ["v1", "v2"], "after");
+});
+
+test("a first publish that fails leaves nothing behind", async () => {
+  const dir = fresh();
+  const a = loadAppFiles(dir);
+  await assert.rejects(publish("R", "v1", { ...a, deploy: async () => { throw new Error("vercel down"); } }), /vercel down/);
+  for (const b of [a, loadAppFiles(dir)]) assert.equal(b.apps.size + b.built.size + b.history.size, 0);
+});
+
+test("apps saved in the first layout (live.html, v<n>.html, { versions }) still load", () => {
+  const dir = fresh();
+  mkdirSync(join(dir, "R"), { recursive: true });
+  for (const [f, t] of [["live.html", "v2"], ["built.html", "v2"], ["v1.html", "v1"], ["v2.html", "v2"], ["index.json", '{"versions":2}']]) writeFileSync(join(dir, "R", f), t);
+  check(loadAppFiles(dir), "v2", ["v1", "v2"], "legacy");
+});
+
+test("one unreadable page doesn't hide the room's other pages", async () => {
+  const dir = fresh();
+  const a = loadAppFiles(dir);
+  await publish("R", "code", { ...a, deploy: async (id) => { a.apps.set(id, "live page"); return ""; } });
+  const { built: name } = JSON.parse(readFileSync(join(dir, "R", "index.json"), "utf8")) as { built: string };
+  rmSync(join(dir, "R", name));
+  const lines: string[] = [];
+  const b = loadAppFiles(dir, (l) => lines.push(l));
+  assert.equal(b.apps.get("R"), "live page");
+  assert.equal(b.built.get("R"), undefined);
+  assert.equal(lines.length, 2); // the code and version 1 (the same file)
 });

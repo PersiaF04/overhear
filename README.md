@@ -10,7 +10,7 @@
 
 ## At a glance
 
-[![Overhear at a glance: five layers. The team at the table: teammates talk out loud and say "helper, ..." to steer, a shared mic turns one voice into one person, a voice agent (PolyAI) joins like a person, and the host (or everyone) approves each change. On each laptop in Chrome, Start listening sends that person's own mic (own mic = own speaker) to browser speech recognition and finished lines to the room server; the laptop shows the shared Excalidraw canvas with the live transcript, approval cards with what was said and a preview, and live notes. The room server keeps rooms in memory (transcript, notes, votes, canvas), receives votes, streams state back over SSE, can play a recorded demo conversation, and holds a per-room accounts vault (tokens write-only), an app-key proxy (the app asks, the server calls) and a one-shot app data store (JSON files on the server). New lines go to the agent team: a coordinator batches lines and interrupts on "helper, ...", and runs the Scribe (writes notes), the Sketcher (draws mockups) and the Architect (draws architecture), each calling Claude (claude -p) per turn; their proposals and notes go back to the room server. Outside sit browser speech recognition, the app's own API (called with the room's key), Claude, and ElevenLabs (hears shared mics, speaks replies).](docs/architecture/overview.svg)](docs/architecture/overview.svg)
+[![Overhear at a glance: five layers. The team at the table talks out loud and says "helper, ..." to steer, and the host (or everyone) approves each change. On each laptop in Chrome, Start listening sends that person's own mic (own mic = own speaker) to browser speech recognition and finished lines to the room server; the laptop shows the shared Excalidraw canvas with the live transcript, approval cards with what was said and a preview, and live notes. The room server keeps rooms in memory (transcript, notes, votes, canvas), receives votes, streams state back over SSE, and can play a recorded demo conversation. New lines go to the agent team: a coordinator batches lines and interrupts on "helper, ...", and runs the Scribe (writes notes), the Sketcher (draws mockups) and the Architect (draws architecture), each calling Claude (claude -p) per turn; their proposals and notes go back to the room server.](docs/architecture/overview.svg)](docs/architecture/overview.svg)
 
 Editable source: [`docs/architecture/overview.excalidraw`](docs/architecture/overview.excalidraw) (open it at [excalidraw.com](https://excalidraw.com) via *Open*). Re-render with `node docs/architecture/render.mjs docs/architecture/overview.excalidraw`. The model behind it is [`docs/architecture/architecture.yaml`](docs/architecture/architecture.yaml).
 
@@ -52,7 +52,7 @@ When several people share one laptop mic, run this on that laptop instead of pre
 1. `voice/.venv/Scripts/pip install -r voice/requirements.txt`, and put `ELEVENLABS_API_KEY` in `voice/.env`.
 2. `voice/.venv/Scripts/python voice/shared_mic.py --room ABCDE [--server http://localhost:8787]`. Ctrl+C stops it.
 
-Each voice joins the room as Speaker 1, Speaker 2, ... with its own mute button (the agents ignore muted speakers). Audio goes to ElevenLabs speech-to-text with `diarize=true` in ~12 s chunks. ElevenLabs renumbers speakers in every chunk, so for stable speakers also install `voice/requirements-speakers.txt` (SpeechBrain's ECAPA voice model, CPU only, ~80 MB on first run): each chunk's voices are then matched to the session's known voices by cosine similarity (`OVERHEAR_SPEAKER_THRESHOLD`, default 0.75). Without it, speaker numbers may shift between chunks. There's no echo guard: keep speakers quiet or use headphones. None of the hackathon partners offer diarization, so this uses ElevenLabs.
+Each voice joins the room as Speaker 1, Speaker 2, ... with its own mute button (the agents ignore muted speakers). Audio goes to ElevenLabs speech-to-text with `diarize=true` in ~12 s chunks. ElevenLabs renumbers speakers in every chunk, so for stable speakers also install `voice/requirements-speakers.txt` (SpeechBrain's ECAPA voice model, CPU only, ~80 MB on first run): each chunk's voices are then matched to the session's known voices by cosine similarity (`OVERHEAR_SPEAKER_THRESHOLD`, default 0.75). Without it, speaker numbers may shift between chunks. Echo guard: a heard line that closely matches something Overhear or another participant said in the last minute (the spoken-mode lines, Researcher posts) is dropped, so the helper's voice doesn't come back as a speaker. It matches text, not audio: a person repeating a recent line word for word is dropped too. None of the hackathon partners offer diarization, so this uses ElevenLabs.
 
 ## Architecture (C4)
 
@@ -62,17 +62,10 @@ Each voice joins the room as Speaker 1, Speaker 2, ... with its own mute button 
 flowchart LR
   T[Teammates] -->|talk, approve, steer| UI[Room UI<br/>React + Excalidraw]
   UI -->|own mic| WS[Browser speech recognition]
-  SM[Shared mic<br/>one voice = one person] -->|diarise| EL[ElevenLabs]
-  SM -->|speaker lines| S[Room server<br/>Node 22]
-  VA[Voice agent<br/>PolyAI] -->|joins + talks| S
-  UI <-->|lines, votes / room state via SSE| S
-  S -->|speaks replies| EL
+  UI <-->|lines, votes / room state via SSE| S[Room server<br/>Node 22]
   S --> C[Agent coordinator<br/>Scribe, Sketcher, Architect]
   C -->|claude -p| CL[Claude]
   C -->|notes, proposals| S
-  UI -->|tokens once, write-only| V[Accounts vault]
-  AP[App-key proxy] -->|calls with the room's key| API[The app's own API]
-  S <--> DS[One-shot data store]
   R[Replay script] --> S
 ```
 </details>

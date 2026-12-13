@@ -9,10 +9,12 @@ import json
 import os
 import queue
 import threading
+import time
 import urllib.error
 import urllib.request
 import uuid
 
+from echo import is_echo, spoken_texts
 from speakers import load_bank
 
 STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
@@ -72,8 +74,21 @@ class Room:
             self.names[speaker_id] = name
         return self.ids[speaker_id]
 
+    def recent_speech(self):
+        """What the room may have said out loud lately (echo guard, #104); [] if the room can't be read."""
+        try:
+            with urllib.request.urlopen(self.base, timeout=10) as r:
+                state = json.loads(r.read())
+        except (urllib.error.URLError, OSError, ValueError):
+            return []
+        return spoken_texts(state, time.time() * 1000, set(self.ids.values()))
+
     def post_lines(self, lines):
+        spoken = self.recent_speech() if lines else []
         for spk, text in lines:
+            if is_echo(text, spoken):
+                print(f"(dropped echo) {text}")
+                continue
             try:
                 self._post("/utterances", {"participantId": self.participant(spk), "text": text})
                 print(f"{self.names[spk]}: {text}")

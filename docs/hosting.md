@@ -18,8 +18,9 @@ The image runs as the non-root `node` user, exposes 8787 and checks `GET /api/he
 |---|---|---|
 | `OVERHEAR_MODEL` | set to `api` by the image | `api` calls the Anthropic API; anything else uses the `claude` CLI (the local default). |
 | `ANTHROPIC_API_KEY` | yes, unless every room connects its own key | The server's key. A room that connected an Anthropic key (#52) runs on that instead. |
-| `OVERHEAR_MODEL_ID` | no | Model id; default `claude-opus-5-5`. `claude-sonnet-5-5` is faster and cheaper. |
-| `OVERHEAR_MODEL_EFFORT` | no | `low`, `medium` (default), `high`, `xhigh` or `max`. Lower is faster for the listening agents. |
+| `OVERHEAR_MODEL_ID` | no | Model for builds and edits; default `claude-opus-5-5`. |
+| `OVERHEAR_AGENT_MODEL_ID` | no | Model for the listening agents' short turns (25 s each); default `claude-sonnet-5-5`. |
+| `OVERHEAR_MODEL_EFFORT` | no | `low`, `medium` (default where the model takes it), `high`, `xhigh` or `max`. Lower is faster. |
 | `OVERHEAR_MAX_CLAUDE` | no | Model calls at once (default 1). API calls are light, so 3-4 is fine hosted. |
 | `PUBLIC_URL` | yes | The public https address; built apps and QR codes link to it. |
 | `PORT` | no | Defaults to 8787. Most hosts set it for you. |

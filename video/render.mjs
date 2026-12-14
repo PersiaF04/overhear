@@ -19,6 +19,7 @@ const master = "renders/overhear-trailer-master.mp4";
 const trailer = "renders/overhear-trailer.mp4";
 
 run(process.execPath, ["audio.mjs"]);
+run(process.execPath, ["voice.mjs"]);
 run(npx, ["-y", "hyperframes@0.10.42", "lint", "."]);
 run(npx, ["-y", "hyperframes@0.10.42", "check", "."]);
 run(npx, ["-y", "hyperframes@0.10.42", "render", ".", "--output", master, "--fps", "30"]);
@@ -26,6 +27,8 @@ run(npx, ["-y", "hyperframes@0.10.42", "render", ".", "--output", master, "--fps
 run("ffmpeg", ["-y", "-i", master, "-c:v", "libx264", "-crf", "21", "-preset", "slow", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k", trailer]);
 // 9:16 cut: full 16:9 frame over a blurred fill so no caption pixels are lost.
 run("ffmpeg", ["-y", "-i", trailer, "-filter_complex", "[0:v]split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=40[bg];[b]scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2", "-c:v", "libx264", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "renders/overhear-trailer-9x16.mp4"]);
+// Loudness report for the delivery file (target about -16 LUFS integrated).
+run("ffmpeg", ["-hide_banner", "-nostats", "-i", trailer, "-af", "ebur128=peak=true", "-f", "null", "-"]);
 run("ffmpeg", ["-y", "-i", trailer, "-vf", "fps=1/10,scale=480:-1,tile=3x3", "-frames:v", "1", "-update", "1", "renders/contact-sheet.png"]);
 const hash = createHash("sha256").update(readFileSync(join(renders, "overhear-trailer.mp4"))).digest("hex");
 writeFileSync(join(renders, "sha256.txt"), `${hash}  overhear-trailer.mp4\n`);

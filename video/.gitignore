@@ -1,0 +1,7 @@
+capture-raw/
+probe/
+snapshots/
+.hyperframes/
+assets/score.wav
+renders/overhear-trailer-master.mp4
+renders/render.log

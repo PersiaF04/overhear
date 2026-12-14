@@ -39,7 +39,8 @@ const seconds = (file) => {
   return starts.length && (ends.length < starts.length || ends.at(-1) >= total - 0.05) ? starts.at(-1) : total;
 };
 
-const lufs = (file) => Number(/I:\s+(-?[\d.]+) LUFS/.exec(spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-af", "ebur128", "-f", "null", "-"], { cwd: dir, encoding: "utf8" }).stderr)?.[1] ?? -18);
+// Integrated loudness from ebur128's closing summary (per-frame lines also carry "I:").
+const lufs = (file) => Number(/Summary:[\s\S]*?I:\s+(-?[\d.]+) LUFS/.exec(spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-af", "ebur128", "-f", "null", "-"], { cwd: dir, encoding: "utf8" }).stderr)?.[1] ?? -18);
 
 mkdirSync(voDir, { recursive: true });
 const old = existsSync(manifestPath) ? JSON.parse(readFileSync(manifestPath, "utf8")) : { lines: [] };
@@ -90,8 +91,8 @@ if (!voiced) {
   const inputs = lines.flatMap((_, i) => ["-i", clip(i)]);
   const delayed = lines.map((l, i) => `[${i + 1}]aformat=channel_layouts=stereo,adelay=${Math.round(l.at * 1000)}:all=1[v${i}]`);
   const graph = [
-    `[0]volume=0.8,${fades}[score]`, ...delayed,
-    `${lines.map((_, i) => `[v${i}]`).join("")}amix=inputs=${lines.length}:normalize=0,asplit[vo][key]`,
+    `[0]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=0.8,${fades}[score]`, ...delayed,
+    `${lines.map((_, i) => `[v${i}]`).join("")}amix=inputs=${lines.length}:normalize=0,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,apad,asplit[vo][key]`,
     // Duck the bed about 9 dB while the voice speaks, and let it swell back between lines.
     "[score][key]sidechaincompress=threshold=0.02:ratio=6:attack=25:release=450:makeup=1[bed]",
     "[bed][vo]amix=inputs=2:normalize=0:duration=first,loudnorm=I=-16:TP=-1.5:LRA=11[mix]",

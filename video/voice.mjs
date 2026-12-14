@@ -3,7 +3,7 @@
 // The key comes only from ELEVENLABS_API_KEY and is never printed or written.
 // Without a key and without clips, the soundtrack is the score alone.
 // `--voice kokoro` instead voices the same script locally and for free with Kokoro-82M
-// (`hyperframes tts`, voice am_michael) into assets/vo-kokoro/ and soundtrack-kokoro.wav;
+// (`hyperframes tts`, voice af_heart; `--kokoro-voice am_michael` for another) into assets/vo-kokoro/ and soundtrack-kokoro.wav;
 // each Kokoro line is levelled to its ElevenLabs line so the mix is otherwise identical.
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,11 +13,15 @@ import { lines } from "./vo-script.mjs";
 
 const dir = fileURLToPath(new URL(".", import.meta.url));
 const kokoro = process.argv.includes("--voice") && process.argv[process.argv.indexOf("--voice") + 1] === "kokoro";
-const sub = kokoro ? "vo-kokoro" : "vo";
+const arg = (k) => process.argv.includes(k) ? process.argv[process.argv.indexOf(k) + 1] : undefined;
+const kokoroVoice = arg("--kokoro-voice") ?? "af_heart";
+// af_heart is the main Kokoro cut; any other Kokoro voice gets its own suffix (am_michael -> -michael).
+const suffix = kokoro ? (kokoroVoice === "af_heart" ? "-kokoro" : `-kokoro-${kokoroVoice.split("_")[1]}`) : "";
+const sub = `vo${suffix}`;
 const voDir = join(dir, "assets", sub);
 const manifestPath = join(voDir, "manifest.json");
 // "Brian": warm, resonant ElevenLabs narrator; override with ELEVENLABS_VOICE_ID.
-const voice = kokoro ? "am_michael" : process.env.ELEVENLABS_VOICE_ID || "nPczCjzI2devNBz1zQrb";
+const voice = kokoro ? kokoroVoice : process.env.ELEVENLABS_VOICE_ID || "nPczCjzI2devNBz1zQrb";
 const model = kokoro ? "kokoro-82m" : "eleven_multilingual_v2";
 const settings = { stability: 0.38, similarity_boost: 0.8, style: 0.5, use_speaker_boost: true };
 const name = (i) => `${String(i + 1).padStart(2, "0")}.mp3`;
@@ -74,7 +78,7 @@ if (!kokoro && stale.some(Boolean) && !key && existsSync(manifestPath)) console.
 const voiced = lines.every((_, i) => existsSync(join(dir, clip(i))));
 if (!voiced) console.warn("voice.mjs: no ElevenLabs clips and no ELEVENLABS_API_KEY; soundtrack is the score only");
 const fades = "afade=t=in:d=1.2,afade=t=out:st=79:d=3";
-const soundtrack = kokoro ? "assets/soundtrack-kokoro.wav" : "assets/soundtrack.wav";
+const soundtrack = `assets/soundtrack${suffix}.wav`;
 const out = ["-t", "82", "-ar", "44100", "-ac", "2", soundtrack];
 if (!voiced) {
   run(["-i", "assets/score.wav", "-af", `${fades},loudnorm=I=-16:TP=-1.5:LRA=11`, ...out]);

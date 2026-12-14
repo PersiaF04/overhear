@@ -31,9 +31,10 @@ run("ffmpeg", ["-y", "-i", trailer, "-filter_complex", "[0:v]split[a][b];[a]scal
 run("ffmpeg", ["-hide_banner", "-nostats", "-i", trailer, "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-"]);
 run("ffmpeg", ["-y", "-i", trailer, "-vf", "fps=1/10,scale=480:-1,tile=3x3", "-frames:v", "1", "-update", "1", "renders/contact-sheet.png"]);
 // Comparison cut with the free local Kokoro voice: same picture, captions and mix, only the voice differs.
-if (existsSync(join(dir, "assets", "vo-kokoro", "manifest.json"))) {
-  run(process.execPath, ["voice.mjs", "--voice", "kokoro"]);
-  run("ffmpeg", ["-y", "-i", trailer, "-i", "assets/soundtrack-kokoro.wav", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", "renders/overhear-trailer-kokoro.mp4"]);
+for (const [voice, suffix] of [["af_heart", "-kokoro"], ["am_michael", "-kokoro-michael"]]) {
+  if (!existsSync(join(dir, "assets", `vo${suffix}`, "manifest.json"))) continue;
+  run(process.execPath, ["voice.mjs", "--voice", "kokoro", "--kokoro-voice", voice]);
+  run("ffmpeg", ["-y", "-i", trailer, "-i", `assets/soundtrack${suffix}.wav`, "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", `renders/overhear-trailer${suffix}.mp4`]);
 }
 const hash = createHash("sha256").update(readFileSync(join(renders, "overhear-trailer.mp4"))).digest("hex");
 writeFileSync(join(renders, "sha256.txt"), `${hash}  overhear-trailer.mp4\n`);

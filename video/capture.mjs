@@ -1,5 +1,8 @@
 // Capture the real app once, offline, for the HyperFrames edit.
-// Usage: build first, start `node server/index.ts`, then `node video/capture.mjs`.
+// Usage: `npm run build`, start the offline demo server, then `node video/capture.mjs`.
+// The server MUST run with the fake model or the "Build it" step waits forever:
+//   OVERHEAR_AGENTS=off OVERHEAR_MODEL=fake OVERHEAR_PERSIST=0 node server/index.ts
+// Override the target with FILM_BASE_URL (default http://127.0.0.1:8787).
 import { chromium } from "@playwright/test";
 import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";

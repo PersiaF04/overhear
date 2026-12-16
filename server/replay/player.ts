@@ -13,6 +13,8 @@ export interface Replay {
   /** Plays the named script into the room. Restarts it if one is already playing there. */
   (roomId: string, script: string): void;
   isReplaying(roomId: string): boolean;
+  /** #215: the recorded app behind a build card this replay proposed, so approving it builds offline. */
+  recordedPage(proposalId: string): string | undefined;
   stop(roomId: string): void;
 }
 
@@ -31,13 +33,14 @@ export function createReplay(rooms: RoomOps, opts: ReplayOptions = {}): Replay {
   const runs = new Map<string, number>(); // roomId -> current run token
   const pending = new Map<string, number>(); // roomId -> steps left in that run
   let nextRun = 0;
+  const pages = new Map<string, string>(); // build card id -> recorded page
 
   const play = ((roomId: string, scriptName: string) => {
     const script = Object.hasOwn(SCRIPTS, scriptName) ? SCRIPTS[scriptName] : undefined;
     if (!script) throw new Error("unknown script");
     const run = ++nextRun;
     runs.set(roomId, run);
-    const steps = buildSteps(rooms, roomId, script, `r${run}`);
+    const steps = buildSteps(rooms, roomId, script, `r${run}`, (id, page) => pages.set(id, page));
     pending.set(roomId, steps.length);
     for (const step of steps) {
       setTimer(() => {
@@ -51,11 +54,12 @@ export function createReplay(rooms: RoomOps, opts: ReplayOptions = {}): Replay {
     }
   }) as Replay;
   play.isReplaying = (roomId) => runs.has(roomId);
+  play.recordedPage = (proposalId) => pages.get(proposalId);
   play.stop = (roomId) => { runs.delete(roomId); pending.delete(roomId); };
   return play;
 }
 
-function buildSteps(rooms: RoomOps, roomId: string, script: DemoScript, runId: string): Step[] {
+function buildSteps(rooms: RoomOps, roomId: string, script: DemoScript, runId: string, onPage: (proposalId: string, page: string) => void): Step[] {
   const said: string[] = [];
   let noteSeq = 0;
   let drawings = 0;
@@ -76,7 +80,7 @@ function buildSteps(rooms: RoomOps, roomId: string, script: DemoScript, runId: s
     steps.push({ at: start, run: () => agent(ev.agentId, "thinking", ev.task) });
     if (ev.proposal) {
       const offsetX = DRAWING_SPACING * drawings++;
-      steps.push({ at: start + DRAWING_MS, run: () => agent(ev.agentId, "drawing", ev.task) });
+      if (ev.proposal.elements.length) steps.push({ at: start + DRAWING_MS, run: () => agent(ev.agentId, "drawing", ev.task) });
       steps.push({ at: start + DONE_MS, run: () => emitProposal(ev, offsetX) });
     } else {
       steps.push({ at: start + DONE_MS, run: () => { rooms.addNotes(roomId, toNotes(ev.notes)); agent(ev.agentId, "listening"); } });
@@ -95,10 +99,11 @@ function buildSteps(rooms: RoomOps, roomId: string, script: DemoScript, runId: s
       ...(el.start ? { start: { id: id(el.start.id) } } : {}),
       ...(el.end ? { end: { id: id(el.end.id) } } : {}),
     }));
-    rooms.addProposal(roomId, {
+    const made = rooms.addProposal(roomId, {
       agentId: ev.agentId, kind: p.kind, title: p.title, summary: p.summary,
       elements, notes: toNotes(p.notes), basedOn: said.slice(-3),
     });
+    if (p.page) onPage(made.id, p.page);
     agent(ev.agentId, "waiting", "Waiting for approval");
   }
 }

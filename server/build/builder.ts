@@ -89,6 +89,8 @@ export interface BuildOptions {
   changes?: string[];
   /** "oneshot": the page gets a saved, shared data backend (docs/one-shot.md). Changes keep the room's mode. */
   mode?: BuildMode;
+  /** #215: a recorded page (the replay demo's build card), published as it is with no model call. */
+  recorded?: string;
 }
 
 export function changesBlock(changes: string[]): string {
@@ -131,7 +133,7 @@ export function createBuilder({ rooms, run, deploy, built, previews = new Map(),
         previews.set(roomId, soFar.slice(start));
         rooms.setBuild(roomId, { previewRev: ++rev, step: describeProgress(soFar) });
       };
-      const text = await run({ system: mode === "oneshot" ? `${BUILD_SYSTEM}\n\n${ONESHOT_RULES}` : BUILD_SYSTEM, prompt: brief, timeoutMs: BUILD_TIMEOUT_MS, onText, signal: ac.signal, roomId });
+      const text = opts.recorded ?? await run({ system: mode === "oneshot" ? `${BUILD_SYSTEM}\n\n${ONESHOT_RULES}` : BUILD_SYSTEM, prompt: brief, timeoutMs: BUILD_TIMEOUT_MS, onText, signal: ac.signal, roomId });
       if (ac.signal.aborted) return; // replaced by a newer run (a change restarted it)
       rooms.setBuild(roomId, { stage: "checking", step: "Making sure the page is complete" });
       const html = extractHtml(text);

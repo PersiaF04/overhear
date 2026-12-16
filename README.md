@@ -24,6 +24,15 @@ At a hackathon the best ideas are said out loud and lost the moment someone stop
 
 Nothing lands on the shared canvas until it's approved (by the host, or by everyone). Say "helper, ..." to steer an agent mid-task.
 
+Two fixed names you can talk to ([docs/build-steering.md](docs/build-steering.md)):
+
+| Say | Who | Does |
+|---|---|---|
+| "Helper, ..." | **Helper** | Draws: steers the Scribe, Sketcher and Architect ("Helper, draw the login screen") |
+| "Engineer, ..." | **Engineer** | Builds: "Engineer, build it" puts a **Build the app** card in Approvals; once the app is live, "Engineer, make it dark" changes it straight away |
+
+Only the first word counts (after an optional "hey"): "we need an engineer for this" triggers nothing.
+
 ## Demo
 
 1. `npm i`, then `npm start` (builds the UI and serves app + API on http://localhost:8787). For development: `npm run server` and `npm run dev`. Teammates on other laptops need HTTPS for the mic: `cloudflared tunnel --url http://localhost:8787`. To host it without the laptop (Docker, `OVERHEAR_MODEL=api`), see [docs/hosting.md](docs/hosting.md).

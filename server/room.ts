@@ -401,7 +401,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       room.proposals.push(p);
       sweep(room); // a revision of a drawing that changed while the agent was drawing never shows as pending
       const agent = room.agents.find((a) => a.id === np.agentId);
-      if (agent) agent.log = [...agent.log ?? [], { at: now(), text: `Drew "${np.title}": waiting for approval` }].slice(-AGENT_LOG);
+      if (agent) agent.log = [...agent.log ?? [], { at: now(), text: `${np.kind === "build" ? "Proposed" : "Drew"} "${np.title}": waiting for approval` }].slice(-AGENT_LOG);
       changed(room);
       return p;
     },

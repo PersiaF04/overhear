@@ -56,6 +56,11 @@ jobs:
         run: npm run lint
       - name: ruff (voice/, rules in voice/ruff.toml)
         run: pipx run ruff==0.17.7 check voice --output-format github
+      # Code scanning in place of CodeQL (paid on private repos). No Semgrep: its engine is LGPL.
+      - name: eslint-plugin-security (server/, eslint.config.js)
+        run: npm run lint:security
+      - name: bandit (voice/, medium and high severity)
+        run: pipx run bandit==1.9.4 -r voice -ll
   # Production dependencies: licences and known vulnerabilities (#234). The voice requirements are installed into a venv
   # (CPU-only torch) so the Python tools see the real resolved set.
   deps:
@@ -78,7 +83,8 @@ jobs:
         run: |
           python -m venv /tmp/voice
           /tmp/voice/bin/pip install -q --index-url https://download.pytorch.org/whl/cpu torch torchaudio
-          /tmp/voice/bin/pip install -q -r voice/requirements.txt -r voice/requirements-speakers.txt
+          # Every requirements file, so a new one (e.g. a TTS sidecar's) is checked as soon as it lands.
+          /tmp/voice/bin/pip install -q $(for f in voice/requirements*.txt; do printf -- '-r %s ' "$f"; done)
       - name: Licences (allow list in ci/licences.json)
         run: |
           npx --yes license-checker-rseidelsohn@5.0.1 --production --json --out /tmp/npm-licences.json

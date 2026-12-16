@@ -35,7 +35,7 @@ Only the first word counts (after an optional "hey"): "we need an engineer for t
 
 ## Demo
 
-1. `npm i`, then `npm start` (builds the UI and serves app + API on http://localhost:8787). For development: `npm run server` and `npm run dev`. Teammates on other laptops need HTTPS for the mic: `cloudflared tunnel --url http://localhost:8787`. To host it without the laptop (Docker, `OVERHEAR_MODEL=api`), see [docs/hosting.md](docs/hosting.md).
+1. `cp .env.example .env && npm i`, then `npm start` (builds the UI and serves app + API on http://localhost:8787). With the `claude` CLI signed in, `.env` needs no edits; each commented line in it switches a feature on, and variables set in the shell win over it. For development: `npm run server` and `npm run dev`. Teammates on other laptops need HTTPS for the mic: `cloudflared tunnel --url http://localhost:8787`. To host it without the laptop (Docker, `OVERHEAR_MODEL=api`), see [docs/hosting.md](docs/hosting.md).
 2. Start a room, share the code, press **Start listening**, and talk.
 3. No mic? Use **Replay demo** to play a recorded conversation end to end.
    To compare costs, a room can run on lean mode, which uses fewer AI calls ([docs/lean-mode.md](docs/lean-mode.md)).
@@ -47,7 +47,7 @@ Only the first word counts (after an optional "hey"): "we need an engineer for t
 A PolyAI live voice agent joins the room as "Voice agent": it passes requests to the agents ("Helper, ..."), reads room status, votes, researches with an AutoCua browser agent and, only after a spoken yes, builds and deploys.
 
 1. `python -m venv voice/.venv`, then `voice/.venv/Scripts/pip install python-dotenv AutoCua`.
-2. Put `Polyai_API_KEY` and `OPENROUTER_API_KEY` in `voice/.env` (git-ignored) and drop the PolyAI module in as `voice/service.py`.
+2. `cp voice/.env.example voice/.env` (git-ignored) and fill in `Polyai_API_KEY` and `OPENROUTER_API_KEY`, then drop the PolyAI module in as `voice/service.py`.
 3. `voice/.venv/Scripts/python voice/overhear_voice.py --room ABCDE [--server http://localhost:8787] [--host-id <id>]`. Only the host can deploy and the voice's own vote never decides a proposal: pass the host's participant id (browser localStorage `overhear:<room>`) to let the voice act for them. Without `service.py` it uses a typed stub: `/tool ask_helper {"instruction": "draw a login screen"}`.
 
 ### Researcher (cloud AutoCua, Claude or local AutoCua)

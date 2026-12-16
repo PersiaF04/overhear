@@ -34,7 +34,7 @@ The server runs as the non-root `node` user (the container starts as root only t
 | `OVERHEAR_TTS` | no | `elevenlabs` (default) or `local`: spoken replies from the optional Kokoro sidecar instead (#233). |
 | `OVERHEAR_TTS_URL` | with `OVERHEAR_TTS=local` | The sidecar's address, e.g. `http://tts:8788`. Unset, down or erroring: rooms stay silent, as without a key. |
 
-Put keys in the host's secret store, never in the image or the repo.
+Put keys in the host's secret store, never in the image or the repo. Locally, the same settings go in `.env` (copied from `.env.example`, which lists every one); `.dockerignore` keeps `.env` out of the image.
 
 ## Local voice (optional)
 

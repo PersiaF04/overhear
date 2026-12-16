@@ -56,7 +56,7 @@ jobs:
         run: npm run lint
       - name: ruff (voice/, rules in voice/ruff.toml)
         run: pipx run ruff==0.17.7 check voice --output-format github
-  # Production dependencies: licences (#234). The voice requirements are installed into a venv
+  # Production dependencies: licences and known vulnerabilities (#234). The voice requirements are installed into a venv
   # (CPU-only torch) so the Python tools see the real resolved set.
   deps:
     needs: changes
@@ -84,6 +84,13 @@ jobs:
           npx --yes license-checker-rseidelsohn@5.0.1 --production --json --out /tmp/npm-licences.json
           pipx run pip-licenses==6.0.2 --python /tmp/voice/bin/python --from=mixed --format=json --output-file /tmp/pip-licences.json
           node ci/licences.ts /tmp/npm-licences.json /tmp/pip-licences.json
+      - name: npm audit (production deps, high and critical)
+        run: npm audit --omit=dev --audit-level=high
+      - name: pip-audit (the resolved voice requirements)
+        run: |
+          # Audit exactly what was installed; drop local tags like "+cpu" so PyPI advisories match.
+          /tmp/voice/bin/pip freeze | sed 's/+[a-z0-9.]*$//' > /tmp/voice-freeze.txt
+          pipx run pip-audit==2.10.1 -r /tmp/voice-freeze.txt --no-deps --disable-pip --progress-spinner off
   # Secrets (#234): gitleaks over the commits this PR (or push) adds. Runs on docs-only PRs too.
   secrets:
     runs-on: ubuntu-latest

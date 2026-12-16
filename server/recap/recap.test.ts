@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRooms } from "../room.ts";
 import { createRoutes } from "../routes.ts";
-import { createRecapper, esc, toMarkdown, withOrigin } from "./recap.ts";
+import { createRecapper, esc, templateSummary, toMarkdown, withOrigin } from "./recap.ts";
 import { createUsage } from "../usage.ts";
 import type { Recap } from "../../src/shared/contract.ts";
 
@@ -102,4 +102,22 @@ test("recap: a model failure stays cached: asking again with no new content does
   assert.equal((await recap(id))!.summary, undefined);
   assert.equal((await recap(id))!.summary, undefined);
   assert.equal(rooms.get(id)!.usage!.runs, 1);
+});
+
+test("recap: a lean room gets a template summary from its top notes, with no model call", async () => {
+  const { rooms, id } = room();
+  let calls = 0;
+  const recap = createRecapper((x) => ({ ...rooms.get(x)!, engine: "lean" }), async () => { calls++; return "model"; });
+  const r = (await recap(id))!;
+  assert.equal(r.summary, "Decided: ship friday. Next: fix login; write docs. Still open: who demos?");
+  assert.equal(calls, 0);
+  assert.ok(toMarkdown(r).includes("Decided: ship friday."));
+  const bare = rooms.createRoom("Empty");
+  assert.equal((await createRecapper((x) => ({ ...rooms.get(x)!, engine: "lean" }))(bare.id))!.summary, undefined);
+});
+
+test("recap: the template takes the first three of each, trimmed of end punctuation, and skips empty kinds", () => {
+  const n = (text: string) => ({ id: text, kind: "decision" as const, text, at: 1 });
+  const r = { decisions: ["a.", "b;", "c", "d"].map(n), todos: [], questions: [] } as unknown as Recap;
+  assert.equal(templateSummary(r), "Decided: a; b; c.");
 });

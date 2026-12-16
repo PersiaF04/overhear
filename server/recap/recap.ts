@@ -1,6 +1,7 @@
 // After the meeting (#121, docs/recap.md): a deterministic recap of a room, plus an optional model-written summary.
 import type { Note, Recap, RoomState } from "../../src/shared/contract.ts";
 import type { RunModel } from "../ports.ts";
+import { engineFor } from "../engine.ts";
 
 const RANK = { high: 0, normal: 1, low: 2 } as const;
 
@@ -49,6 +50,14 @@ export function toMarkdown(r: Recap): string {
   return out.join("\n");
 }
 
+/** Lean mode (#231): the summary from the recap's top decisions, todos and questions, with no model call. */
+export function templateSummary(r: Recap): string | undefined {
+  const top = (ns: Note[]) => ns.slice(0, 3).map((n) => n.text.trim().replace(/[.;\s]+$/, "")).join("; ");
+  const parts: Array<[string, Note[]]> = [["Decided", r.decisions], ["Next", r.todos], ["Still open", r.questions]];
+  const end = (t: string) => /[?!]$/.test(t) ? t : `${t}.`; // "who demos?" needs no full stop
+  return parts.filter(([, ns]) => ns.length).map(([label, ns]) => end(`${label}: ${top(ns)}`)).join(" ") || undefined;
+}
+
 const SYSTEM = "You summarise a team meeting for someone who missed it. Reply with two to four plain sentences: " +
   "what was decided, what happens next and what is still open. No headings, no lists, no preamble.";
 
@@ -61,6 +70,7 @@ export function createRecapper(get: (roomId: string) => RoomState | undefined, r
     const room = get(roomId);
     if (!room) return undefined;
     const recap = buildRecap(room, now);
+    if (engineFor(room) === "lean") { const summary = templateSummary(recap); return summary ? { ...recap, summary } : recap; }
     let hit = cache.get(roomId);
     if (!hit || ((hit.stale || hit.version !== room.version) && !hit.running)) {
       const prompt = toMarkdown(recap) + "\n\n## Transcript (last lines)\n" +

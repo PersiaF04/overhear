@@ -54,8 +54,9 @@ not wall-clock time, so a room nobody is talking in doesn't burn it. The tag and
 | `OVERHEAR_TRIAL_CHANGES` | 3 | "Change something…" requests per trial room |
 
 The numbers must be whole and at least 1; anything else falls back to the default. While the caps apply,
-`usage.trial` carries them. They apply to a trial room until someone signed in joins it, so "Sign up to keep going"
-works in the same room. The tag stays, for measuring. A room that isn't a trial is never limited by them.
+`usage.trial` carries them. Once someone signed in joins a trial room, its caps go up a little (twice the listening,
+one more build, three more changes) rather than going away, so "Sign up to keep going" gives a bit more in the same room.
+The tag stays, for measuring. A room that isn't a trial is never limited by them.
 
 When a cap is used up, the room keeps everything it made: transcript, notes, drawings and the built app.
 - **Listening time:** everyone stops listening, and `usage.capped` is `"trial"`. Starting to listen and posting lines

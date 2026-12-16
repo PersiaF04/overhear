@@ -116,7 +116,7 @@ test("trial limits on: a second build and changes past the cap are refused with 
   assert.deepEqual([usage.view(trial).builds, usage.view(trial).changes], [1, 3]);
 });
 
-test("trial limits on: a signed-in room is never limited; someone signing in lifts a trial room's caps", async () => {
+test("trial limits on: a signed-in room is never limited; someone signing in raises a trial room's caps a little", async () => {
   const { rooms, usage, steer, trial, signed, listen } = setup(ON);
   listen(signed, 5);
   for (let i = 0; i < 3; i++) usage.startBuild(signed);
@@ -128,6 +128,11 @@ test("trial limits on: a signed-in room is never limited; someone signing in lif
   await serve({ rooms, usage, signedIn: () => user }, async (url) => {
     await fetch(`${url}/api/rooms/${trial}/join`, { method: "POST", body: JSON.stringify({ name: "Ana" }) });
   });
-  assert.deepEqual([rooms.get(trial)!.usage!.trial, rooms.get(trial)!.usage!.capped, rooms.get(trial)!.tier], [undefined, undefined, "trial"]);
+  // 1 min, 1 build, 3 changes become 2 min, 2 builds, 6 changes: listening is open again, and a third build is refused.
+  assert.deepEqual([rooms.get(trial)!.usage!.trial, rooms.get(trial)!.usage!.capped, rooms.get(trial)!.tier],
+    [{ listenSeconds: 120, builds: 2, changes: 6 }, undefined, "trial"]);
   usage.startBuild(trial); usage.startBuild(trial);
+  assert.throws(() => usage.startBuild(trial), /Free trial limit reached/);
+  listen(trial, 1);
+  assert.equal(rooms.get(trial)!.usage!.capped, "trial");
 });

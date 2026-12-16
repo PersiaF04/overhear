@@ -98,7 +98,7 @@ export function createRoutes(deps: RouteDeps) {
       if (b.kind !== undefined && b.kind !== "person" && b.kind !== "shared-mic-speaker") throw new RoomError(400, "kind must be person or shared-mic-speaker");
       const u = deps.signedIn?.(req);
       const p = rooms.join(id, str(b, "name", 40), b.kind as Participant["kind"], u && { id: u.id, key: (pid) => u.key(id, pid) });
-      if (u) deps.usage?.refresh?.(id); // someone signed in lifts the trial caps (server/trial.ts trialFor)
+      if (u) deps.usage?.refresh?.(id); // someone signed in raises the trial caps a little (server/trial.ts trialFor)
       return { ...p, key: rooms.keyOf(p.id) };
     },
     listening: (id, b, res) => {

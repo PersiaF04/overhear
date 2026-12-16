@@ -11,9 +11,13 @@ export function trialFromEnv(env: Record<string, string | undefined> = process.e
   return { listenSeconds: whole(env.OVERHEAR_TRIAL_LISTEN_MINUTES, 30) * 60, builds: whole(env.OVERHEAR_TRIAL_BUILDS, 1), changes: whole(env.OVERHEAR_TRIAL_CHANGES, 3) };
 }
 
-/** The caps apply to a trial room until someone signed in joins it: "Sign up to keep going" then works in the same room. */
+/** Once someone signed in joins a trial room its caps go up a little (Keluni, #236): twice the listening, one more
+ * build, three more changes. Raised, not lifted: signing up on a paid plan is what removes them. */
+export const signedInTrial = (l: TrialLimits): TrialLimits => ({ listenSeconds: l.listenSeconds * 2, builds: l.builds + 1, changes: l.changes + 3 });
+
+/** The caps for this room: none unless it is a trial room and the trial limits are on. */
 export const trialFor = (limits: TrialLimits | undefined, room: RoomState | undefined) =>
-  limits && room?.tier === "trial" && !room.participants.some((p) => p.userId) ? limits : undefined;
+  !limits || room?.tier !== "trial" ? undefined : room.participants.some((p) => p.userId) ? signedInTrial(limits) : limits;
 
 /** GET /api/links: pricing and legal pages from OVERHEAR_SITE_URL and OVERHEAR_PRICING_URL (pricing defaults to the
  * site's /pricing). Only http(s) URLs; anything else leaves the link out. */

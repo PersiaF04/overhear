@@ -113,6 +113,29 @@ jobs:
           # New branch, or a force push whose old head is gone: scan the last commit only.
           git cat-file -e "$FROM^{commit}" 2>/dev/null || range="HEAD~1..HEAD"
           /tmp/gitleaks/gitleaks git --redact --no-banner --verbose --log-opts="$range" .
+  # The production image (#234): it builds, has no fixable HIGH/CRITICAL CVE, and starts with no key.
+  docker:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build the image
+        run: docker build -t overhear:ci .
+      - run: sh ci/trivy-install.sh /tmp/trivy
+      - name: Trivy (HIGH and CRITICAL with a fix available)
+        run: /tmp/trivy/trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress --table-mode detailed overhear:ci
+      - name: Start with OVERHEAR_MODEL=api and no key; GET /api/health
+        run: |
+          docker run -d --name overhear -p 8787:8787 -e OVERHEAR_MODEL=api overhear:ci
+          for i in $(seq 30); do
+            if curl -fsS http://127.0.0.1:8787/api/health; then echo; exit 0; fi
+            sleep 1
+          done
+          echo "::error title=Docker::GET /api/health did not answer within 30 s"
+          docker logs overhear
+          exit 1
   e2e:
     needs: changes
     if: needs.changes.outputs.code == 'true'

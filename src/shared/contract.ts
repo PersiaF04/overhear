@@ -56,7 +56,7 @@ export interface Utterance {
   speakerName: string;
   text: string;
   at: number;
-  /** True when the line steers the agents ("helper, ..." / "hey helper ..."). */
+  /** True when the line steers the agents: it starts with one of AGENT_NAMES ("Helper, ...", "hey engineer ..."), #211. */
   directive: boolean;
   /** True while the speaker is muted: shown greyed, never seen by the agents. */
   ignored: boolean;
@@ -104,7 +104,9 @@ export interface SkeletonElement {
   [extra: string]: unknown;
 }
 
-export type ProposalKind = "mockup" | "architecture" | "flow" | "notes";
+/** build (#213): "Engineer, build it" asks to start a build. No elements; approving it (by the room's approval rule) starts
+ * the same build as the "Build it" button, from agentId "engineer", whose AgentStatus says why when the room can't build. */
+export type ProposalKind = "mockup" | "architecture" | "flow" | "notes" | "build";
 export type ProposalStatus = "pending" | "approved" | "rejected" | "superseded";
 export type Vote = "approve" | "reject";
 
@@ -481,4 +483,29 @@ export const DIRECTIVE_PREFIX = /^\s*(hey\s+)?helper\b[\s,:-]*/i;
 
 export function isDirective(text: string): boolean {
   return DIRECTIVE_PREFIX.test(text);
+}
+
+/** #211: who a spoken line can address. Fixed names, not renamable: dictionary words with different stress
+ * (HEL-per vs en-gi-NEER) so speech-to-text keeps them apart. Add a role (e.g. "researcher") as one more row. */
+export type AgentRole = "helper" | "engineer";
+
+export interface AgentName {
+  role: AgentRole;
+  /** The name to show and say, e.g. "Engineer". */
+  name: string;
+  /** What it does, in a few words, for chips and hints. */
+  does: string;
+  /** Lower-case first words that address it (plurals and possessives too); "hey" before any of them is fine. */
+  variants: readonly string[];
+}
+
+export const AGENT_NAMES: readonly AgentName[] = [
+  { role: "helper", name: "Helper", does: "Draws mockups and diagrams", variants: ["helper", "helpers", "helper's"] },
+  { role: "engineer", name: "Engineer", does: "Builds, changes and deploys the app", variants: ["engineer", "engineers", "engineer's", "engineers'"] },
+];
+
+/** The name a line starts with ("Engineer, …", "hey helper …"), or undefined. A name later in the sentence never counts. */
+export function addressedTo(text: string): AgentName | undefined {
+  const word = /^\s*(?:hey[\s,]+)?([a-z'’]+)/i.exec(text)?.[1].toLowerCase().replace(/’/g, "'");
+  return word ? AGENT_NAMES.find((a) => a.variants.includes(word)) : undefined;
 }

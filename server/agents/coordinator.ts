@@ -1,6 +1,6 @@
 // Decides when each agent runs, keeps one call in flight per agent, and turns replies into room changes.
 import { randomUUID } from "node:crypto";
-import type { AgentState, Utterance } from "../../src/shared/contract.ts";
+import { addressedTo, type AgentState, type Utterance } from "../../src/shared/contract.ts";
 import type { Coordinator, RoomOps, RunModel } from "../ports.ts";
 import { AGENTS, type AgentDef, type AgentOutput, buildPrompt, parseOutput, routeDirective } from "./agents.ts";
 import { chooseOrigin, placeElements, topLeft } from "./layout.ts";
@@ -104,6 +104,7 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     onUtterance(roomId, u) {
       const r = roomRun(roomId);
       if (u.directive) {
+        if (addressedTo(u.text)?.role !== "helper") return; // #212: "Engineer, …" is for the builder, never the drawing agents
         const a = AGENTS.find((x) => x.id === routeDirective(u.text))!;
         const lane = r.lanes.get(a.id)!;
         lane.gen++; lane.inFlight = false; lane.rerun = false; lane.directives.push(u);

@@ -64,11 +64,13 @@ test("steer: rejects, empty text, idle builds and early undo", async () => {
   assert.equal(t.rooms.get(t.id)!.build.changes![0].status, "rejected");
 });
 
-test("voiceChange picks out spoken change requests only", () => {
-  assert.equal(voiceChange("Helper, make it dark"), "make it dark");
-  assert.equal(voiceChange("hey helper add a price filter"), "add a price filter");
+test("voiceChange: what an Engineer line asks for; Helper lines and plain talk are not build changes (#212)", () => {
+  assert.equal(voiceChange("Engineer, make it dark"), "make it dark");
+  assert.equal(voiceChange("hey engineer add a price filter"), "add a price filter");
+  assert.equal(voiceChange("Hey, Engineer's turn: use bigger fonts"), "turn: use bigger fonts");
   assert.equal(voiceChange("make it dark"), undefined);
-  assert.equal(voiceChange("Helper, research desks"), undefined);
+  assert.equal(voiceChange("Helper, make it dark"), undefined);
+  assert.equal(voiceChange("we need an engineer, make it dark"), undefined);
 });
 
 test("steer: a change streams its preview live, and a newer change mid-edit takes over with both", async () => {

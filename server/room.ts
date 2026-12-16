@@ -1,6 +1,6 @@
 // In-memory room store. Every mutation bumps version and notifies SSE subscribers.
 import { createHash, randomUUID, randomInt, randomBytes, timingSafeEqual } from "node:crypto";
-import { isDirective } from "../src/shared/contract.ts";
+import { addressedTo } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
 import { debouncedSaver, restored, type RoomStore } from "./persist/rooms.ts";
@@ -35,6 +35,8 @@ export interface RoomsOptions {
   beforeRemove?: (roomId: string) => void;
   /** #95: told after every change (team memory writes through from here). */
   onChange?: (room: RoomState) => void;
+  /** #213: told (after the change is broadcast) when a proposal is approved, e.g. a build card starts the build. */
+  onApproved?: (roomId: string, proposal: Proposal) => void;
 }
 
 export type Rooms = ReturnType<typeof createRooms>;
@@ -239,7 +241,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     for (const p of room.proposals) {
       if (p.status !== "pending") continue;
       p.status = decide(room, p);
-      if (p.status === "approved") land(room, p);
+      if (p.status === "approved") { land(room, p); queueMicrotask(() => opts.onApproved?.(room.id, p)); }
       if (p.status !== "pending") release(room, p);
       if (p.status === "approved" && p.revises) sweep(room);
     }
@@ -375,7 +377,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       const who = owner(room, said); // a claimed shared-mic voice speaks as the person who claimed it (#104)
       const u: Utterance = {
         id: id("item"), speakerId: who?.id ?? speakerId ?? "replay", speakerName: who?.name ?? speakerName, text, at: now(),
-        directive: isDirective(text), ignored: !!who?.muted || !!said?.muted, ...who !== said && { voiceId: said!.id },
+        directive: !!addressedTo(text) /* "Helper, …" or "Engineer, …" (#211) */, ignored: !!who?.muted || !!said?.muted, ...who !== said && { voiceId: said!.id },
       };
       room.transcript.push(u);
       if (room.transcript.length > TRANSCRIPT_LIMIT) room.transcript.splice(0, room.transcript.length - TRANSCRIPT_LIMIT);
@@ -399,7 +401,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       room.proposals.push(p);
       sweep(room); // a revision of a drawing that changed while the agent was drawing never shows as pending
       const agent = room.agents.find((a) => a.id === np.agentId);
-      if (agent) agent.log = [...agent.log ?? [], { at: now(), text: `Drew "${np.title}": waiting for approval` }].slice(-AGENT_LOG);
+      if (agent) agent.log = [...agent.log ?? [], { at: now(), text: `${np.kind === "build" ? "Proposed" : "Drew"} "${np.title}": waiting for approval` }].slice(-AGENT_LOG);
       changed(room);
       return p;
     },

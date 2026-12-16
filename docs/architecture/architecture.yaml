@@ -50,6 +50,10 @@ containers:
     name: Agent coordinator
     technology: Node 22
     description: Runs Scribe, Sketcher and Architect; handles directives and interrupts
+  - id: builder
+    name: Builder (Engineer)
+    technology: Node 22 (server/build/*)
+    description: Turns approved designs and notes into a web app and deploys it; "Engineer, ..." steers it (#212, #213)
   - id: replay
     name: Replay script
     technology: JSON fixtures
@@ -86,6 +90,8 @@ relations:
   - { from: coordinator, to: claude, description: One prompt per agent turn, technology: claude -p JSON or streamed Messages API }
   - { from: coordinator, to: server, description: Notes and proposals }
   - { from: replay, to: server, description: Plays the demo conversation }
+  - { from: server, to: builder, description: '"Engineer, ..." changes the live app; an approved build card starts a build' }
+  - { from: builder, to: claude, description: Writes and edits the app page, technology: claude -p or streamed Messages API }
   - { from: server, to: github, description: Reads a repo's tree and key files to map it, technology: HTTPS REST }
   - { from: ui, to: vault, description: Tokens once, write-only, technology: HTTPS JSON }
   - { from: ui, to: auth, description: Sign in, my rooms, my key, technology: HTTPS JSON + cookie }
@@ -106,6 +112,11 @@ flows:
     steps:
       - Someone says "helper, ..."; the line is marked as a directive.
       - The coordinator interrupts the matching agent and re-runs it with the instruction first.
+  - name: Engineer
+    steps:
+      - Someone says "Engineer, build it"; a Build the app card appears in Approvals.
+      - The host (or everyone) approves; the builder runs the same build as the Build it button, within the room's caps.
+      - Once live, "Engineer, make it dark" changes the app straight away; "Helper, ..." never touches the build.
   - name: Shared mic at the table
     steps:
       - One mic on the table hears the whole room; ElevenLabs splits the audio by voice.

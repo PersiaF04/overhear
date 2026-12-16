@@ -28,6 +28,8 @@ export interface DemoProposal {
   summary: string;
   elements: SkeletonElement[];
   notes?: DemoNote[];
+  /** #215: a build card's recorded app, published instead of calling the model when the card is approved. */
+  page?: string;
 }
 
 /** An agent reacting at a point in the script. Exactly one of notes / proposal is set. */
@@ -51,6 +53,7 @@ export const AGENTS: DemoAgent[] = [
   { id: "scribe", name: "Scribe", role: "Keeps notes of ideas, decisions and questions" },
   { id: "sketcher", name: "Sketcher", role: "Draws screen mockups" },
   { id: "architect", name: "Architect", role: "Draws how the system fits together" },
+  { id: "engineer", name: "Engineer", role: "Builds, changes and deploys the app" },
 ];
 
 const LINES: DemoLine[] = [
@@ -78,6 +81,7 @@ const LINES: DemoLine[] = [
   { at: 123500, speaker: "Sam", text: "Stick figures for now. Fast, cheap, and it's obviously a draft, which is the point." },
   { at: 129000, speaker: "Persia", text: "I'm not sure. Real generated frames would look way better in front of judges." },
   { at: 134500, speaker: "Sam", text: "But generation is slow and burns credits. If it stalls live, the whole demo dies." },
+  { at: 143000, speaker: "Persia", text: "Engineer, build it." },
 ];
 
 // --- Sketcher: first mockup (~900x600). Agents panel bottom-left, approvals right. ---
@@ -151,6 +155,23 @@ const ARCHITECTURE: SkeletonElement[] = [
   arrow("a-r7", "a-graph", "a-timeline", 650, 290, 60, -15, "shots"),
 ];
 
+/** #215: the app the replay's build card publishes when approved: recorded, so the demo builds with no model. */
+const DEMO_PAGE = `<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"><title>Storyboard editor</title>
+<style>body{margin:0;font:16px system-ui,sans-serif;background:#111;color:#eee}header{padding:12px 16px;background:#1c1c1c;font-weight:600}
+main{display:grid;gap:12px;padding:12px;grid-template-columns:1fr}@media(min-width:800px){main{grid-template-columns:1fr 2fr 1fr}}
+section{background:#1c1c1c;border-radius:8px;padding:12px}h2{margin:0 0 8px;font-size:14px;color:#aaa}
+.shot{display:inline-block;min-width:88px;min-height:44px;margin:4px;padding:8px;border-radius:6px;background:#333}.on{outline:2px solid #4dabf7}
+button{min-height:44px;padding:0 16px;border:0;border-radius:6px;background:#4dabf7;color:#000;font:inherit}</style></head>
+<body><header>Storyboard editor · "Maya's kitchen"</header><main>
+<section><h2>Media bin</h2><p>Maya, kitchen, morning</p><p>Sam, hallway, night</p></section>
+<section><h2>Preview</h2><p id="now">Shot 1: Maya opens the fridge</p><button id="ok">Accept edit</button></section>
+<section><h2>Agents</h2><p>Writer: drafting scene 2</p><p>Storyboarder: 3 stick-figure frames</p></section>
+<section style="grid-column:1/-1"><h2>Timeline</h2><div id="shots"></div></section></main>
+<script>const shots=["Maya opens the fridge","Empty shelf","Sam walks in","They laugh"];const el=document.getElementById("shots");
+shots.forEach((t,i)=>{const b=document.createElement("button");b.className="shot";b.textContent=(i+1)+". "+t;
+b.onclick=()=>{document.querySelectorAll(".shot").forEach(x=>x.classList.remove("on"));b.classList.add("on");document.getElementById("now").textContent="Shot "+(i+1)+": "+t};el.append(b)});
+document.getElementById("ok").onclick=e=>{e.target.textContent="Accepted ✓"};</script></body></html>`;
+
 export const DEMO: DemoScript = {
   lines: LINES,
   agents: AGENTS,
@@ -213,6 +234,16 @@ export const DEMO: DemoScript = {
       notes: [
         { kind: "flag", text: "Persia wants generated frames for judges; Sam wants stick figures for reliability. Decide: stick figures live, generated frames in the video?", by: "Persia & Sam" },
       ],
+    },
+    {
+      at: 143500, agentId: "engineer", task: "Proposing a build",
+      proposal: {
+        kind: "build",
+        title: "Build the app",
+        summary: "Persia asked the Engineer to build the app from the approved designs and notes.",
+        elements: [],
+        page: DEMO_PAGE,
+      },
     },
   ],
 };

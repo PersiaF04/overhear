@@ -13,7 +13,7 @@ function fakeRooms() {
   const ops: RoomOps = {
     get: () => room,
     addUtterance: (_r, speakerName, text) => {
-      const u: Utterance = { id: `u${room.transcript.length + 1}`, speakerId: "p", speakerName, text, at: 0, directive: /^helper/i.test(text), ignored: false };
+      const u: Utterance = { id: `u${room.transcript.length + 1}`, speakerId: "p", speakerName, text, at: 0, directive: /^(helper|engineer)/i.test(text), ignored: false };
       room.transcript.push(u); return u;
     },
     addNotes: (_r, notes: Note[]) => { room.notes.push(...notes); },
@@ -68,6 +68,16 @@ test("a directive interrupts the right agent and discards its stale output", asy
   assert.equal(t.room.proposals.length, 1, "directed drawing survives the queued rerun");
   const rerun = t.of("Sketcher")[2];
   assert.doesNotMatch(rerun.prompt, /^Instruction/, "directive consumed after publishing");
+  mock.timers.reset();
+});
+
+test("#212: an Engineer directive never interrupts or starts a drawing agent", () => {
+  const t = setup();
+  const before = t.statuses.length;
+  t.say("Engineer, make it dark");
+  mock.timers.tick(10_000);
+  assert.equal(t.statuses.slice(before).some((s) => s.state === "interrupted" || s.state === "thinking"), false);
+  assert.equal(t.of("Sketcher").length + t.of("Architect").length, 0);
   mock.timers.reset();
 });
 

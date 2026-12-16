@@ -38,7 +38,7 @@ export function withOrigin(r: Recap, origin: string): Recap {
 
 export function toMarkdown(r: Recap): string {
   const out = [`# ${esc(r.title)}`, "", `${r.date} · ${r.people.map(esc).join(", ") || "no one joined"}`, ""];
-  if (r.summary) out.push(r.summary, "");
+  if (r.summary) out.push(esc(r.summary), ""); // #231: a lean summary quotes the notes, so it is literal like them
   const section = (title: string, rows: string[]) => { if (rows.length) out.push(`## ${title}`, "", ...rows, ""); };
   section("Decisions", r.decisions.map(line));
   section("Todos", r.todos.map((n) => line(n) + (n.exported?.github ? ` → ${n.exported.github}` : "")));

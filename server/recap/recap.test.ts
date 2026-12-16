@@ -121,3 +121,9 @@ test("recap: the template takes the first three of each, trimmed of end punctuat
   const r = { decisions: ["a.", "b;", "c", "d"].map(n), todos: [], questions: [] } as unknown as Recap;
   assert.equal(templateSummary(r), "Decided: a; b; c.");
 });
+
+test("#231: the summary is literal in Markdown, like the notes it may quote", () => {
+  const r = { roomId: "R", title: "T", date: "2026-12-16", people: [], decisions: [], todos: [], questions: [], ideas: [], flags: [], drawings: [], version: 1,
+    summary: "Decided: support List<T> and *bold* claims." };
+  assert.match(toMarkdown(r), /Decided: support List&lt;T&gt; and \\\*bold\\\* claims\./);
+});

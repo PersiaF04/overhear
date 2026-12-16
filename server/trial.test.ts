@@ -2,10 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createRooms } from "./room.ts";
+import { createRooms, RoomError } from "./room.ts";
 import { createRoutes, type RouteDeps } from "./routes.ts";
 import { createUsage } from "./usage.ts";
-import { listenClock, siteLinks } from "./trial.ts";
+import { listenClock, siteLinks, trialFor, trialFromEnv } from "./trial.ts";
+import { TRIAL_LIMIT_MESSAGE } from "../src/shared/contract.ts";
 
 async function serve(deps: Partial<RouteDeps>, fn: (url: string) => Promise<void>) {
   const srv = createServer(createRoutes({ rooms: createRooms(), ...deps }));
@@ -55,4 +56,83 @@ test("trial: site links come from env, http(s) only; GET /api/links serves them"
   assert.deepEqual(siteLinks({ OVERHEAR_PRICING_URL: "https://pay.example/plans" }), { pricing: "https://pay.example/plans" });
   const links = siteLinks({ OVERHEAR_SITE_URL: "https://overhear.example" });
   await serve({ links }, async (url) => assert.deepEqual(await (await fetch(`${url}/api/links`)).json(), links));
+});
+
+/** A trial room and a signed-in one, with the trial caps from env (1 min of listening for speed). */
+function setup(env: Record<string, string> = {}) {
+  const rooms = createRooms(); const limits = trialFromEnv(env);
+  const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: () => false, env, trial: (id) => trialFor(limits, rooms.get(id)) });
+  const steer = usage.guardSteer({ change: (_r: string, _p: string, _t: string) => ({ status: "queued" }), decide: (_r: string, _c: string, _p: string, _d: "apply" | "reject") => {} });
+  let t = 0; const tick = listenClock(rooms, usage, () => t);
+  const trial = rooms.createRoom("T", "trial").id, signed = rooms.createRoom("S").id;
+  const listen = (id: string, minutes: number) => {
+    const p = rooms.join(id, "Ana"); rooms.setListening(id, p.id, true);
+    for (let i = 0; i < minutes * 4; i++) { t += 15_000; tick(); }
+    return p;
+  };
+  return { rooms, usage, steer, trial, signed, listen };
+}
+const refused = (fn: () => unknown) => { try { fn(); return undefined; } catch (e) { return e instanceof RoomError ? [e.status, e.message] : e; } };
+const ON = { OVERHEAR_TRIAL_LIMITS: "on", OVERHEAR_TRIAL_LISTEN_MINUTES: "1" };
+
+test("trial limits off (the default): trial rooms are counted, nothing is blocked", () => {
+  const { rooms, usage, steer, trial, listen } = setup({ OVERHEAR_TRIAL_LISTEN_MINUTES: "1" });
+  const p = listen(trial, 5);
+  for (let i = 0; i < 3; i++) usage.startBuild(trial);
+  for (let i = 0; i < 5; i++) steer.change(trial, p.id, "x");
+  const u = rooms.get(trial)!.usage!;
+  assert.deepEqual([u.listenedSeconds, u.builds, u.changes, u.trial, u.capped], [300, 3, 5, undefined, undefined]);
+  assert.equal(rooms.get(trial)!.participants[0].listening, true);
+});
+
+test("trial limits on: listening stops at the limit and is refused; what the room made stays", async () => {
+  const { rooms, usage, trial, listen } = setup(ON);
+  const p = listen(trial, 0.5);
+  rooms.addUtterance(trial, "Ana", "keep this", p.id);
+  assert.deepEqual(rooms.get(trial)!.usage!.trial, { listenSeconds: 60, builds: 1, changes: 3 });
+  listen(trial, 0.5);
+  assert.equal(rooms.get(trial)!.usage!.capped, "trial");
+  assert.ok(rooms.get(trial)!.participants.every((x) => !x.listening));
+  assert.equal(rooms.get(trial)!.transcript[0].text, "keep this");
+  rooms.update(trial, (r) => { for (const x of r.participants) x.consentedAt = 1; });
+  await serve({ rooms, usage }, async (url) => {
+    const post = (path: string, body: object) => fetch(`${url}/api/rooms/${trial}/${path}`,
+      { method: "POST", headers: { "x-overhear-key": rooms.keyOf(p.id)! }, body: JSON.stringify({ participantId: p.id, ...body }) });
+    for (const r of [await post("listening", { listening: true }), await post("utterances", { text: "more" })]) {
+      assert.equal(r.status, 429);
+      assert.deepEqual(await r.json(), { error: TRIAL_LIMIT_MESSAGE });
+    }
+    assert.equal((await post("listening", { listening: false })).status, 204);
+  });
+});
+
+test("trial limits on: a second build and changes past the cap are refused with the trial line", () => {
+  const { usage, steer, trial } = setup(ON);
+  usage.startBuild(trial);
+  assert.deepEqual(refused(() => usage.startBuild(trial)), [429, TRIAL_LIMIT_MESSAGE]);
+  for (let i = 0; i < 3; i++) steer.change(trial, "host", "x");
+  assert.deepEqual(refused(() => steer.change(trial, "host", "x")), [429, TRIAL_LIMIT_MESSAGE]);
+  assert.deepEqual(refused(() => steer.decide(trial, "c", "host", "apply")), [429, TRIAL_LIMIT_MESSAGE]);
+  assert.deepEqual([usage.view(trial).builds, usage.view(trial).changes], [1, 3]);
+});
+
+test("trial limits on: a signed-in room is never limited; someone signing in raises a trial room's caps a little", async () => {
+  const { rooms, usage, steer, trial, signed, listen } = setup(ON);
+  listen(signed, 5);
+  for (let i = 0; i < 3; i++) usage.startBuild(signed);
+  for (let i = 0; i < 5; i++) steer.change(signed, "host", "x");
+  assert.equal(rooms.get(signed)!.participants[0].listening, true);
+  assert.deepEqual([usage.view(signed).trial, usage.view(signed).capped], [undefined, undefined]);
+  listen(trial, 1);
+  assert.equal(rooms.get(trial)!.usage!.capped, "trial");
+  await serve({ rooms, usage, signedIn: () => user }, async (url) => {
+    await fetch(`${url}/api/rooms/${trial}/join`, { method: "POST", body: JSON.stringify({ name: "Ana" }) });
+  });
+  // 1 min, 1 build, 3 changes become 2 min, 2 builds, 6 changes: listening is open again, and a third build is refused.
+  assert.deepEqual([rooms.get(trial)!.usage!.trial, rooms.get(trial)!.usage!.capped, rooms.get(trial)!.tier],
+    [{ listenSeconds: 120, builds: 2, changes: 6 }, undefined, "trial"]);
+  usage.startBuild(trial); usage.startBuild(trial);
+  assert.throws(() => usage.startBuild(trial), /Free trial limit reached/);
+  listen(trial, 1);
+  assert.equal(rooms.get(trial)!.usage!.capped, "trial");
 });

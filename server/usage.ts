@@ -1,5 +1,5 @@
 // Per-room usage counters and cost caps (#120, docs/usage.md). Counters live in RoomState.usage, so they persist with the room.
-import type { RoomState, RoomUsage } from "../src/shared/contract.ts";
+import { TRIAL_LIMIT_MESSAGE, type RoomState, type RoomUsage } from "../src/shared/contract.ts";
 import type { Coordinator, RunModel } from "./ports.ts";
 import { RoomError } from "./room.ts";
 
@@ -9,11 +9,13 @@ export interface UsageDeps {
   /** True while the room runs on its own Anthropic key (#52): its caps may go higher. */
   ownKey(roomId: string): boolean;
   env?: Record<string, string | undefined>;
+  /** #236: the free-trial caps that apply to the room now, if any (server/trial.ts trialFor). */
+  trial?: (roomId: string) => RoomUsage["trial"];
 }
 
 export const whole = (v: string | undefined, fallback: number) => { const n = Math.floor(Number(v)); return n >= 1 ? n : fallback; };
 
-export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageDeps) {
+export function createUsage({ get, setUsage, ownKey, env = process.env, trial = () => undefined }: UsageDeps) {
   const max = { runs: whole(env.OVERHEAR_MAX_RUNS_PER_ROOM, 300), builds: whole(env.OVERHEAR_MAX_BUILDS_PER_ROOM, 20) };
   const times = whole(env.OVERHEAR_OWN_KEY_MULTIPLIER, 10);
   /** What the host lowered the caps to. In memory: a restart puts the server's caps back. */
@@ -26,8 +28,15 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
     const limits = { runs: Math.min(top.runs, low.runs ?? Infinity), builds: Math.min(top.builds, low.builds ?? Infinity) };
     const n = (k: Counter) => (u?.[k] ?? 0) + (add[k] ?? 0);
     const c = { runs: n("runs"), builds: n("builds"), changes: n("changes"), inputChars: n("inputChars"), outputChars: n("outputChars"), listenedSeconds: n("listenedSeconds") };
-    const capped = c.runs >= limits.runs ? "runs" : c.builds >= limits.builds ? "builds" : undefined;
-    return { ...c, limits, ...(capped ? { capped } : {}) };
+    const t = trial(roomId);
+    const capped = c.runs >= limits.runs ? "runs" : c.builds >= limits.builds ? "builds" : t && c.listenedSeconds >= t.listenSeconds ? "trial" : undefined;
+    return { ...c, limits, ...(t ? { trial: t } : {}), ...(capped ? { capped } : {}) };
+  }
+  /** #236: TRIAL_LIMIT_MESSAGE as a 429 once this trial cap is used up (never for a room the caps don't apply to). */
+  function checkTrial(roomId: string, what: "listenSeconds" | "builds" | "changes"): void {
+    const u = view(roomId);
+    const used = what === "listenSeconds" ? u.listenedSeconds ?? 0 : u[what];
+    if (u.trial && used >= u.trial[what]) throw new RoomError(429, TRIAL_LIMIT_MESSAGE);
   }
   const bump = (roomId: string, add: Partial<Record<Counter, number>>) => { if (get(roomId)) setUsage(roomId, view(roomId, add)); };
   /** Either cap stops new work: agent turns and changes (docs/usage.md). */
@@ -48,6 +57,7 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
     /** Re-publishes the room's usage, e.g. after its Anthropic key was connected or removed. */
     refresh(roomId: string): void { if (get(roomId)) setUsage(roomId, view(roomId)); },
     capped,
+    checkTrial,
     /** #236: seconds while anyone in the room was listening (server/trial.ts runs the clock). */
     listened(roomId: string, seconds: number): void { bump(roomId, { listenedSeconds: seconds }); },
     /** Counts every model call for its room; refuses once the room is out of runs. Chars stand in for tokens. */
@@ -74,7 +84,7 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
       };
     },
     /** Call where a build starts: throws the plain-words 429 when capped, else counts it. */
-    startBuild(roomId: string): void { check(roomId, "builds"); bump(roomId, { builds: 1 }); },
+    startBuild(roomId: string): void { check(roomId, "builds"); checkTrial(roomId, "builds"); bump(roomId, { builds: 1 }); },
     /** Host only (the route checks): lowers the caps, never above the server max for this room. */
     setLimits(roomId: string, want: { runs?: number; builds?: number }): RoomUsage {
       const top = maxFor(roomId);
@@ -95,13 +105,13 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
     guardSteer<S extends { change(r: string, p: string, t: string): unknown; decide(r: string, c: string, p: string, d: "apply" | "reject"): void }>(steer: S): S {
       return { ...steer,
         change: (r: string, p: string, t: string) => {
-          check(r, "builds");
+          check(r, "builds"); checkTrial(r, "changes");
           const c = steer.change(r, p, t) as { status?: string };
           if (c?.status === "queued") bump(r, { changes: 1 });
           return c;
         },
         decide: (r: string, c: string, p: string, d: "apply" | "reject") => {
-          if (d === "apply") check(r, "builds");
+          if (d === "apply") { check(r, "builds"); checkTrial(r, "changes"); }
           steer.decide(r, c, p, d);
           if (d === "apply") bump(r, { changes: 1 });
         },

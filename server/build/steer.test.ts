@@ -121,3 +121,17 @@ test("steer: a failed edit puts the preview back to the live page", async () => 
   assert.match(b.error!, /length limit/);
   assert.equal(b.previewRev, before + 2); // one for the draft, one to reload the restored page
 });
+
+test("steer: a change to the live app is an \"edit\" call (lean runs it on Sonnet); the first build is not", async () => {
+  const rooms = createRooms(); const r = rooms.createRoom("S"); const host = rooms.join(r.id, "Persia");
+  const built = new Map<string, string>(); const jobs = new Map<string, Promise<void>>(); const history = new Map<string, string[]>();
+  const purposes: Array<string | undefined> = [];
+  const run = async ({ purpose }: { purpose?: string }) => { purposes.push(purpose); return "<html>ok</html>"; };
+  const deploy = async () => "https://x/v";
+  const build = createBuilder({ rooms, run, deploy, built, jobs, history });
+  const steer = createSteer({ rooms, run, deploy, build, built, jobs, history, now: () => 1 });
+  await build(r.id);
+  steer.change(r.id, host.id, "make it dark");
+  await jobs.get(r.id);
+  assert.deepEqual(purposes, [undefined, "edit"]);
+});

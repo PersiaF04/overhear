@@ -9,7 +9,7 @@ Running the same conversation through both modes lets us compare cost and qualit
 
 ## Status
 
-The switch (#224), the gate (#227), the lean Architect (#228), the lean Sketcher (#229) and template screens (#230) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #231-#233: cheaper models and local speech. #226 measures the two modes side by side.
+The switch (#224), the gate (#227), the lean Architect (#228), the lean Sketcher (#229), template screens (#230) and cheaper models with prompt caching (#231) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #232-#233: local speech. #226 measures the two modes side by side.
 
 ## Choosing the mode
 
@@ -76,6 +76,18 @@ Teams keep describing the same few screens, so in a lean room the Sketcher draws
 - **Details:** the sign-in template adds a "Continue with ..." button for each provider named (Google, Apple, GitHub, Facebook, Microsoft). The other templates are fixed.
 
 So "We need a login screen with email and Google" gives a Sign in card with a Google button, and makes no model call. To add a template, add a `Template` to `TEMPLATES`. Its title must contain one of its names, so a later ask about it is treated as a revision.
+
+## Models and caching
+
+A lean room runs each call on the smallest model that does the job well (#231). On the API path (`requestParams` in `server/agents/runApi.ts`):
+
+- **Agents:** the Scribe, Sketcher and Architect run on `claude-haiku-5-5`. `OVERHEAR_LEAN_AGENT_MODEL_ID` changes that model. `OVERHEAR_AGENT_MODEL_ID` applies only to full mode, so the two modes can be compared.
+- **Edits:** a change to a built app ("make it dark", `purpose: "edit"` in `server/build/steer.ts`) runs on `claude-sonnet-5-5`.
+- **First builds:** these don't change (`OVERHEAR_MODEL_ID`, Opus by default), because the first build carries most of the visible quality.
+- **Caching:** lean agent calls send the system prompt as one text block with `cache_control: {type: "ephemeral"}`. The prompt is the same on every turn, so later turns read it from the cache (5 minutes). Full mode sends a plain string, as before.
+- **Usage:** every API call reports its model, input and output tokens, and cache read and write tokens to `RunInput.onUsage`, if one is given. The comparison (#226) records them.
+
+The CLI path (`claude -p`) runs lean agent turns with `--model haiku` and everything else with `--model sonnet`, as before. It doesn't report usage.
 
 ## For code
 

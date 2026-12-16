@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import Anthropic from "@anthropic-ai/sdk";
-import { createRunApi, pickRunModel, requestParams, DEFAULT_MODEL, DEFAULT_AGENT_MODEL, type OpenStream } from "./runApi.ts";
-import { runClaude } from "./runClaude.ts";
+import { createRunApi, pickRunModel, requestParams, DEFAULT_MODEL, DEFAULT_AGENT_MODEL, LEAN_AGENT_MODEL, LEAN_EDIT_MODEL, type OpenStream } from "./runApi.ts";
+import { claudeArgs, cliModel, runClaude } from "./runClaude.ts";
+import type { ModelUsage } from "../ports.ts";
 
 const delta = (text: string) => ({ type: "content_block_delta", delta: { type: "text_delta", text } });
 
 /** A fake stream that yields `events` (waiting `gapMs` between them) and records what it was opened with. */
-function fake(events: object[], opts: { gapMs?: number; stop?: string; fail?: unknown } = {}) {
+function fake(events: object[], opts: { gapMs?: number; stop?: string; fail?: unknown; usage?: object } = {}) {
   const seen: { key?: string; params?: Parameters<OpenStream>[1]; signal?: AbortSignal } = {};
   const open: OpenStream = (key, params, signal) => {
     Object.assign(seen, { key, params, signal });
@@ -22,7 +23,7 @@ function fake(events: object[], opts: { gapMs?: number; stop?: string; fail?: un
       },
       finalMessage: async () => ({
         content: events.map((e) => ({ type: "text", text: (e as ReturnType<typeof delta>).delta.text })),
-        stop_reason: opts.stop ?? "end_turn",
+        stop_reason: opts.stop ?? "end_turn", usage: opts.usage,
       }) as never,
     };
   };
@@ -127,4 +128,40 @@ test("OVERHEAR_MODEL picks the provider; the CLI stays the default", () => {
   assert.equal(pickRunModel({}), runClaude);
   assert.equal(pickRunModel({ OVERHEAR_MODEL: "cli" }), runClaude);
   assert.notEqual(pickRunModel({ OVERHEAR_MODEL: "api" }), runClaude);
+});
+
+test("lean: agents run on Haiku (or OVERHEAR_LEAN_AGENT_MODEL_ID), edits on Sonnet, first builds unchanged", () => {
+  assert.equal(requestParams("s", "p", {}, "agent", "lean").model, LEAN_AGENT_MODEL);
+  assert.equal(requestParams("s", "p", { OVERHEAR_AGENT_MODEL_ID: "x" }, "agent", "lean").model, LEAN_AGENT_MODEL);
+  assert.equal(requestParams("s", "p", { OVERHEAR_LEAN_AGENT_MODEL_ID: "claude-haiku-4-5" }, "agent", "lean").model, "claude-haiku-4-5");
+  assert.equal(requestParams("s", "p", { OVERHEAR_MODEL_ID: "x" }, "edit", "lean").model, LEAN_EDIT_MODEL);
+  assert.equal(requestParams("s", "p", {}, undefined, "lean").model, DEFAULT_MODEL);
+  const haiku = requestParams("s", "p", {}, "agent", "lean");
+  assert.equal(haiku.output_config?.effort, "medium");
+  assert.equal(haiku.fallbacks, undefined, "Haiku has no server-side fallback");
+});
+
+test("full mode is unchanged: edits are builds, agents keep their model, nothing is cached", () => {
+  for (const engine of ["ai", undefined] as const) {
+    assert.equal(requestParams("s", "p", {}, "edit", engine).model, DEFAULT_MODEL);
+    assert.equal(requestParams("s", "p", {}, "agent", engine).model, DEFAULT_AGENT_MODEL);
+    assert.equal(requestParams("s", "p", {}, "agent", engine).system, "s");
+  }
+  assert.equal(requestParams("s", "p", {}, "edit", "lean").system, "s", "only lean agent turns are cached");
+});
+
+test("lean agent calls cache the system prompt and report usage with cache tokens", async () => {
+  const usage = { input_tokens: 40, output_tokens: 9, cache_read_input_tokens: 1800, cache_creation_input_tokens: 0 };
+  const { open, seen } = fake([delta("{}")], { usage });
+  const got: ModelUsage[] = [];
+  await createRunApi({ ANTHROPIC_API_KEY: "k" }, open)({ ...input, purpose: "agent", engine: "lean", onUsage: (u) => got.push(u) });
+  assert.deepEqual(seen.params?.system, [{ type: "text", text: "sys", cache_control: { type: "ephemeral" } }]);
+  assert.deepEqual(got, [{ model: LEAN_AGENT_MODEL, inputTokens: 40, outputTokens: 9, cacheReadTokens: 1800, cacheWriteTokens: 0 }]);
+});
+
+test("the CLI path runs lean agent turns on haiku and everything else on sonnet", () => {
+  assert.equal(cliModel({ engine: "lean", purpose: "agent" }), "haiku");
+  for (const c of [{ engine: "ai", purpose: "agent" }, { engine: "lean", purpose: "edit" }, {}] as const) assert.equal(cliModel(c), "sonnet");
+  const args = claudeArgs("S", false, "haiku");
+  assert.equal(args[args.indexOf("--model") + 1], "haiku");
 });

@@ -13,5 +13,5 @@
     "erasableSyntaxOnly": true,
     "skipLibCheck": true
   },
-  "include": ["server/**/*.ts", "src/shared/**/*.ts"]
+  "include": ["server/**/*.ts", "src/shared/**/*.ts", "scripts/**/*.ts"]
 }

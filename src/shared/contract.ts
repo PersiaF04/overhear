@@ -56,7 +56,7 @@ export interface Utterance {
   speakerName: string;
   text: string;
   at: number;
-  /** True when the line steers the agents ("helper, ..." / "hey helper ..."). */
+  /** True when the line steers the agents: it starts with one of AGENT_NAMES ("Helper, ...", "hey engineer ..."), #211. */
   directive: boolean;
   /** True while the speaker is muted: shown greyed, never seen by the agents. */
   ignored: boolean;

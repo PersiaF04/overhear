@@ -20,12 +20,16 @@ What it holds, all taken straight from `RoomState`:
 | Decisions, todos, open questions, ideas, flags | `notes` by kind; todos sorted high, normal, low |
 | Drawings | `drawings`: title and current version |
 | Built app | `build.url` and `build.versions` |
-| Summary | two to four sentences from the model |
+| Summary | two to four sentences from the model; in a lean room, a template (below) |
 
 The recap itself is deterministic: the same room gives the same Markdown. Only the summary comes from the model.
 It runs through the shared model runner with the room's id (so a room's own Anthropic key pays for it), is cached
 per room `version`, and is simply left out if the model fails or is off. The recap never waits on more than one
 model call.
+
+In a lean room (`engineFor`, docs/lean-mode.md) the summary makes no model call (#231): it is
+"Decided: … Next: … Still open: …" from the first three decisions, todos (by priority) and open questions.
+A kind with no notes is left out, and a room with none of them has no summary.
 
 ## Export todos to GitHub issues
 

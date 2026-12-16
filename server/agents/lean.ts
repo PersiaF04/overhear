@@ -1,11 +1,14 @@
 // Lean drawing agents (#223): the model says what to draw, a layout engine draws it. Used only in lean rooms.
-import type { Drawing, SkeletonElement } from "../../src/shared/contract.ts";
+import type { Drawing, RoomState, SkeletonElement, Utterance } from "../../src/shared/contract.ts";
 import { type AgentOutput, agentById, DRAW_COMMON, drawingHead, extractJson, JSON_ONLY, str } from "./agents.ts";
 import { type GraphEdge, type GraphNode, graphFromElements, layoutGraph, MAX_NODES, type NodeShape } from "./graphLayout.ts";
+import { fromTemplate } from "./templates.ts";
 import { type Component, COMPONENT_TYPES, MAX_ITEMS, screenFromElements, wireframe } from "./wireframe.ts";
 
-/** An agent's lean variant: its system prompt, how it is shown its own drawings, and how its reply becomes elements. */
-export interface LeanDef { system: string; drawing: (d: Drawing, canvas: SkeletonElement[]) => string; parse: (raw: string) => AgentOutput | null }
+/** An agent's lean variant: its system prompt, how it is shown its own drawings, and how its reply becomes elements.
+ * template (#230): a drawing from the new lines with no model call, or null to ask the model; batch runs only. */
+export interface LeanDef { system: string; drawing: (d: Drawing, canvas: SkeletonElement[]) => string; parse: (raw: string) => AgentOutput | null;
+  template?: (room: RoomState, lines: Utterance[]) => AgentOutput | null }
 
 const SHAPES: NodeShape[] = ["box", "db", "actor", "decision"];
 type Raw = Record<string, unknown>;
@@ -47,6 +50,7 @@ const sketcher: LeanDef = {
     const elements = wireframe({ device: o.device === "desktop" ? "desktop" : "mobile", components });
     return { type: "drawing", drawing: drawingHead(agentById("sketcher"), o, o.title, elements) };
   },
+  template: fromTemplate,
 };
 
 /** Agents with a lean variant, by agent id; the others run as in full mode. */

@@ -1,6 +1,6 @@
 // In-memory room store. Every mutation bumps version and notifies SSE subscribers.
 import { createHash, randomUUID, randomInt, randomBytes, timingSafeEqual } from "node:crypto";
-import { isDirective } from "../src/shared/contract.ts";
+import { addressedTo } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
 import { debouncedSaver, restored, type RoomStore } from "./persist/rooms.ts";
@@ -375,7 +375,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       const who = owner(room, said); // a claimed shared-mic voice speaks as the person who claimed it (#104)
       const u: Utterance = {
         id: id("item"), speakerId: who?.id ?? speakerId ?? "replay", speakerName: who?.name ?? speakerName, text, at: now(),
-        directive: isDirective(text), ignored: !!who?.muted || !!said?.muted, ...who !== said && { voiceId: said!.id },
+        directive: !!addressedTo(text) /* "Helper, …" or "Engineer, …" (#211) */, ignored: !!who?.muted || !!said?.muted, ...who !== said && { voiceId: said!.id },
       };
       room.transcript.push(u);
       if (room.transcript.length > TRANSCRIPT_LIMIT) room.transcript.splice(0, room.transcript.length - TRANSCRIPT_LIMIT);

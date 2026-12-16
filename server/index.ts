@@ -10,7 +10,8 @@ import { createReplay } from "./replay/player.ts";
 import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
 import { createTts } from "./tts.ts";
-import { createSteer, voiceChange } from "./build/steer.ts";
+import { createSteer } from "./build/steer.ts";
+import { routeByName } from "./build/voice.ts";
 import type { Coordinator, RunModel } from "./ports.ts";
 import { createFileStore } from "./backends/store.ts";
 import { createDataRoutes } from "./backends/routes.ts";
@@ -109,18 +110,8 @@ const buildApp = createBuilder({ rooms: watched, run, built, previews, running, 
 const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl, atomic: saved?.atomic }));
 /** "Build it" from the route: refused in plain words once the room is capped, else counted (#120). */
 const build: typeof buildApp = (roomId, opts) => { const over = dailyCheck(roomId); if (over) throw over; usage.startBuild(roomId); return buildApp(roomId, opts); };
-// "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
-const steerByVoice = (inner: Coordinator): Coordinator => ({
-  nudge: (roomId) => inner.nudge(roomId),
-  onUtterance(roomId, u) {
-    const text = voiceChange(u.text); const room = rooms.get(roomId);
-    if (text && !u.ignored && room && room.build.status !== "idle" && room.participants.some((p) => p.id === u.speakerId)) {
-      // A claimed shared-mic voice steers as that voice, not as its claimer: a mic can't prove who spoke (#104).
-      try { steer.change(roomId, u.voiceId ?? u.speakerId, text); return; } catch { /* not steerable now: let the agents hear it */ }
-    }
-    inner.onUtterance(roomId, u);
-  },
-});
+// #212: "Engineer, make it dark" from someone in the room changes the app once a build exists; "Helper, …" and the rest go to the agents.
+const steerByVoice = (inner: Coordinator): Coordinator => routeByName(inner, { rooms, steer });
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
   rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run), { memory: memory?.context })), replay.isReplaying)));

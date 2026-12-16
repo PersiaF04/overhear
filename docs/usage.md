@@ -11,6 +11,7 @@ owner's Anthropic bill. `RoomState.usage` (`RoomUsage` in `src/shared/contract.t
 | `builds` | "Build it" presses that started | the build route |
 | `changes` | "Change something…" requests that started applying | the steering route |
 | `inputChars`, `outputChars` | characters sent to and returned by the model | the limiter |
+| `listenedSeconds` | seconds while anyone in the room was listening (#236) | `listenClock` in `server/trial.ts`, every 15 s |
 
 Characters stand in for tokens: the CLI doesn't report tokens on every path, and about 4 characters make a token,
 so `inputChars / 4` is a fair estimate for a usage view. They are not a bill.
@@ -32,8 +33,32 @@ so `inputChars / 4` is a fair estimate for a usage view. They are not a bill.
   The agents stop quietly (no error in the room); the transcript and notes keep working.
 - Counters live with the room and reset only when the room ends.
 
+## Free trial (#236)
+
+Anyone can start a room without signing up. Such a room is a **trial** room: `RoomState.tier` is `"trial"`.
+It is set when the room is created (`POST /api/rooms`). A room is not a trial when its creator is signed in, or
+when the server's `OVERHEAR_CREATE_TOKEN` was used (the server owner). `"paid"` is for the plans to come (Paddle,
+#220, parked): nothing sets it yet. Rooms from before #236 have no tier.
+
+Every room counts its listening time in `usage.listenedSeconds`. This is the time while anyone in it is listening,
+not wall-clock time, so a room nobody is talking in doesn't burn it. The tag and the counters (`runs`, `builds`,
+`changes`, characters, listening seconds) are there to measure what a trial room costs before the limits are chosen.
+
+### Site links
+
+`GET /api/links` returns `SiteLinks`, the marketing site's pages for the app's footer and the trial line. No sign-in
+is needed.
+
+| Env | Default | Meaning |
+|---|---|---|
+| `OVERHEAR_SITE_URL` | unset | the marketing site; `terms`, `privacy` and `refund` are its `/terms`, `/privacy` and `/refund` (Paddle wants them on the checkout's domain) |
+| `OVERHEAR_PRICING_URL` | the site's `/pricing` | the pricing page the trial line links to |
+
+Only `http(s)` URLs are used. A link that isn't configured is left out, and the UI hides it.
+
 ## UI (Devin)
 
 A small usage line for everyone (e.g. "12 of 300 runs · 2 of 20 builds · about 40k tokens"), and, for the host, a
 way to lower the caps. When `usage.capped` is set, show the plain-words reason near Build and the agents strip,
 with a link to Accounts.
+Footer or menu: Terms, Privacy and Refund from `GET /api/links`, for whichever are set.

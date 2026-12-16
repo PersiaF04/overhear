@@ -11,7 +11,7 @@ export interface UsageDeps {
   env?: Record<string, string | undefined>;
 }
 
-const whole = (v: string | undefined, fallback: number) => { const n = Math.floor(Number(v)); return n >= 1 ? n : fallback; };
+export const whole = (v: string | undefined, fallback: number) => { const n = Math.floor(Number(v)); return n >= 1 ? n : fallback; };
 
 export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageDeps) {
   const max = { runs: whole(env.OVERHEAR_MAX_RUNS_PER_ROOM, 300), builds: whole(env.OVERHEAR_MAX_BUILDS_PER_ROOM, 20) };
@@ -20,12 +20,12 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
   const lowered = new Map<string, { runs?: number; builds?: number }>();
 
   const maxFor = (roomId: string) => ownKey(roomId) ? { runs: max.runs * times, builds: max.builds * times } : max;
-  type Counter = "runs" | "builds" | "changes" | "inputChars" | "outputChars";
+  type Counter = "runs" | "builds" | "changes" | "inputChars" | "outputChars" | "listenedSeconds";
   function view(roomId: string, add: Partial<Record<Counter, number>> = {}): RoomUsage {
     const u = get(roomId)?.usage; const top = maxFor(roomId); const low = lowered.get(roomId) ?? {};
     const limits = { runs: Math.min(top.runs, low.runs ?? Infinity), builds: Math.min(top.builds, low.builds ?? Infinity) };
     const n = (k: Counter) => (u?.[k] ?? 0) + (add[k] ?? 0);
-    const c = { runs: n("runs"), builds: n("builds"), changes: n("changes"), inputChars: n("inputChars"), outputChars: n("outputChars") };
+    const c = { runs: n("runs"), builds: n("builds"), changes: n("changes"), inputChars: n("inputChars"), outputChars: n("outputChars"), listenedSeconds: n("listenedSeconds") };
     const capped = c.runs >= limits.runs ? "runs" : c.builds >= limits.builds ? "builds" : undefined;
     return { ...c, limits, ...(capped ? { capped } : {}) };
   }
@@ -48,6 +48,8 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
     /** Re-publishes the room's usage, e.g. after its Anthropic key was connected or removed. */
     refresh(roomId: string): void { if (get(roomId)) setUsage(roomId, view(roomId)); },
     capped,
+    /** #236: seconds while anyone in the room was listening (server/trial.ts runs the clock). */
+    listened(roomId: string, seconds: number): void { bump(roomId, { listenedSeconds: seconds }); },
     /** Counts every model call for its room; refuses once the room is out of runs. Chars stand in for tokens. */
     wrap(run: RunModel): RunModel {
       return async (input) => {

@@ -7,13 +7,17 @@ import { ONESHOT_RULES } from "./kit.ts";
 import { publish, type Atomic } from "../persist/apps.ts";
 import { BUILD_TIMEOUT_MS, PHONE_READY, describeProgress, extractHtml, type BuildOptions } from "./builder.ts";
 import { RoomError } from "../room.ts";
+import { addressedTo } from "../../src/shared/contract.ts";
 
 export const EDIT_SYSTEM = "You change an existing single-file web app. Output ONLY the complete updated index.html " +
   "(inline CSS and JS). Apply the requested change and keep everything else the same, including working on phones. " + PHONE_READY;
 
-/** "Helper, make it dark" → "make it dark": a spoken change once a build exists. */
+/** "Engineer, make it dark" → "make it dark": what a line addressed to the Engineer asks the builder for (#212).
+ * "Helper, …" never reaches the build: Helper only draws. */
 export function voiceChange(text: string): string | undefined {
-  return /^\s*(?:hey\s+)?helper[,:]?\s+((?:change|make|add|remove|move|put|use|turn|swap|show|hide)\b.{2,})$/i.exec(text)?.[1].trim();
+  if (addressedTo(text)?.role !== "engineer") return undefined;
+  const rest = text.replace(/^\s*(?:hey[\s,]+)?[a-z'’]+[\s,:;.!-]*/i, "").trim();
+  return rest.length >= 2 ? rest : undefined;
 }
 
 export interface SteerDeps {

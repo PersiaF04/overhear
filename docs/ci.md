@@ -9,6 +9,7 @@ Every PR and every push to `main` runs `.github/workflows/ci.yml`. All of it run
 | `changes` | Whether the PR touches anything outside `docs/` and `*.md` | Docs-only PRs skip the slow jobs (they show as skipped, which counts as passed) | Never on its own |
 | `ci` | `npm run build`, `npm test` | The code compiles and the unit tests pass | Read the failing test; run it locally with `node --test path/to/file.test.ts` |
 | `e2e` (slow) | Playwright smoke test on desktop and iPhone | The real server and UI work end to end | Download the `playwright-traces` artifact and open it with `npx playwright show-trace` |
+| `lint` | `npm run lint` (oxlint, MIT) and `ruff check voice` (ruff, MIT; rules in `voice/ruff.toml`) | Catch likely bugs before review | Errors are annotated on the PR's Files tab. Fix them, or for a deliberate exception add an inline `// oxlint-disable-next-line <rule>` or `# noqa: <rule>` with the reason. `ruff check voice --fix` fixes the safe ones. Warnings don't fail |
 | `voice` | `python -m unittest discover voice` | The voice front end's tests pass | Run the same command locally |
 
 ## Hardening

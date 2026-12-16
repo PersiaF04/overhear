@@ -1,10 +1,13 @@
 // The real RunModel: one lean, tool-less `claude -p` call per agent turn.
 import { spawn } from "node:child_process";
-import type { RunModel } from "../ports.ts";
+import type { RunInput, RunModel } from "../ports.ts";
 
-export function claudeArgs(system: string, stream = false): string[] {
+/** The CLI's model alias: lean agent turns run on haiku (#231); everything else stays on sonnet. */
+export const cliModel = ({ engine, purpose }: Pick<RunInput, "engine" | "purpose">) => engine === "lean" && purpose === "agent" ? "haiku" : "sonnet";
+
+export function claudeArgs(system: string, stream = false, model = "sonnet"): string[] {
   const format = stream ? ["stream-json", "--verbose", "--include-partial-messages"] : ["json"];
-  return ["-p", "--output-format", ...format, "--model", "sonnet", "--max-turns", "1",
+  return ["-p", "--output-format", ...format, "--model", model, "--max-turns", "1",
     "--strict-mcp-config", "--setting-sources", "", "--tools", "", "--system-prompt", system];
 }
 
@@ -26,12 +29,12 @@ export function parseStreamLine(line: string): { delta?: string; result?: string
 
 const quote = (a: string) => `"${a.replace(/"/g, '""')}"`;
 
-export const runClaude: RunModel = ({ system, prompt, timeoutMs, onText, signal, apiKey }) =>
+export const runClaude: RunModel = ({ system, prompt, timeoutMs, onText, signal, apiKey, engine, purpose }) =>
   new Promise((resolve, reject) => {
     const bin = process.env.OVERHEAR_CLAUDE_BIN ?? "claude";
     const shell = /\.cmd$/i.test(bin);
     if (signal?.aborted) return reject(new Error("aborted"));
-    const args = claudeArgs(system, !!onText);
+    const args = claudeArgs(system, !!onText, cliModel({ engine, purpose }));
     const child = spawn(shell ? quote(bin) : bin, shell ? args.map(quote) : args, {
       shell, stdio: ["pipe", "pipe", "pipe"], windowsHide: true, ...(apiKey ? { env: { ...process.env, ANTHROPIC_API_KEY: apiKey } } : {}),
     });

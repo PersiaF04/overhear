@@ -20,6 +20,7 @@ The server runs as the non-root `node` user (the container starts as root only t
 | `ANTHROPIC_API_KEY` | yes, unless every room connects its own key | The server's key. A room that connected an Anthropic key (#52) runs on that instead. |
 | `OVERHEAR_MODEL_ID` | no | Model for builds and edits; default `claude-opus-5-5`. |
 | `OVERHEAR_AGENT_MODEL_ID` | no | Model for the listening agents' short turns (25 s each); default `claude-sonnet-5-5`. |
+| `OVERHEAR_LEAN_AGENT_MODEL_ID` | no | Model for the agents' turns in a lean room; default `claude-haiku-5-5` ([lean-mode.md](lean-mode.md)). |
 | `OVERHEAR_MODEL_EFFORT` | no | `low`, `medium` (default where the model takes it), `high`, `xhigh` or `max`. Lower is faster. |
 | `OVERHEAR_ENGINE` | no | `lean` makes lean mode the default for rooms whose host hasn't chosen; anything else means `ai`, today's pipeline ([lean-mode.md](lean-mode.md)). |
 | `OVERHEAR_MAX_CLAUDE` | no | Model calls at once (default 1). API calls are light, so 3-4 is fine hosted. |

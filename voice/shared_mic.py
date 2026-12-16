@@ -6,11 +6,13 @@ Streams the mic to ElevenLabs realtime speech-to-text (stream_stt.py): each line
 each segment's voices to the session's known voices (#104) when its model is installed and the host has turned voice
 matching on (#163); otherwise speakers are only separated, as ElevenLabs numbers them, and no voice embeddings are kept.
 --stt local (or OVERHEAR_STT=local): no ElevenLabs. local_stt.py cuts the mic at pauses and transcribes on this laptop;
-each utterance is one voice, matched like a --batch speaker (without voice matching, all lines go to "Shared mic").
+each utterance is one voice, matched like a --batch speaker. It never runs without telling speakers apart: it needs
+voice/requirements-speakers.txt and the host's voice matching on, and pauses (posts nothing) while matching is off.
 --call (#216): also records this computer's sound output, so a Zoom, Discord or Meet call's remote voices are heard too
 (call_audio.py). Tell the callers first: docs/privacy.md.
 """
 import argparse
+import importlib.util
 import json
 import os
 import queue
@@ -210,15 +212,29 @@ def stream(connect, key, room, read, wait=3.0):
     return False
 
 
+PAUSED = ("Local speech-to-text is paused: it can't tell speakers apart while the host has voice matching off "
+          "(or the speaker model didn't load). Turn voice matching on in the room, or run with --stt elevenlabs.")
+
+
 def listen_local(read, room, matching, vad, stt):
     """--stt local (#232): utterances are transcribed off the capture thread, so the mic is never left unread, and
-    posted like a --batch chunk. Ctrl+C posts the utterance in progress, then returns."""
+    posted like a --batch chunk. Ctrl+C posts the utterance in progress, then returns. Without a voice bank (voice
+    matching off, or no speaker model) nothing is transcribed or posted: one undivided "Shared mic" isn't good enough."""
     cut, said = Utterances(vad, RATE), queue.Queue()
+    paused = [False]
 
     def worker():
         while (pcm := said.get()) is not None:
             try:
                 bank = matching.bank_for(room.matching())
+                if bank is None:
+                    if not paused[0]:
+                        print(PAUSED)
+                    paused[0] = True
+                    continue
+                if paused[0]:
+                    print("Voice matching is on: local speech-to-text resumed.")
+                paused[0] = False
                 room.post_lines(stable_lines(words(stt.text(pcm), pcm, RATE), pcm, bank))
             except Exception as e:  # noqa: BLE001 - one bad utterance must not stop the mic
                 print(f"transcription failed: {e}")
@@ -252,7 +268,15 @@ def heard(call):
     return "the default mic" + ("" if call is None else " and the sound output")
 
 
+def needs_speakers(find=importlib.util.find_spec):
+    """--stt local only runs where it can tell speakers apart: the speaker model must be installed."""
+    if find("speechbrain") is None:
+        raise SystemExit("--stt local needs the speaker model to tell voices apart: "
+                         "pip install -r voice/requirements-speakers.txt (or use --stt elevenlabs).")
+
+
 def run_local(args):
+    needs_speakers()
     vad, stt = load(args.stt_model)
     room, matching = Room(args.server, args.room), Matching(lambda: load_bank(THRESHOLD))
     print(f"Listening on {heard(args.call)} for room {args.room} (local speech-to-text). Ctrl+C to stop.")

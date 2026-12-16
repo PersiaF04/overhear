@@ -27,11 +27,13 @@ because the model runs on that laptop. `voice/local_stt.py` does the work:
   Change it with `--stt-model`. Models download once to `~/.cache/overhear/whisper`, then it works offline.
 - Each cut is one voice. While voice matching is on, `speakers.py` embeds the cut once and matches it to the
   session's voices, as `--batch` does. The threshold defaults to 0.6 here, because a 2 s cut embeds less steadily
-  than a 12 s chunk; `OVERHEAR_SPEAKER_THRESHOLD` overrides it. With matching off, every line goes to "Shared mic".
+  than a 12 s chunk; `OVERHEAR_SPEAKER_THRESHOLD` overrides it. Local never posts
+  undivided "Shared mic" lines: while voice matching is off it pauses, transcribes nothing and says so, then
+  resumes when the host turns matching back on.
 - Lines, joins and the echo guard are the same as `--batch`, so nothing changes on the server.
 
 Install: `pip install --no-deps faster-whisper==1.2.1`, then `pip install -r voice/requirements-local.txt`. Add
-`voice/requirements-speakers.txt` too for stable speakers. `--no-deps` matters: faster-whisper requires PyAV, and
+`voice/requirements-speakers.txt` too: local refuses to start without it, because it is what tells speakers apart. `--no-deps` matters: faster-whisper requires PyAV, and
 PyAV's wheels bundle FFmpeg built with libx264/libx265 (GPL). Mic audio never needs it, so a stub stands in.
 
 **Latency**, measured from the end of speech to the line being posted. The 9 s two-voice test clip
@@ -50,7 +52,7 @@ Whisper always reads a 30 s window, so each line costs about the same however sh
 and each drop is printed.
 
 **Known gaps.** Local transcription has no diarisation. Two people talking over each other in one cut become one
-speaker, where ElevenLabs would split them. Without voice matching, all lines are "Shared mic". Rare names can
+speaker, where ElevenLabs would split them. Local needs voice matching on to run at all. Rare names can
 come out wrong. Whisper is primed with the agents' names, so "Helper, ..." is still heard as a directive.
 
 ## Calls (`--call`)

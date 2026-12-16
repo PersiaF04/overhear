@@ -11,7 +11,7 @@ from unittest import mock
 
 import shared_mic
 from call_audio import Backlog, capture, loopback, mix, open_input, to_pcm16
-from shared_mic import Matching, Room, engine, group_lines, heard, listen_local, parse_args, stream
+from shared_mic import Matching, Room, engine, group_lines, heard, listen_local, needs_speakers, parse_args, stream
 from test_local_stt import FakeVad, frames
 
 
@@ -240,17 +240,42 @@ class LocalTest(unittest.TestCase):  # #232
 
     def test_each_utterance_posts_its_lines_and_ctrl_c_keeps_the_last(self):
         audio = [frames(30, 7) + frames(19), frames(10, 7)]  # a pause, then speech cut short by Ctrl+C
-        posted = self.run_local(audio, False, ["Nice. Helper, draw it.", "Bye."])
-        self.assertEqual(posted, [[("mic", "Nice."), ("mic", "Helper, draw it.")], [("mic", "Bye.")]])
+        posted = self.run_local(audio, True, ["Nice. Helper, draw it.", "Bye."])
+        self.assertEqual([[t for _, t in lines] for lines in posted], [["Nice.", "Helper, draw it."], ["Bye."]])
+
+    def test_voice_matching_off_posts_nothing_and_transcribes_nothing(self):
+        posted, stt = [], mock.Mock(text=mock.Mock(return_value="Hello."))
+        reads = iter([frames(30, 7) + frames(19)])
+
+        class FakeRoom:
+            def matching(self):
+                return False
+
+            def post_lines(self, lines):
+                posted.append(lines)
+
+        def read():
+            chunk = next(reads, None)
+            if chunk is None:
+                raise KeyboardInterrupt
+            return chunk
+
+        listen_local(read, FakeRoom(), Matching(lambda: mock.Mock()), FakeVad(), stt)
+        self.assertEqual((posted, stt.text.call_count), ([], 0))
+
+    def test_local_refuses_to_start_without_the_speaker_model(self):
+        with self.assertRaises(SystemExit):
+            needs_speakers(lambda name: None)
+        needs_speakers(lambda name: object())
 
     def test_voice_matching_on_gives_each_utterance_its_voice(self):
         posted = self.run_local([frames(30, 7) + frames(19)], True, ["Hello."])
         self.assertEqual(posted, [[(f"voice_{49 * 1024}", "Hello.")]])
 
     def test_a_failed_utterance_does_not_stop_the_mic(self):
-        posted = self.run_local([frames(30, 7) + frames(19), frames(30, 7) + frames(19)], False,
+        posted = self.run_local([frames(30, 7) + frames(19), frames(30, 7) + frames(19)], True,
                                 [RuntimeError("model"), "Still here."])
-        self.assertEqual(posted, [[("mic", "Still here.")]])
+        self.assertEqual([[t for _, t in lines] for lines in posted], [["Still here."]])
 
     def test_engine_is_the_flag_then_overhear_stt_then_elevenlabs(self):
         with mock.patch.dict(os.environ, {"OVERHEAR_STT": ""}):

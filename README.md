@@ -57,7 +57,7 @@ Each voice joins the room as Speaker 1, Speaker 2, ... with its own mute button 
 
 ### End-to-end tests
 
-`npm run build && npx playwright test` starts the real server (`e2e/server.ts`) on a free port with `OVERHEAR_AGENTS=off` and `OVERHEAR_MODEL=fake`, then runs `e2e/smoke.spec.ts` on desktop and iPhone 13 viewports: start a room, type a line, build, open the app, and a guest joins and sees the transcript. `OVERHEAR_MODEL=fake` is for tests only: builds return a fixed small page and agents a fixed "nothing to add". CI runs it in the `e2e` job.
+`npm run build && npx playwright test` starts the real server (`e2e/server.ts`) on a free port with `OVERHEAR_AGENTS=off` and `OVERHEAR_MODEL=fake`, then runs `e2e/smoke.spec.ts` on desktop and iPhone 13 viewports: start a room, type a line, build, open the app, and a guest joins and sees the transcript. `OVERHEAR_MODEL=fake` is for tests only: builds return a fixed small page and agents a fixed "nothing to add". CI runs it in the `e2e` job. Every CI check, why it exists and how to fix a failure: [docs/ci.md](docs/ci.md).
 
 ## Architecture (C4)
 

@@ -212,7 +212,7 @@ test("routes: save to GitHub is host only, 409 unless live or while saving, 202,
   } finally { stop(); }
 });
 
-test("POST /tts: members only, 501 without a voice, mp3 with one", async () => {
+test("POST /tts: members only, 501 without a voice, mp3 or the sidecar's wav with one", async () => {
   const rooms = createRooms(); const r = rooms.createRoom("V"); const me = rooms.join(r.id, "Ana");
   let speak: ((t: string) => Promise<Buffer | null>) | undefined = async () => null;
   const srv = createServer(createRoutes({ rooms, get speak() { return speak; } }));
@@ -226,6 +226,8 @@ test("POST /tts: members only, 501 without a voice, mp3 with one", async () => {
     const res = await post({ participantId: me.id, text: "hi" });
     assert.equal(res.headers.get("content-type"), "audio/mpeg");
     assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [9]);
+    speak = async () => Buffer.from("RIFF\0\0\0\0WAVE");
+    assert.equal((await post({ participantId: me.id, text: "hi" })).headers.get("content-type"), "audio/wav");
   } finally { srv.close(); }
 });
 

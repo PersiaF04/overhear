@@ -29,8 +29,14 @@ The server runs as the non-root `node` user (the container starts as root only t
 | `VERCEL_TOKEN`, `VERCEL_TEAM_ID` | no | Deploy built apps to Vercel; without them they are served at `/apps/:room/`. |
 | `OVERHEAR_GITHUB` | no | The server's "Save to GitHub" needs the `gh` CLI, which is not in the image, so it stays off; rooms can still connect their own GitHub token (#52). |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | no | Spoken replies. `voice/.env` is never copied into the image. |
+| `OVERHEAR_TTS` | no | `elevenlabs` (default) or `local`: spoken replies from the optional Kokoro sidecar instead (#233). |
+| `OVERHEAR_TTS_URL` | with `OVERHEAR_TTS=local` | The sidecar's address, e.g. `http://tts:8788`. Unset, down or erroring: rooms stay silent, as without a key. |
 
 Put keys in the host's secret store, never in the image or the repo.
+
+## Local voice (optional)
+
+`OVERHEAR_TTS=local` swaps ElevenLabs for a local Kokoro-82M voice (no per-character cost). It runs as a separate Python process, `voice/tts_server.py`, so the main image stays Node-only: run the sidecar on the same machine or as a second service and point `OVERHEAR_TTS_URL` at it. It answers `POST /speak` with WAV, and the server passes the right content type to the browser. Install and licence notes are in the README (Local voice).
 
 ## A public server spends your key
 

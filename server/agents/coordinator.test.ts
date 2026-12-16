@@ -171,3 +171,18 @@ test("#228 lean: the Architect is asked for a graph and its reply is laid out; f
   assert.match(full.of("Architect")[0].system, /"elements":/);
   mock.timers.reset();
 });
+
+test("#229 lean: the Sketcher is asked for components and its wireframe is placed; full mode keeps the element prompt", async () => {
+  const t = setup("lean");
+  t.c.nudge("r");
+  const ask = t.of("Sketcher")[0];
+  assert.match(ask.system, /"components":/);
+  ask.resolve(JSON.stringify({ title: "Login", device: "mobile", components: [{ type: "input", label: "Email" }, { type: "button", label: "Sign in" }] })); await flush();
+  mock.timers.tick(1000); await flush();
+  assert.deepEqual(t.room.proposals[0].elements.map((e) => e.label?.text), [undefined, "Email", "Sign in"], "the frame, then the components");
+  mock.timers.reset();
+  const full = setup("ai");
+  full.c.nudge("r");
+  assert.match(full.of("Sketcher")[0].system, /"elements":/);
+  mock.timers.reset();
+});

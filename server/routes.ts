@@ -1,7 +1,7 @@
 // HTTP routes for every API entry in src/shared/contract.ts. JSON in, JSON out, SSE for state.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { AccountKind, ExportedIssue, Participant, Recap, RoomState } from "../src/shared/contract.ts";
+import type { AccountKind, ExportedIssue, Participant, Recap, RoomState, SiteLinks } from "../src/shared/contract.ts";
 import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
 import { exportRoom, mustConsent, privacyActions } from "./privacy.ts";
@@ -44,6 +44,8 @@ export interface RouteDeps {
   recap?: (roomId: string) => Promise<Recap | undefined>;
   /** #121: todos to GitHub issues (server/recap/issues.ts). */
   exportIssues?: (roomId: string, repo: string, todoIds?: string[]) => Promise<ExportedIssue[]>;
+  /** #236: GET /api/links (server/trial.ts siteLinks); absent = {}. */
+  links?: SiteLinks;
   /** #122: the landing page's waitlist (server/waitlist.ts); absent = 404. */
   waitlist?: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 }
@@ -251,13 +253,15 @@ export function createRoutes(deps: RouteDeps) {
       const url = new URL(req.url ?? "/", "http://x");
       const path = url.pathname;
       if (path === "/api/waitlist" && deps.waitlist) return await deps.waitlist(req, res);
+      if (path === "/api/links" && req.method === "GET") return send(res, 200, deps.links ?? {});
       if (path === "/api/rooms" && req.method === "POST") {
         if (deps.createToken && !sameSecret(req.headers["x-overhear-create-token"], deps.createToken)) {
           throw new RoomError(403, "Only this server's owner can start rooms here. Ask them for a room link.");
         }
         const b = await readJson(req);
         const title = typeof b.title === "string" ? b.title.slice(0, 80) : undefined;
-        const created = rooms.createRoom(title);
+        // #236: started by someone not signed in = a free-trial room. The create token is the server owner's, so not a trial.
+        const created = rooms.createRoom(title, deps.createToken || deps.signedIn?.(req) ? undefined : "trial");
         if (deps.vault) rooms.setAccounts(created.id, deps.vault.view(created.id));
         return send(res, 201, { roomId: created.id });
       }

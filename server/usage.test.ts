@@ -18,7 +18,7 @@ const status = (fn: () => unknown) => { try { fn(); } catch (e) { return e insta
 test("usage: counts runs and chars per room, then refuses once out of runs", async () => {
   const { rooms, id, run, calls } = setup();
   await run({ system: "ab", prompt: "cde", timeoutMs: 1, roomId: id });
-  assert.deepEqual(rooms.get(id)!.usage, { runs: 1, builds: 0, changes: 0, inputChars: 5, outputChars: 4, limits: { runs: 3, builds: 2 } });
+  assert.deepEqual(rooms.get(id)!.usage, { runs: 1, builds: 0, changes: 0, inputChars: 5, outputChars: 4, listenedSeconds: 0, limits: { runs: 3, builds: 2 } });
   await run({ system: "", prompt: "x", timeoutMs: 1, roomId: id }); await run({ system: "", prompt: "y", timeoutMs: 1, roomId: id });
   assert.equal(rooms.get(id)!.usage!.capped, "runs");
   await assert.rejects(run({ system: "", prompt: "z", timeoutMs: 1, roomId: id }), { status: 429 });

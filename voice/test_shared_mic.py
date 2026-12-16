@@ -3,10 +3,12 @@ import os
 import threading
 import time
 import unittest
+from array import array
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
 
 import shared_mic
+from call_audio import Backlog, mix, to_pcm16
 from shared_mic import Matching, Room, engine, group_lines, listen_local, stream
 from test_local_stt import FakeVad, frames
 
@@ -255,6 +257,26 @@ class LocalTest(unittest.TestCase):  # #232
             self.assertEqual((engine(), engine("elevenlabs")), ("local", "elevenlabs"))
         with mock.patch.dict(os.environ, {"OVERHEAR_STT": "whisper"}), self.assertRaises(SystemExit):
             engine()
+
+
+def pcm(*samples):
+    return array("h", samples).tobytes()
+
+
+class CallAudioTest(unittest.TestCase):  # #216
+    def test_mix_sums_clips_and_takes_the_mic_length(self):
+        self.assertEqual(mix(pcm(1000, -1000, 30000, -30000), pcm(5, 5, 5000, -5000)), pcm(1005, -995, 32767, -32768))
+        self.assertEqual(mix(pcm(1, 2, 3), pcm(10)), pcm(11, 2, 3))  # missing call audio is silence
+        self.assertEqual(mix(pcm(1), pcm(10, 20, 30)), pcm(11))
+
+    def test_to_pcm16_scales_and_clips(self):
+        self.assertEqual(to_pcm16([0.0, 0.5, -1.0, 1.5, -1.5]), pcm(0, 16384, -32767, 32767, -32768))
+
+    def test_backlog_pads_with_silence_and_drops_the_oldest_past_its_cap(self):
+        b = Backlog(seconds=2 / 16000)  # room for 2 samples
+        b.add(pcm(1, 2, 3))
+        self.assertEqual(b.take(6), pcm(2, 3, 0))
+        self.assertEqual(b.take(2), pcm(0))
 
 
 if __name__ == "__main__":

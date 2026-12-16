@@ -42,7 +42,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npm test
+      # npm test, plus a line-coverage floor: fail if coverage drops more than 1 point below
+      # ci/coverage-floor.txt (docs/ci.md). Keep the globs in step with package.json (ci/coverage.test.ts).
+      - name: Unit tests with coverage
+        run: |
+          min=$(awk '{ print $1 - 1 }' ci/coverage-floor.txt)
+          node --test --experimental-test-coverage --test-coverage-exclude='**/*.test.ts' --test-coverage-lines="$min" \
+            "server/**/*.test.ts" "src/**/*.test.ts" "ci/**/*.test.ts"
   lint:
     runs-on: ubuntu-latest
     steps:

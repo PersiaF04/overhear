@@ -5,6 +5,7 @@ import { engineFor } from "../engine.ts";
 import type { Coordinator, RoomOps, RunModel } from "../ports.ts";
 import { AGENTS, type AgentDef, type AgentOutput, buildPrompt, parseOutput, routeDirective } from "./agents.ts";
 import { drawable } from "./gate.ts";
+import { LEAN, type LeanDef } from "./lean.ts";
 import { chooseOrigin, placeElements, topLeft } from "./layout.ts";
 
 export interface CoordinatorOptions { batchLines?: number; quietMs?: number; timeoutMs?: number; interruptMs?: number; drawMs?: number;
@@ -36,11 +37,13 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
   }
 
   /** One call, plus one retry on an unusable reply unless a directive has made this run stale. */
-  async function ask(a: AgentDef, prompt: string, current: () => boolean, roomId?: string): Promise<AgentOutput | null> {
-    const first = parseOutput(a, await run({ system: a.system, prompt, timeoutMs, roomId, purpose: "agent" }));
+  async function ask(a: AgentDef, prompt: string, current: () => boolean, roomId?: string, lean?: LeanDef): Promise<AgentOutput | null> {
+    const system = lean?.system ?? a.system;
+    const parse = (raw: string) => (lean ? lean.parse(raw) : parseOutput(a, raw));
+    const first = parse(await run({ system, prompt, timeoutMs, roomId, purpose: "agent" }));
     if (first || !current()) return first;
     const retry = `${prompt}\n\nYour last reply was not valid JSON of the required shape. Reply with the JSON object only.`;
-    return parseOutput(a, await run({ system: a.system, prompt: retry, timeoutMs, roomId, purpose: "agent" }));
+    return parse(await run({ system, prompt: retry, timeoutMs, roomId, purpose: "agent" }));
   }
 
   // RunModel has no cancel, so an interrupted call is left to finish (bounded by timeoutMs) and ignored.
@@ -62,7 +65,8 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     try {
       // #93: the drawings as the agent saw them; a revision of one that changed meanwhile is rejected as overtaken.
       const seen = new Map((room.drawings ?? []).filter((d) => d.agentId === a.id).map((d) => [d.id, d.elementIds.slice()]));
-      const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id), a.id === "architect" ? opts.memory?.(roomId) : undefined), current, roomId);
+      const lean = engineFor(room) === "lean" ? LEAN[a.id] : undefined; // #228: a lean variant, if the agent has one
+      const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id), a.id === "architect" ? opts.memory?.(roomId) : undefined, lean), current, roomId, lean);
       if (!current()) return;
       await apply(roomId, a, out, current, seen);
     } catch {

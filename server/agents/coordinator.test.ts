@@ -151,3 +151,23 @@ test("#227 full mode: small talk still runs every agent", () => {
   assert.deepEqual(t.skips, []);
   mock.timers.reset();
 });
+
+test("#228 lean: the Architect is asked for a graph and its reply is laid out; full mode keeps the element prompt", async () => {
+  const t = setup("lean");
+  t.c.nudge("r");
+  const ask = t.of("Architect")[0];
+  assert.match(ask.system, /"nodes":/);
+  ask.resolve("no graph"); await flush();
+  assert.match(t.of("Architect")[1].prompt, /not valid JSON/, "an unusable graph is retried like any reply");
+  t.of("Architect")[1].resolve(JSON.stringify({ title: "API", nodes: [{ id: "a", label: "Web" }, { id: "b", label: "API" }], edges: [{ from: "a", to: "b" }] })); await flush();
+  mock.timers.tick(1000); await flush();
+  const els = t.room.proposals[0].elements;
+  const arrow = els.find((e) => e.type === "arrow")!;
+  assert.deepEqual([arrow.start?.id, arrow.end?.id], [els[0].id, els[1].id], "bound to the placed boxes");
+  assert.doesNotMatch(t.of("Sketcher")[0].system, /"nodes":/, "Sketcher has no lean variant yet");
+  mock.timers.reset();
+  const full = setup("ai");
+  full.c.nudge("r");
+  assert.match(full.of("Architect")[0].system, /"elements":/);
+  mock.timers.reset();
+});

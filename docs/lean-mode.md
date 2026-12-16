@@ -9,7 +9,7 @@ Running the same conversation through both modes lets us compare cost and qualit
 
 ## Status
 
-The switch (#224) and the gate (#227) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #228-#233: layout engines, template screens, cheaper models and local speech. #226 measures the two modes side by side.
+The switch (#224), the gate (#227) and the lean Architect (#228) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #229-#233: layout engines, template screens, cheaper models and local speech. #226 measures the two modes side by side.
 
 ## Choosing the mode
 
@@ -32,6 +32,22 @@ Words match whole, in any case, with an optional plural "s", so "tab" doesn't ma
 
 Skips are counted per room and agent (`usage.skipped(roomId)`, in memory) so the comparison (#226) can show what the gate saves. To widen or narrow the gate, edit the word lists.
 
+## Lean Architect
+
+In a lean room, the Architect doesn't write Excalidraw coordinates (#228). It replies with a graph:
+
+`{"revises"?, "kind": "architecture" | "flow", "title", "summary", "basedOn", "nodes": [{"id", "label", "shape"?}], "edges": [{"from", "to", "label"?}]}`
+
+The server lays the graph out with [dagre](https://github.com/dagrejs/dagre) (MIT) in `server/agents/graphLayout.ts`:
+
+- **Direction and size:** nodes run left to right in layers, and each box is sized from its label.
+- **Shapes:** `box` (the default) becomes a rectangle, `decision` a diamond, and `db` and `actor` an ellipse.
+- **Arrows:** each arrow is bound to its two nodes, and an edge label goes in the arrow's `label.text`.
+- **Fitting:** a graph wider than 900 px wraps into rows of whole layers. If it's still too big, everything shrinks evenly, so nothing overlaps and the drawing stays inside the 900x600 box.
+- **Dropped:** edges to unknown nodes, self-loops, duplicate node ids and every node after the 12th.
+
+The output is the same skeleton elements as in full mode, so placement, approval, revisions and the UI don't change. To revise a drawing, the Architect gets its approved drawings back as graphs (`graphFromElements`), not coordinates. A reply that isn't a usable graph (no title, or fewer than 2 nodes) is retried once, like any other reply.
+
 ## For code
 
-`engineFor(room)` in `server/engine.ts` is the one place that decides the mode, and every lean change branches on it. Every model call made for a room carries `RunInput.engine`, so usage can be split by mode.
+`engineFor(room)` in `server/engine.ts` is the one place that decides the mode, and every lean change branches on it. A drawing agent's lean variant is a `LeanDef` in `LEAN` (`server/agents/lean.ts`), keyed by agent id: its system prompt, how its own drawings are shown to it, and how its reply becomes elements. The coordinator picks it with `engineFor(room) === "lean"`, after the gate. Every model call made for a room carries `RunInput.engine`, so usage can be split by mode.

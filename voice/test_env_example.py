@@ -41,7 +41,7 @@ class EnvExampleTest(unittest.TestCase):
         self.assertEqual(sorted(documented - reads - LIBRARY), [], "in voice/.env.example but never read")
 
     def test_example_sets_nothing(self):
-        self.assertEqual([l for l in example().splitlines() if re.match(r"\s*[A-Za-z_]\w*=", l)], [])
+        self.assertEqual([line for line in example().splitlines() if re.match(r"\s*[A-Za-z_]\w*=", line)], [])
 
 
 if __name__ == "__main__":

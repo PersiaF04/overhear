@@ -9,7 +9,7 @@ import { pickRunModel } from "./agents/runApi.ts";
 import { createReplay } from "./replay/player.ts";
 import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
-import { createTts } from "./tts.ts";
+import { ttsFromEnv } from "./tts.ts";
 import { createSteer } from "./build/steer.ts";
 import { createEngineer } from "./build/voice.ts";
 import type { Coordinator, RunModel } from "./ports.ts";
@@ -136,7 +136,7 @@ export const deps: RouteDeps = {
   createToken: process.env.OVERHEAR_CREATE_TOKEN || undefined,
   links: siteLinks(),
   waitlist: createWaitlist({ file: "data/waitlist.json", adminToken: process.env.OVERHEAR_ADMIN_TOKEN || undefined, trustProxy: process.env.OVERHEAR_TRUST_PROXY === "1" }),
-  speak: createTts(),
+  speak: ttsFromEnv(),
   previews,
   recap: createRecapper((id) => rooms.get(id), run),
   exportIssues: createIssueExporter({ get: rooms.get, token: (id) => vault.token(id, "github"), setNoteExport: rooms.setNoteExport }),

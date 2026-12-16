@@ -91,7 +91,8 @@ class Room:
         if self.keys.get(body.get("participantId")):
             headers["x-overhear-key"] = self.keys[body["participantId"]]
         req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="POST", headers=headers)
-        with urllib.request.urlopen(req, timeout=15) as r:
+        # bandit B310 reviewed (#234): the room server URL the operator passed.
+        with urllib.request.urlopen(req, timeout=15) as r:  # nosec B310
             raw = r.read()
             return json.loads(raw) if raw else None
 
@@ -123,7 +124,8 @@ class Room:
     def state(self):
         """The room's RoomState, or None if it can't be read."""
         try:
-            with urllib.request.urlopen(self.base, timeout=10) as r:
+            # bandit B310 reviewed (#234): the room server URL the operator passed.
+            with urllib.request.urlopen(self.base, timeout=10) as r:  # nosec B310
                 return json.loads(r.read())
         except (urllib.error.URLError, OSError, ValueError):
             return None
@@ -160,7 +162,8 @@ def transcribe(pcm, key):
              "Content-Type: application/octet-stream\r\n\r\n").encode() + pcm + f"\r\n--{boundary}--\r\n".encode()
     req = urllib.request.Request(STT_URL, data=body, method="POST", headers={
         "xi-api-key": key, "content-type": f"multipart/form-data; boundary={boundary}"})
-    with urllib.request.urlopen(req, timeout=60) as r:
+    # bandit B310 reviewed (#234): fixed https STT_URL (ElevenLabs).
+    with urllib.request.urlopen(req, timeout=60) as r:  # nosec B310
         return json.loads(r.read()).get("words", [])
 
 

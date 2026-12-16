@@ -56,6 +56,11 @@ jobs:
         run: npm run lint
       - name: ruff (voice/, rules in voice/ruff.toml)
         run: pipx run ruff==0.17.7 check voice --output-format github
+      # Code scanning in place of CodeQL (paid on private repos). No Semgrep: its engine is LGPL.
+      - name: eslint-plugin-security (server/, eslint.config.js)
+        run: npm run lint:security
+      - name: bandit (voice/, medium and high severity)
+        run: pipx run bandit==1.9.4 -r voice -ll
   # Production dependencies: licences and known vulnerabilities (#234). The voice requirements are installed into a venv
   # (CPU-only torch) so the Python tools see the real resolved set.
   deps:

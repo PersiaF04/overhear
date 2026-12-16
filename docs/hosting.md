@@ -30,7 +30,7 @@ The server runs as the non-root `node` user (the container starts as root only t
 | `OVERHEAR_GITHUB` | no | The server's "Save to GitHub" needs the `gh` CLI, which is not in the image, so it stays off; rooms can still connect their own GitHub token (#52). |
 | `ELEVENLABS_API_KEY`, `ELEVENLABS_VOICE_ID` | no | Spoken replies. `voice/.env` is never copied into the image. |
 
-Put keys in the host's secret store, never in the image or the repo.
+Put keys in the host's secret store, never in the image or the repo. Locally, the same settings go in `.env` (copied from `.env.example`, which lists every one); `.dockerignore` keeps `.env` out of the image.
 
 ## A public server spends your key
 

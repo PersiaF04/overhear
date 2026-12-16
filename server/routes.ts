@@ -6,6 +6,7 @@ import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
 import { exportRoom, mustConsent, privacyActions } from "./privacy.ts";
 import { toMarkdown, withOrigin } from "./recap/recap.ts";
+import { audioType } from "./tts.ts";
 
 export type Replay = (roomId: string, script: string) => void | Promise<void>;
 
@@ -17,7 +18,7 @@ export interface RouteDeps {
   build?: (roomId: string, opts?: { mode?: "page" | "oneshot" }) => Promise<void>;
   /** Injected by index.ts when gh is signed in: saves the live app to a new GitHub repo; runs in the background. */
   saveRepo?: (roomId: string) => Promise<void>;
-  /** Injected by index.ts: speaks a line with ElevenLabs (null when no key). */
+  /** Injected by index.ts: speaks a line with ElevenLabs or the local sidecar (null when neither is available). */
   speak?: (text: string) => Promise<Buffer | null>;
   /** Per-room accounts (#52); absent = the routes answer 501. */
   vault?: Vault;
@@ -161,7 +162,7 @@ export function createRoutes(deps: RouteDeps) {
       if (!text) throw new RoomError(400, "text is required");
       const audio = deps.speak ? await deps.speak(text) : null;
       if (!audio) throw new RoomError(501, "voice not configured");
-      res.writeHead(200, { "content-type": "audio/mpeg", "content-length": audio.length, "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": audioType(audio), "content-length": audio.length, "cache-control": "no-store" });
       res.end(audio);
     },
     accounts: async (id, b, res) => {

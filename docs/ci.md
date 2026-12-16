@@ -11,9 +11,19 @@ Every PR and every push to `main` runs `.github/workflows/ci.yml`. All of it run
 | `e2e` (slow) | Playwright smoke test on desktop and iPhone | The real server and UI work end to end | Download the `playwright-traces` artifact and open it with `npx playwright show-trace` |
 | `lint` | `npm run lint` (oxlint, MIT) and `ruff check voice` (ruff, MIT; rules in `voice/ruff.toml`) | Catch likely bugs before review | Errors are annotated on the PR's Files tab. Fix them, or for a deliberate exception add an inline `// oxlint-disable-next-line <rule>` or `# noqa: <rule>` with the reason. `ruff check voice --fix` fixes the safe ones. Warnings don't fail |
 | `deps` (slow) | Licences of production npm deps (`license-checker-rseidelsohn`, BSD-3) and the resolved `voice/requirements*.txt` (`pip-licenses`, MIT), checked by `ci/licences.ts` against `ci/licences.json` | Overhear is sold: a GPL, AGPL, LGPL, SSPL or non-commercial dependency, or one with no clear licence, can't ship | The error names the package and licence. Replace the package. If its licence is really commercial-safe (read it), add it to `allow`, or the package to `exceptions` with a reason, in a reviewed PR |
+| `secrets` | gitleaks (binary, MIT; checksum-pinned in `ci/gitleaks-install.sh`) over the commits the PR or push adds. `Secrets (weekly full history)` scans every commit on every branch on Mondays and on demand | The server holds Anthropic, ElevenLabs, Vercel and GitHub keys, and a private repo on GitHub Free has no secret scanning or push protection | **Rotate the key first**: once pushed, it's leaked even if the commit is removed. Then drop it from the branch's history (`git rebase -i`, or `git filter-repo` on `main`) and load it from `.env`. A false positive (test fixture): add its fingerprint from the log to `.gitleaksignore` with a comment |
 | `voice` | `python -m unittest discover voice` | The voice front end's tests pass | Run the same command locally |
 
 Licence notes: `OFL-1.1` is allowed for the bundled Geist font (it may be embedded in commercial software; only selling the font by itself is restricted). `MPL-2.0` (file-level copyleft) is not on the list: `dompurify` passes on its `Apache-2.0` option, and `certifi` and `tqdm` are reviewed exceptions (used unmodified). Neo4j server is reached over the network and isn't a dependency.
+
+## Pre-commit secret check (every laptop)
+
+A private repo has no push protection, so catch a key before it leaves the laptop:
+
+1. Install gitleaks: `brew install gitleaks`, `winget install gitleaks.gitleaks`, or the binary from its releases page.
+2. From the repo root: `cp ci/pre-commit .git/hooks/pre-commit` (on macOS/Linux also `chmod +x .git/hooks/pre-commit`).
+
+Each commit now scans the staged changes and is refused if a secret is found. Without gitleaks installed the hook warns and lets the commit through; CI still checks.
 
 ## Hardening
 

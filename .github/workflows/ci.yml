@@ -84,6 +84,22 @@ jobs:
           npx --yes license-checker-rseidelsohn@5.0.1 --production --json --out /tmp/npm-licences.json
           pipx run pip-licenses==6.0.2 --python /tmp/voice/bin/python --from=mixed --format=json --output-file /tmp/pip-licences.json
           node ci/licences.ts /tmp/npm-licences.json /tmp/pip-licences.json
+  # Secrets (#234): gitleaks over the commits this PR (or push) adds. Runs on docs-only PRs too.
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - run: sh ci/gitleaks-install.sh /tmp/gitleaks
+      - name: gitleaks over the new commits
+        env:
+          FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          range="$FROM..HEAD"
+          # New branch, or a force push whose old head is gone: scan the last commit only.
+          git cat-file -e "$FROM^{commit}" 2>/dev/null || range="HEAD~1..HEAD"
+          /tmp/gitleaks/gitleaks git --redact --no-banner --verbose --log-opts="$range" .
   e2e:
     needs: changes
     if: needs.changes.outputs.code == 'true'

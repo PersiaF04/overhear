@@ -1,0 +1,8 @@
+#!/bin/sh
+# Local secret check before each commit (#234). A private repo has no GitHub push protection, so a key
+# must be caught on the laptop. Install: cp ci/pre-commit .git/hooks/pre-commit (see docs/ci.md).
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not installed, so staged changes were NOT scanned for secrets (docs/ci.md)." >&2
+  exit 0
+fi
+exec gitleaks git --pre-commit --staged --redact --no-banner --verbose

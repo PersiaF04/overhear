@@ -18,6 +18,8 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
   const times = whole(env.OVERHEAR_OWN_KEY_MULTIPLIER, 10);
   /** What the host lowered the caps to. In memory: a restart puts the server's caps back. */
   const lowered = new Map<string, { runs?: number; builds?: number }>();
+  /** #227: lean-mode drawing runs the gate skipped, per room and agent. In memory until #226 reports them. */
+  const skips = new Map<string, Record<string, number>>();
 
   const maxFor = (roomId: string) => ownKey(roomId) ? { runs: max.runs * times, builds: max.builds * times } : max;
   type Counter = "runs" | "builds" | "changes" | "inputChars" | "outputChars";
@@ -71,6 +73,10 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
         return u && u.runs > u.limits.runs ? Promise.reject(new RoomError(429, `This room has used its ${u.limits.runs} AI runs.`)) : run(input);
       };
     },
+    /** CoordinatorOptions.onSkip: one drawing run the lean gate skipped (no model call). */
+    skip(roomId: string, agentId: string): void { const s = skips.get(roomId) ?? {}; s[agentId] = (s[agentId] ?? 0) + 1; skips.set(roomId, s); },
+    /** Skipped runs per agent id, e.g. { sketcher: 4, architect: 2 }, for the mode comparison (#226). */
+    skipped: (roomId: string): Record<string, number> => ({ ...skips.get(roomId) }),
     /** Call where a build starts: throws the plain-words 429 when capped, else counts it. */
     startBuild(roomId: string): void { check(roomId, "builds"); bump(roomId, { builds: 1 }); },
     /** Host only (the route checks): lowers the caps, never above the server max for this room. */

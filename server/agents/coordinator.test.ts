@@ -30,12 +30,13 @@ function fakeRun() {
   return { calls, run, of: (name: string) => calls.filter((c) => c.system.startsWith(`You are ${name}`)) };
 }
 
-function setup() {
+function setup(engine?: "ai" | "lean") {
   mock.timers.enable({ apis: ["setTimeout"] });
-  const f = fakeRooms(); const m = fakeRun();
-  const c = createCoordinator(f.ops, m.run);
+  const f = fakeRooms(); const m = fakeRun(); const skips: string[] = [];
+  if (engine) f.room.engine = engine;
+  const c = createCoordinator(f.ops, m.run, { onSkip: (_r, id) => skips.push(id) });
   const say = (text: string) => c.onUtterance("r", f.ops.addUtterance("r", "Ana", text));
-  return { ...f, ...m, c, say };
+  return { ...f, ...m, c, say, skips };
 }
 
 test("runs all agents after 3 new lines, or after 8 s of quiet", () => {
@@ -110,5 +111,43 @@ test("#93: a revision is laid out where the drawing is, with revises and before"
   t.of("Architect")[0].resolve(JSON.stringify({ ...JSON.parse(DRAW), revises: "d1" })); await flush();
   mock.timers.tick(1000); await flush();
   assert.equal(t.room.proposals[1].revises, undefined, "another agent's drawing id: drawn as a new one");
+  mock.timers.reset();
+});
+
+test("#227 lean: small talk starts no drawing run and the chips stay listening; Scribe always runs", async () => {
+  const t = setup("lean");
+  t.say("lunch?"); t.say("the cafe again"); t.say("sure");
+  assert.deepEqual([t.of("Scribe").length, t.of("Sketcher").length, t.of("Architect").length], [1, 0, 0]);
+  assert.deepEqual(t.skips, ["sketcher", "architect"]);
+  const drawers = t.statuses.filter((s) => s.id !== "scribe");
+  assert.ok(drawers.every((s) => s.state === "listening"), "never thinking");
+  t.of("Scribe")[0].resolve('{"notes":[]}'); await flush();
+  t.say("the login screen has two buttons"); t.say("ok"); t.say("yes");
+  assert.deepEqual([t.of("Scribe").length, t.of("Sketcher").length, t.of("Architect").length], [2, 1, 0], "only new lines count");
+  t.say("the API then writes to a queue"); t.say("mm"); t.say("right");
+  assert.equal(t.of("Architect").length, 1);
+  t.of("Architect")[0].resolve('{"none":true}'); await flush();
+  t.room.transcript.splice(0); // trimmed or cleared: the lane's last line is gone, so all that's there is new
+  t.say("then we retry"); t.say("ok"); t.say("fine");
+  assert.equal(t.of("Architect").length, 2);
+  mock.timers.reset();
+});
+
+test("#227 lean: a directive or a nudge runs past the gate", () => {
+  const t = setup("lean");
+  t.say("helper, draw it");
+  mock.timers.tick(1000);
+  assert.equal(t.of("Sketcher").length, 1);
+  t.c.nudge("r");
+  assert.deepEqual([t.of("Scribe").length, t.of("Architect").length], [1, 1]);
+  assert.deepEqual(t.skips, []);
+  mock.timers.reset();
+});
+
+test("#227 full mode: small talk still runs every agent", () => {
+  const t = setup("ai");
+  t.say("lunch?"); t.say("the cafe again"); t.say("sure");
+  assert.equal(t.calls.length, 3);
+  assert.deepEqual(t.skips, []);
   mock.timers.reset();
 });

@@ -40,10 +40,10 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
   async function ask(a: AgentDef, prompt: string, current: () => boolean, roomId?: string, lean?: LeanDef): Promise<AgentOutput | null> {
     const system = lean?.system ?? a.system;
     const parse = (raw: string) => (lean ? lean.parse(raw) : parseOutput(a, raw));
-    const first = parse(await run({ system, prompt, timeoutMs, roomId, purpose: "agent" }));
+    const first = parse(await run({ system, prompt, timeoutMs, roomId, purpose: "agent", agentId: a.id }));
     if (first || !current()) return first;
     const retry = `${prompt}\n\nYour last reply was not valid JSON of the required shape. Reply with the JSON object only.`;
-    return parse(await run({ system, prompt: retry, timeoutMs, roomId, purpose: "agent" }));
+    return parse(await run({ system, prompt: retry, timeoutMs, roomId, purpose: "agent", agentId: a.id }));
   }
 
   // RunModel has no cancel, so an interrupted call is left to finish (bounded by timeoutMs) and ignored.

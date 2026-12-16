@@ -30,7 +30,7 @@ Words match whole, in any case, with an optional plural "s", so "tab" doesn't ma
 - The Scribe is never gated.
 - In `ai` mode, nothing is gated.
 
-Skips are counted per room and agent (`usage.skipped(roomId)`, in memory) so the comparison (#226) can show what the gate saves. To widen or narrow the gate, edit the word lists.
+Skips are counted on each agent's line in `RoomState.usage.byAgent` (`skipped`, docs/usage.md) so the comparison (#226) can show what the gate saves. To widen or narrow the gate, edit the word lists.
 
 ## Lean Architect
 
@@ -85,7 +85,7 @@ A lean room runs each call on the smallest model that does the job well (#231). 
 - **Edits:** a change to a built app ("make it dark", `purpose: "edit"` in `server/build/steer.ts`) runs on `claude-sonnet-5-5`.
 - **First builds:** these don't change (`OVERHEAR_MODEL_ID`, Opus by default), because the first build carries most of the visible quality.
 - **Caching:** lean agent calls send the system prompt as one text block with `cache_control: {type: "ephemeral"}`. The prompt is the same on every turn, so later turns read it from the cache (5 minutes). Full mode sends a plain string, as before.
-- **Usage:** every API call reports its model, input and output tokens, and cache read and write tokens to `RunInput.onUsage`, if one is given. The comparison (#226) records them.
+- **Usage:** every API call reports its model, input and output tokens, and cache read and write tokens to `RunInput.onUsage`. `usage.wrap` records them on the call's line in `RoomState.usage.byAgent` (#226, docs/usage.md).
 
 **Recap:** the recap's summary is a template, "Decided: … Next: … Still open: …", made from the first three decisions, todos and open questions, with no model call (`templateSummary` in `server/recap/recap.ts`, docs/recap.md).
 

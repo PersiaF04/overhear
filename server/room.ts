@@ -85,7 +85,8 @@ export function createRooms(opts: RoomsOptions = {}) {
     opts.onChange?.(room);
   }
 
-  function createRoom(title?: string): RoomState {
+  /** tier (#236): "trial" when started by someone not signed in (server/trial.ts); absent = today's behaviour. */
+  function createRoom(title?: string, tier?: RoomState["tier"]): RoomState {
     let roomId = id("room");
     while (rooms.has(roomId)) roomId = id("room");
     const t = now();
@@ -94,7 +95,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       id: roomId, title: title?.trim() || "Hackathon room", hostId: null, approvalMode: "host", build: { status: "idle" },
       participants: [], transcript: [], notes: [], canvas: [], drawings: [], proposals: [],
       agents: [agent("scribe", "Scribe", "notes"), agent("sketcher", "Sketcher", "mockups"), agent("architect", "Architect", "architecture")],
-      version: 0, retentionDays: serverRetentionDays(), lastActivityAt: t,
+      version: 0, retentionDays: serverRetentionDays(), lastActivityAt: t, ...tier && { tier },
     };
     rooms.set(roomId, room);
     saver?.schedule(room);

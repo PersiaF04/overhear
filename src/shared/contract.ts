@@ -293,10 +293,16 @@ export interface RoomUsage {
   /** Characters sent to and received from the model. */
   inputChars: number;
   outputChars: number;
+  /** #236: seconds while anyone in the room was listening (not wall-clock). Absent on older servers. */
+  listenedSeconds?: number;
   /** The caps in force for this room (server default, lowered by the host, or raised by the room's own Anthropic key). */
   limits: { runs: number; builds: number };
-  /** Set once a cap is hit: builds and changes are refused and the agents stop. */
-  capped?: "runs" | "builds";
+  /** #236: the free-trial caps, present only while they apply to this room (a trial room, the server's
+   * OVERHEAR_TRIAL_LIMITS on, nobody signed in has joined). Past them: TRIAL_LIMIT_MESSAGE, with SiteLinks.pricing. */
+  trial?: { listenSeconds: number; builds: number; changes: number };
+  /** Set once a cap is hit: builds and changes are refused and the agents stop.
+   * "trial" (#236): the trial's listening time is used up, so listening and new lines are refused too. */
+  capped?: "runs" | "builds" | "trial";
   /** #226: the same spend split by who called, the room's mode and the model, for the lean/full comparison
    * (docs/usage.md). Absent until the first call or gate skip. */
   byAgent?: UsageLine[];
@@ -319,6 +325,22 @@ export interface UsageLine {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+}
+
+/** #236: a "trial" room was started by someone not signed in, with no paid plan; "paid" is for the plans to come (#220).
+ * Absent: neither, so trial limits never apply (signed-in creators, older rooms). */
+export type RoomTier = "trial" | "paid";
+
+/** #236: the one plain line a room shows (and the 429 says) when a free-trial limit is reached. */
+export const TRIAL_LIMIT_MESSAGE = "Free trial limit reached. Sign up to keep going.";
+
+/** #236: links on the marketing site, from the server's env (docs/usage.md). Absent = not configured: hide that link. */
+export interface SiteLinks {
+  site?: string;
+  pricing?: string;
+  terms?: string;
+  privacy?: string;
+  refund?: string;
 }
 
 /** #121: what the meeting left behind, for the recap page and exports (docs/recap.md). Built from RoomState. */
@@ -393,6 +415,8 @@ export interface RoomState {
   repo?: RoomRepo;
   /** #120: usage counters and caps. Absent on older servers. */
   usage?: RoomUsage;
+  /** #236: set when the room is created; absent = today's behaviour (see RoomTier). */
+  tier?: RoomTier;
   /** #119: the room and everything in it is deleted after this many days without activity (docs/privacy.md).
    * Starts at the server's OVERHEAR_RETENTION_DAYS (default 30); the host can lower it, never raise it. */
   retentionDays?: number;
@@ -417,9 +441,9 @@ export const API = {
    * #94: signed in (session cookie), the participant gets userId; if you already joined this room signed in,
    * you get that same participant and key back instead of a second you. */
   join: (roomId: string) => `/api/rooms/${roomId}/join`,
-  /** POST { participantId, listening } -> 204 */
+  /** POST { participantId, listening } -> 204. #236: 429 TRIAL_LIMIT_MESSAGE to start listening once usage.capped is "trial". */
   listening: (roomId: string) => `/api/rooms/${roomId}/listening`,
-  /** POST { participantId, text } -> Utterance */
+  /** POST { participantId, text } -> Utterance. #236: 429 TRIAL_LIMIT_MESSAGE once usage.capped is "trial". */
   utterance: (roomId: string) => `/api/rooms/${roomId}/utterances`,
   /** POST { participantId, vote } -> Proposal */
   vote: (roomId: string, proposalId: string) => `/api/rooms/${roomId}/proposals/${proposalId}/vote`,
@@ -502,6 +526,8 @@ export const API = {
    * Until accounts carry teams (#94), the team is the server's OVERHEAR_TEAM (docs/team-memory.md); 404 for any other team.
    * Needs the x-overhear-team-key header equal to OVERHEAR_TEAM_KEY (403 otherwise); 404 while either is unset. */
   teamMemory: (team: string) => `/api/teams/${encodeURIComponent(team)}/memory`,
+  /** #236 GET -> SiteLinks: pricing and legal pages (Terms, Privacy, Refund) for the footer and the trial line. No sign-in needed. */
+  links: "/api/links",
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change;
    * event "deleted" (#119) just before the server closes the stream because the room was deleted. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,

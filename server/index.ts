@@ -34,6 +34,7 @@ import { withEngine } from "./engine.ts";
 import { createMemorySync } from "./memory/sync.ts";
 import { graphFromEnv } from "./memory/neo4j.ts";
 import { authFromEnv, createAuthRoutes, isAuthPath, signedIn } from "./auth/routes.ts";
+import { listenClock, siteLinks, trialFor, trialFromEnv } from "./trial.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
@@ -61,7 +62,10 @@ const replay = createReplay(rooms);
 // OVERHEAR_MODEL=api calls the Anthropic API directly (hosting, #118); the claude CLI is the default.
 // Per-room usage counters and caps (#120, docs/usage.md): every call is counted (and refused once capped) before it queues.
 const runModel = pickRunModel();
-const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic") });
+// #236: trial rooms get the free-trial caps only with OVERHEAR_TRIAL_LIMITS=on (docs/usage.md "Free trial").
+const trialLimits = trialFromEnv();
+const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic"),
+  trial: (id) => trialFor(trialLimits, rooms.get(id)) });
 // A public server's whole-day guard on its own key (docs/hosting.md): checked before a room is charged, counted at dispatch.
 const daily = createDailyCap();
 const dailyCheck = (roomId?: string) => roomId && vault.token(roomId, "anthropic") ? undefined : daily.check();
@@ -130,6 +134,7 @@ export const deps: RouteDeps = {
   steer,
   usage,
   createToken: process.env.OVERHEAR_CREATE_TOKEN || undefined,
+  links: siteLinks(),
   waitlist: createWaitlist({ file: "data/waitlist.json", adminToken: process.env.OVERHEAR_ADMIN_TOKEN || undefined, trustProxy: process.env.OVERHEAR_TRUST_PROXY === "1" }),
   speak: createTts(),
   previews,
@@ -198,6 +203,7 @@ export const server = createServer((req, res) => {
 if (import.meta.main) {
   server.on("error", (e) => { console.error("server failed to start:", e); process.exit(1); });
   startRetention(rooms, { also: () => sweepOrphanData(store, rooms) }); // hourly: deletes rooms quiet for longer than their retentionDays (docs/privacy.md)
+  setInterval(listenClock(rooms, usage), 15_000).unref(); // #236: listening seconds per room (docs/usage.md)
   server.listen(port, () => {
     // Once serving, a demo must not die on one bad request or agent turn: log it and keep going.
     process.on("uncaughtException", (e) => errors.capture("server", e));

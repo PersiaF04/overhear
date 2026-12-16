@@ -19,7 +19,7 @@ test("usage: counts runs and chars per room, then refuses once out of runs", asy
   const { rooms, id, run, calls } = setup();
   await run({ system: "ab", prompt: "cde", timeoutMs: 1, roomId: id });
   const line = { agent: "other", engine: "ai", runs: 1, skipped: 0, inputChars: 5, outputChars: 4, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
-  assert.deepEqual(rooms.get(id)!.usage, { runs: 1, builds: 0, changes: 0, inputChars: 5, outputChars: 4, limits: { runs: 3, builds: 2 }, byAgent: [line] });
+  assert.deepEqual(rooms.get(id)!.usage, { runs: 1, builds: 0, changes: 0, inputChars: 5, outputChars: 4, listenedSeconds: 0, limits: { runs: 3, builds: 2 }, byAgent: [line] });
   await run({ system: "", prompt: "x", timeoutMs: 1, roomId: id }); await run({ system: "", prompt: "y", timeoutMs: 1, roomId: id });
   assert.equal(rooms.get(id)!.usage!.capped, "runs");
   await assert.rejects(run({ system: "", prompt: "z", timeoutMs: 1, roomId: id }), { status: 429 });

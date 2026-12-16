@@ -16,7 +16,7 @@ export interface VoiceDeps {
   };
   steer: { change(roomId: string, participantId: string, text: string): unknown };
   /** Starts the same build as "Build it"; throws a plain-words error when the room can't build. */
-  build: (roomId: string) => Promise<void>;
+  build: (roomId: string, card: Proposal) => Promise<void>;
   /** Why this room can't build now (capped), in plain words; undefined when it can. */
   refusal: (roomId: string) => string | undefined;
   now?: () => number;
@@ -56,7 +56,7 @@ export function createEngineer({ rooms, steer, build, refusal, now = Date.now }:
       if (p.kind !== "build" || !room) return;
       if (running(room)) return status(roomId, "idle", "Can't build: a build is already running");
       try {
-        build(roomId).catch((e) => console.error("build failed:", e));
+        build(roomId, p).catch((e) => console.error("build failed:", e));
         status(roomId, "idle", "Building the app");
       } catch (e) { status(roomId, "idle", `Can't build: ${(e as Error).message}`); }
     },

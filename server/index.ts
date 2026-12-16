@@ -114,7 +114,8 @@ const build: typeof buildApp = (roomId, opts) => { const over = dailyCheck(roomI
 // #212: "Engineer, make it dark" from someone in the room changes the app once a build exists; "Helper, …" and the rest go to the agents.
 // #213: "Engineer, build it" proposes a build card; approving it runs the same build as the button.
 const refusal = (roomId: string) => { try { usage.check(roomId, "builds"); return dailyCheck(roomId)?.message; } catch (e) { return (e as Error).message; } };
-const engineer = createEngineer({ rooms, steer, build: (roomId) => build(roomId), refusal });
+// #215: the replay's build card carries a recorded app, so the demo builds offline.
+const engineer = createEngineer({ rooms, steer, build: (roomId, card) => build(roomId, { recorded: replay.recordedPage(card.id) }), refusal });
 const steerByVoice = (inner: Coordinator): Coordinator => engineer.route(inner);
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {

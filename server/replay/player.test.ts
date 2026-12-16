@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isDirective, type AgentStatus, type Note, type Proposal } from "../../src/shared/contract.ts";
+import { addressedTo, isDirective, type AgentStatus, type Note, type Proposal } from "../../src/shared/contract.ts";
 import type { NewProposal, RoomOps } from "../ports.ts";
 import { DEMO } from "./demo.ts";
 import { createReplay, type SetTimer } from "./player.ts";
@@ -46,14 +46,14 @@ test("plays the whole demo in order with well-formed outputs", () => {
 
   const said = calls.filter((c) => c.op === "utterance").map((c) => c.text);
   assert.deepEqual(said, DEMO.lines.map((l) => l.text));
-  assert.ok(said.length >= 20 && said.length <= 24);
+  assert.ok(said.length >= 20 && said.length <= 25);
   assert.equal(calls.filter((c) => c.op === "notes").length, 4); // three Scribe batches plus the disagreement flag
   const proposals = calls.filter((c) => c.op === "proposal").map((c) => c.proposal!);
   assert.deepEqual(proposals.map((p) => [p.agentId, p.kind]), [
-    ["sketcher", "mockup"], ["architect", "architecture"], ["sketcher", "mockup"],
+    ["sketcher", "mockup"], ["architect", "architecture"], ["sketcher", "mockup"], ["engineer", "build"],
   ]);
   // Each drawing is moved to its own space.
-  assert.deepEqual(proposals.map((p) => Math.min(...p.elements.map((e) => e.x))), [0, 1000, 2000]);
+  assert.deepEqual(proposals.filter((p) => p.elements.length).map((p) => Math.min(...p.elements.map((e) => e.x))), [0, 1000, 2000]);
   // Revised mockup comes after the second directive.
   const idx = (pred: (c: Call) => boolean) => calls.findIndex(pred);
   const secondDirective = idx((c) => c.op === "utterance" && c.text!.includes("agents panel on the right"));
@@ -96,4 +96,21 @@ test("speed shortens delays, stop cancels, unknown script throws", () => {
   assert.ok(fired.at(-1)!.ms < 40_000);
   assert.equal(calls.length, 0);
   assert.equal(replay.isReplaying("r"), false);
+});
+
+test("#215: an Engineer line ends the demo with a build card whose recorded app builds offline", () => {
+  const { rooms, calls } = fakeRooms();
+  const timers = fakeTimers();
+  rooms.addProposal = (_r, proposal) => { calls.push({ op: "proposal", proposal }); return { ...proposal, id: `p${calls.length}` } as unknown as Proposal; };
+  const replay = createReplay(rooms, { setTimer: timers.setTimer });
+  replay("room1", "demo");
+  timers.runAll();
+  const line = calls.findIndex((c) => c.op === "utterance" && /^Engineer, build it/.test(c.text!));
+  const card = calls.findIndex((c) => c.proposal?.kind === "build");
+  assert.ok(line >= 0 && card > line, "the card follows the Engineer line");
+  assert.equal(addressedTo(calls[line].text!)?.role, "engineer");
+  assert.equal(calls.slice(card).some((c) => c.agent?.id === "engineer" && c.agent.state === "drawing"), false, "a build card is not drawn");
+  const page = replay.recordedPage(`p${card + 1}`);
+  assert.match(page ?? "", /^<!doctype html>[\s\S]*<\/html>$/);
+  assert.equal(replay.recordedPage("nope"), undefined);
 });

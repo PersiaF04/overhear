@@ -82,7 +82,7 @@ export interface ModeResult {
 
 const SOURCE = {
   live: "**Real:** the demo's lines were said into a fresh room through `POST /utterances`, so every run is a model call the agents made. " +
-    "Tokens and models come from the Anthropic API; a line with no model ran on the claude CLI, which reports none, so it has characters and no $.",
+    "Tokens and models come from the Anthropic API; a line with no model ran on the claude CLI (or the test-only fake model), which reports none, so it has characters and no $.",
   replay: "**Recorded:** the replay plays the agents' recorded outputs and pauses the live agents, so no model ran. " +
     "Its runs and $ are 0 by design and say nothing about cost; only the outputs can be compared.",
 };

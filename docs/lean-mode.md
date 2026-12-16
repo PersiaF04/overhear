@@ -9,7 +9,7 @@ Running the same conversation through both modes lets us compare cost and qualit
 
 ## Status
 
-The switch (#224), the gate (#227), the lean Architect (#228), the lean Sketcher (#229), template screens (#230) cheaper models with prompt caching and the template recap (#231) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #232-#233: local speech. #226 measures the two modes side by side.
+The switch (#224), the gate (#227), the lean Architect (#228), the lean Sketcher (#229), template screens (#230) cheaper models with prompt caching and the template recap (#231) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #232-#233: local speech. #226 measures the two modes side by side (below).
 
 ## Choosing the mode
 
@@ -90,6 +90,32 @@ A lean room runs each call on the smallest model that does the job well (#231). 
 **Recap:** the recap's summary is a template, "Decided: … Next: … Still open: …", made from the first three decisions, todos and open questions, with no model call (`templateSummary` in `server/recap/recap.ts`, docs/recap.md).
 
 The CLI path (`claude -p`) runs lean agent turns with `--model haiku` and everything else with `--model sonnet`, as before. It doesn't report usage.
+
+## Measuring both modes
+
+`scripts/compare-engines.ts` runs the demo conversation once per mode, each in a fresh room, and writes
+[lean-mode-report.md](lean-mode-report.md) with SVGs in `docs/lean-mode-report/` (#226):
+
+```sh
+OVERHEAR_MODEL=api ANTHROPIC_API_KEY=... npm run server        # real numbers need the API path
+node scripts/compare-engines.ts http://localhost:8787          # live, about 3 minutes per mode
+node scripts/compare-engines.ts http://localhost:8787 --source replay   # offline check, no model calls
+```
+
+- **Live (the default)** is the real comparison. The demo's people join, and they say its lines through
+  `POST /utterances` on the demo's timing (`--speed 2` halves the waits, but it batches more lines per run). So the
+  coordinator, the gate, the templates and the models all run as they would in a meeting. The host approves each
+  drawing card as it arrives, so later turns revise it, and asks for the recap once at the end.
+- **Replay** plays the recorded agent outputs and pauses the live agents, so nothing is measured. It shows that the
+  script and the report work with no key.
+- **Report:** what's real and what's recorded; runs, skips, tokens and an estimated $ per mode and per agent, from
+  `usage.byAgent` (docs/usage.md); then each mode's notes and final drawings side by side. Prices are in one table,
+  `PRICES` in `server/compare/report.ts`, with their source and date. A line from the claude CLI has no tokens, so
+  its $ is "n/a", never a guess.
+- **Drawings** are plain SVGs of the skeleton elements (`skeletonSvg`), drawn with no browser. They're for comparing
+  layouts, not Excalidraw's look.
+- **Not covered:** builds, which run the same Opus first build in both modes, and edits. Speech (#232, #233) isn't
+  covered either.
 
 ## For code
 

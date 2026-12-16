@@ -4,10 +4,25 @@ A VAD cuts the mic into utterances at pauses (as ElevenLabs' commit_strategy=vad
 each one. Each utterance becomes ElevenLabs-shaped words, so shared_mic.stable_lines groups the lines and matches the
 voice exactly as it does for --batch: one speaker embedding per utterance (speakers.py).
 
+Licence (#223): faster-whisper hard-requires PyAV, whose wheels bundle FFmpeg with libx264/libx265 (GPL). It is
+installed with --no-deps (voice/requirements-local.txt), and a stub `av` module stands in: audio is passed as numpy,
+which never touches PyAV. The VAD is the silero v6 ONNX model faster-whisper ships (MIT), run by onnxruntime.
+
 Seams: a vad has probs(pcm) -> one speech probability per FRAME samples; a transcriber has text(pcm) -> str.
 Both take mono 16 kHz int16 PCM bytes, so tests fake them and need neither numpy nor a model.
 """
+import os
+import sys
+import types
+
 FRAME = 512  # samples per VAD window: 32 ms at 16 kHz, what silero expects
+CACHE = os.path.join(os.path.expanduser("~"), ".cache", "overhear", "whisper")
+INSTALL = "pip install -r voice/requirements-local.txt (see its header: faster-whisper goes in with --no-deps)"
+# One utterance (~2 s) embeds less steadily than a --batch speaker's 12 s chunk: on voice/testdata the same voice
+# scored ~0.7 and the other ~0.2, so the speaker bank's default (0.75) would split one person into several.
+THRESHOLD = 0.6
+# Primes Whisper with the agents' names, as a sentence: "Helper, draw ..." rather than "Help her draw ..."
+NAMES = "Helper, add that. Scribe, Sketcher, Architect and Engineer listen in."
 
 
 class Utterances:
@@ -55,3 +70,52 @@ def words(text, pcm, rate=16000):
         out[0].update(start=0.0, end=len(pcm) / 2 / rate)
     return out
 
+
+def _audio(pcm):
+    import numpy as np
+    return np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def _whisper():
+    sys.modules.setdefault("av", types.ModuleType("av"))  # never decodes files: see the licence note above
+    import faster_whisper
+    return faster_whisper
+
+
+class SileroVad:
+    def __init__(self):
+        _whisper()
+        from faster_whisper.vad import get_vad_model
+        self.model = get_vad_model()
+
+    def probs(self, pcm):
+        return self.model(_audio(pcm)).tolist()
+
+
+def default_model():
+    """(model, device, compute type): distil-large-v3 on a CUDA GPU, else small.en int8 on the CPU."""
+    import ctranslate2
+    if ctranslate2.get_cuda_device_count() > 0:
+        return "distil-large-v3", "cuda", "float16"
+    return "small.en", "cpu", "int8"
+
+
+class Whisper:
+    def __init__(self, name=None):
+        fw = _whisper()
+        model, device, compute = default_model()
+        print(f"Local speech-to-text: {name or model} on {device} (first run downloads it to {CACHE})")
+        self.model = fw.WhisperModel(name or model, device=device, compute_type=compute, download_root=CACHE)
+
+    def text(self, pcm):
+        segments, _ = self.model.transcribe(_audio(pcm), language="en", beam_size=1, initial_prompt=NAMES,
+                                            condition_on_previous_text=False)
+        return " ".join(s.text.strip() for s in segments).strip()
+
+
+def load(name=None):
+    """(vad, transcriber) with the real models; SystemExit with the install line when the packages are missing."""
+    try:
+        return SileroVad(), Whisper(name)
+    except ImportError as e:
+        raise SystemExit(f"--stt local needs its packages ({e}): {INSTALL}") from e

@@ -19,7 +19,7 @@ import urllib.request
 import uuid
 
 from echo import is_echo, spoken_texts
-from local_stt import THRESHOLD, Utterances, words
+from local_stt import THRESHOLD, Utterances, load, words
 from speakers import load_bank
 from stream_stt import Segments, audio_message, realtime_url
 
@@ -247,7 +247,6 @@ def engine(choice=None):
 
 def run_local(args):
     import sounddevice as sd
-    from local_stt import load
     vad, stt = load(args.stt_model)
     room, matching = Room(args.server, args.room), Matching(lambda: load_bank(THRESHOLD))
     print(f"Listening on the default mic for room {args.room} (local speech-to-text). Ctrl+C to stop.")

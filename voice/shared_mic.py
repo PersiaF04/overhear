@@ -7,6 +7,8 @@ each segment's voices to the session's known voices (#104) when its model is ins
 matching on (#163); otherwise speakers are only separated, as ElevenLabs numbers them, and no voice embeddings are kept.
 --stt local (or OVERHEAR_STT=local): no ElevenLabs. local_stt.py cuts the mic at pauses and transcribes on this laptop;
 each utterance is one voice, matched like a --batch speaker (without voice matching, all lines go to "Shared mic").
+--call (#216): also records this computer's sound output, so a Zoom, Discord or Meet call's remote voices are heard too
+(call_audio.py). Tell the callers first: docs/privacy.md.
 """
 import argparse
 import json
@@ -18,6 +20,7 @@ import urllib.error
 import urllib.request
 import uuid
 
+from call_audio import open_input
 from echo import is_echo, spoken_texts
 from local_stt import THRESHOLD, Utterances, load, words
 from speakers import load_bank
@@ -245,18 +248,21 @@ def engine(choice=None):
     return name
 
 
+def heard(call):
+    return "the default mic" + ("" if call is None else " and the sound output")
+
+
 def run_local(args):
-    import sounddevice as sd
     vad, stt = load(args.stt_model)
     room, matching = Room(args.server, args.room), Matching(lambda: load_bank(THRESHOLD))
-    print(f"Listening on the default mic for room {args.room} (local speech-to-text). Ctrl+C to stop.")
-    with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
-        listen_local(lambda: mic.read(4096)[0].tobytes(), room, matching, vad, stt)
+    print(f"Listening on {heard(args.call)} for room {args.room} (local speech-to-text). Ctrl+C to stop.")
+    with open_input(args.call) as read:
+        listen_local(lambda: read(4096), room, matching, vad, stt)
     matching.drop()  # #163: no voice embeddings outlive the session
     print("Stopped.")
 
 
-def main():
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--room", required=True)
     ap.add_argument("--server", default="http://localhost:8787")
@@ -266,7 +272,13 @@ def main():
                     "local runs on this laptop (install: see voice/requirements-local.txt)")
     ap.add_argument("--stt-model", help="with --stt local: a faster-whisper model "
                     "(default small.en on a CPU, distil-large-v3 on a CUDA GPU)")
-    args = ap.parse_args()
+    ap.add_argument("--call", "--loopback", nargs="?", const="", metavar="DEVICE", help="also record this computer's "
+                    "sound output (a Zoom, Discord or Meet call), or the named device; install voice/requirements-call.txt")
+    return ap.parse_args(argv)
+
+
+def main():
+    args = parse_args()
     from dotenv import load_dotenv
     load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
     if engine(args.stt) == "local":
@@ -275,7 +287,6 @@ def main():
     if not key:
         raise SystemExit("Set ELEVENLABS_API_KEY in voice/.env")
     import numpy as np
-    import sounddevice as sd
 
     room = Room(args.server, args.room)
     if not args.batch:
@@ -284,10 +295,10 @@ def main():
         except ImportError:
             print("Realtime needs the websockets package (pip install -r voice/requirements.txt); using ~12 s chunks.")
         else:
-            print(f"Listening on the default mic for room {args.room} (realtime). Ctrl+C to stop.")
+            print(f"Listening on {heard(args.call)} for room {args.room} (realtime). Ctrl+C to stop.")
             try:
-                with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
-                    stopped = stream(connect, key, room, lambda: mic.read(RATE // 4)[0].tobytes())
+                with open_input(args.call) as read:
+                    stopped = stream(connect, key, room, lambda: read(RATE // 4))
             except Exception as e:  # noqa: BLE001 - e.g. a refused key or no network: the batch path still works
                 print(f"could not open realtime speech-to-text: {e}")
                 stopped = False
@@ -313,11 +324,11 @@ def main():
     t = threading.Thread(target=worker, daemon=True)
     t.start()
     buf = []
-    print(f"Listening on the default mic for room {args.room}. Ctrl+C to stop.")
+    print(f"Listening on {heard(args.call)} for room {args.room}. Ctrl+C to stop.")
     try:
-        with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
+        with open_input(args.call) as read:
             while True:
-                buf.append(mic.read(RATE // 2)[0])
+                buf.append(np.frombuffer(read(RATE // 2), dtype=np.int16))
                 if sum(len(b) for b in buf) >= frames:
                     if chunks.qsize() < 3:  # bounded: if ElevenLabs falls behind, drop rather than lag forever
                         chunks.put(np.concatenate(buf))

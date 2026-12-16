@@ -53,6 +53,33 @@ and each drop is printed.
 speaker, where ElevenLabs would split them. Without voice matching, all lines are "Shared mic". Rare names can
 come out wrong. Whisper is primed with the agents' names, so "Helper, ..." is still heard as a directive.
 
+## Calls (`--call`)
+
+On a Zoom, Discord or Meet call, one laptop runs the shared mic with `--call` (alias `--loopback`), with any engine
+(#216). `voice/call_audio.py` records the laptop's sound output alongside the mic and mixes both into the one 16 kHz
+mono stream, so remote callers are separated into speakers exactly like people in the room. The call app needs no
+change. Install `pip install -r voice/requirements-call.txt`: the `soundcard` package (BSD-3-Clause, with cffi MIT-0).
+
+- **Windows**: WASAPI loopback of the default output. `--call "Headphones"` records another output, by part of its name.
+- **Linux**: the PulseAudio or PipeWire (pipewire-pulse) monitor of the default output.
+- **macOS** has no loopback. Install a virtual audio device, send the call to it, and name it: `--call BlackHole`.
+  [BlackHole](https://github.com/ExistentialAudio/BlackHole) is free but GPL-3.0: it is a separate app you install, never
+  bundled or required by Overhear. Rogue Amoeba's Loopback (paid, proprietary) works the same way. In Audio MIDI Setup,
+  make a Multi-Output Device of your speakers and BlackHole, and pick it as the call app's speaker so you still hear it.
+
+How it works: the mic is the clock. A thread reads the output 0.1 s at a time; each mic read takes the call audio that
+arrived meanwhile (padded with silence, never more than 0.5 s behind) and adds the two, clipping rather than wrapping
+when both are loud.
+
+- **Wear headphones** on that laptop. Through its speakers, the mic hears remote callers a second time, a little late.
+- **Echo guard** still applies: Overhear's spoken replies come through the sound output at full volume, and are dropped
+  like any line that repeats what the room just said.
+- Everything the laptop plays is heard: mute notifications and music.
+- **Privacy**: this transcribes every caller, so tell them first ([privacy](privacy.md)).
+
+Manual test: start a call with a second device, run `shared_mic.py --room ABCDE --call`, and speak from each end. The
+remote voice should show up as its own speaker. Without `--call`, it only gets in by leaking from the speakers.
+
 ## "That's me": claiming a voice
 
 Someone who joined from their own browser taps a speaker chip and says "That's me":

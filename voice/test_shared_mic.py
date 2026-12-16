@@ -11,7 +11,7 @@ from unittest import mock
 
 import shared_mic
 from call_audio import Backlog, capture, loopback, mix, open_input, to_pcm16
-from shared_mic import Matching, Room, engine, group_lines, listen_local, stream
+from shared_mic import Matching, Room, engine, group_lines, heard, listen_local, parse_args, stream
 from test_local_stt import FakeVad, frames
 
 
@@ -342,6 +342,11 @@ class CallAudioTest(unittest.TestCase):  # #216
             loopback("nothing", sc)
         with self.assertRaises(SystemExit):  # no loopback on a Mac: it must be named, never guessed
             loopback("", sc, platform="darwin")
+
+    def test_call_flag_is_off_by_default_and_may_name_a_device(self):
+        calls = [parse_args(["--room", "A"] + extra).call for extra in ([], ["--call"], ["--loopback", "BlackHole"])]
+        self.assertEqual(calls, [None, "", "BlackHole"])
+        self.assertEqual((heard(None), heard("")), ("the default mic", "the default mic and the sound output"))
 
     def test_a_failed_capture_ends_quietly(self):
         recorder = mock.Mock(record=mock.Mock(side_effect=RuntimeError("unplugged")))

@@ -17,6 +17,42 @@ these participants are voices, not people with their own browser (`Participant.k
   (voices heard after that join as new speakers, so claims and mutes have to be set again).
 - **Echo guard** (`voice/echo.py`): lines that repeat what Overhear just said out loud are dropped.
 
+## Local speech-to-text (`--stt local`)
+
+`--stt local`, or `OVERHEAR_STT=local` in `voice/.env`, sends no audio to ElevenLabs (#232). Each laptop picks its own,
+because the model runs on that laptop. `voice/local_stt.py` does the work:
+
+- silero VAD (the v6 ONNX model bundled with faster-whisper) cuts the mic at each pause of about 0.6 s, or every 25 s.
+- faster-whisper transcribes each cut. Defaults: `small.en` int8 on a CPU, `distil-large-v3` float16 on a CUDA GPU.
+  Change it with `--stt-model`. Models download once to `~/.cache/overhear/whisper`, then it works offline.
+- Each cut is one voice. While voice matching is on, `speakers.py` embeds the cut once and matches it to the
+  session's voices, as `--batch` does. The threshold defaults to 0.6 here, because a 2 s cut embeds less steadily
+  than a 12 s chunk; `OVERHEAR_SPEAKER_THRESHOLD` overrides it. With matching off, every line goes to "Shared mic".
+- Lines, joins and the echo guard are the same as `--batch`, so nothing changes on the server.
+
+Install: `pip install --no-deps faster-whisper==1.2.1`, then `pip install -r voice/requirements-local.txt`. Add
+`voice/requirements-speakers.txt` too for stable speakers. `--no-deps` matters: faster-whisper requires PyAV, and
+PyAV's wheels bundle FFmpeg built with libx264/libx265 (GPL). Mic audio never needs it, so a stub stands in.
+
+**Latency**, measured from the end of speech to the line being posted. The 9 s two-voice test clip
+(`voice/testdata/two_speakers.wav`) was played in real time on an Intel i5-8365U laptop CPU (4 cores), with voice
+matching on:
+
+| Engine | Each line | Keeps up with back-and-forth? |
+|---|---|---|
+| ElevenLabs realtime (default) | about 2 s (above) | yes |
+| local `small.en` (default on a CPU) | 6.4 s for the first line; then about 5 s of work per line | no: 4 quick turns were 15 s behind by the last |
+| local `--stt-model base.en` | 2.3 to 2.8 s | yes |
+
+Whisper always reads a 30 s window, so each line costs about the same however short it is: about 4.5 s with
+`small.en` on this CPU and about 1.5 s with `base.en`. A newer laptop or a GPU closes the gap. On a slow CPU, use
+`base.en`, which is somewhat less accurate on real speech. If the model falls 5 lines behind, new lines are dropped,
+and each drop is printed.
+
+**Known gaps.** Local transcription has no diarisation. Two people talking over each other in one cut become one
+speaker, where ElevenLabs would split them. Without voice matching, all lines are "Shared mic". Rare names can
+come out wrong. Whisper is primed with the agents' names, so "Helper, ..." is still heard as a directive.
+
 ## "That's me": claiming a voice
 
 Someone who joined from their own browser taps a speaker chip and says "That's me":

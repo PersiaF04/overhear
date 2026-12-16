@@ -32,7 +32,7 @@ externalSystems:
 containers:
   - id: sharedmic
     name: Shared mic diarisation
-    technology: Python, ElevenLabs STT
+    technology: Python, ElevenLabs STT or local faster-whisper + silero VAD (--stt local)
     description: One mic on the table; each voice is attributed to a person
   - id: voiceagent
     name: Voice agent front end
@@ -78,7 +78,7 @@ relations:
   - { from: teammate, to: ui, description: Talks and approves, technology: browser }
   - { from: ui, to: webspeech, description: Transcribes own mic, technology: Web Speech API }
   - { from: ui, to: server, description: Sends lines and votes; receives room state, technology: HTTPS JSON + SSE }
-  - { from: sharedmic, to: elevenlabs, description: Diarises the room's voices, technology: ElevenLabs STT }
+  - { from: sharedmic, to: elevenlabs, description: Diarises the room's voices (not with --stt local), technology: ElevenLabs STT }
   - { from: sharedmic, to: server, description: Speaker lines, one per voice }
   - { from: voiceagent, to: server, description: Joins the room and talks like a person }
   - { from: server, to: elevenlabs, description: Speaks replies aloud, technology: ElevenLabs TTS }

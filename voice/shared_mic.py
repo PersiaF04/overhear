@@ -5,6 +5,8 @@ Streams the mic to ElevenLabs realtime speech-to-text (stream_stt.py): each line
 --batch: the old path, ~12 s chunks to POST /v1/speech-to-text with diarize=true. Either way speakers.py matches
 each segment's voices to the session's known voices (#104) when its model is installed and the host has turned voice
 matching on (#163); otherwise speakers are only separated, as ElevenLabs numbers them, and no voice embeddings are kept.
+--stt local (or OVERHEAR_STT=local): no ElevenLabs. local_stt.py cuts the mic at pauses and transcribes on this laptop;
+each utterance is one voice, matched like a --batch speaker (without voice matching, all lines go to "Shared mic").
 """
 import argparse
 import json
@@ -17,11 +19,13 @@ import urllib.request
 import uuid
 
 from echo import is_echo, spoken_texts
+from local_stt import THRESHOLD, Utterances, words
 from speakers import load_bank
 from stream_stt import Segments, audio_message, realtime_url
 
 STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
 RATE = 16000
+ENGINES = ("elevenlabs", "local")
 
 
 def group_lines(words):
@@ -203,15 +207,71 @@ def stream(connect, key, room, read, wait=3.0):
     return False
 
 
+def listen_local(read, room, matching, vad, stt):
+    """--stt local (#232): utterances are transcribed off the capture thread, so the mic is never left unread, and
+    posted like a --batch chunk. Ctrl+C posts the utterance in progress, then returns."""
+    cut, said = Utterances(vad, RATE), queue.Queue()
+
+    def worker():
+        while (pcm := said.get()) is not None:
+            try:
+                bank = matching.bank_for(room.matching())
+                room.post_lines(stable_lines(words(stt.text(pcm), pcm, RATE), pcm, bank))
+            except Exception as e:  # noqa: BLE001 - one bad utterance must not stop the mic
+                print(f"transcription failed: {e}")
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    try:
+        while True:
+            for pcm in cut.add(read()):
+                if said.qsize() < 5:  # bounded, as --batch: if the model falls behind, drop rather than lag forever
+                    said.put(pcm)
+                else:
+                    print("transcription is behind: dropped a line")
+    except KeyboardInterrupt:
+        print("Stopping: transcribing the last line...")
+    for pcm in cut.flush():
+        said.put(pcm)
+    said.put(None)
+    t.join()
+
+
+def engine(choice=None):
+    """--stt, else OVERHEAR_STT, else elevenlabs (today's path)."""
+    name = choice or os.environ.get("OVERHEAR_STT") or "elevenlabs"
+    if name not in ENGINES:
+        raise SystemExit(f"OVERHEAR_STT must be one of {', '.join(ENGINES)}, not {name!r}")
+    return name
+
+
+def run_local(args):
+    import sounddevice as sd
+    from local_stt import load
+    vad, stt = load(args.stt_model)
+    room, matching = Room(args.server, args.room), Matching(lambda: load_bank(THRESHOLD))
+    print(f"Listening on the default mic for room {args.room} (local speech-to-text). Ctrl+C to stop.")
+    with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
+        listen_local(lambda: mic.read(4096)[0].tobytes(), room, matching, vad, stt)
+    matching.drop()  # #163: no voice embeddings outlive the session
+    print("Stopped.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--room", required=True)
     ap.add_argument("--server", default="http://localhost:8787")
     ap.add_argument("--batch", action="store_true", help="the old ~12 s chunks instead of realtime streaming")
     ap.add_argument("--chunk", type=float, default=12.0, help="with --batch: seconds of audio per request")
+    ap.add_argument("--stt", choices=ENGINES, help="speech-to-text (default OVERHEAR_STT, else elevenlabs); "
+                    "local runs on this laptop (install: see voice/requirements-local.txt)")
+    ap.add_argument("--stt-model", help="with --stt local: a faster-whisper model "
+                    "(default small.en on a CPU, distil-large-v3 on a CUDA GPU)")
     args = ap.parse_args()
     from dotenv import load_dotenv
     load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+    if engine(args.stt) == "local":
+        return run_local(args)
     key = os.environ.get("ELEVENLABS_API_KEY")
     if not key:
         raise SystemExit("Set ELEVENLABS_API_KEY in voice/.env")

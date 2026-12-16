@@ -131,7 +131,7 @@ jobs:
         run: docker build -t overhear:ci .
       - run: sh ci/trivy-install.sh /tmp/trivy
       - name: Trivy (HIGH and CRITICAL with a fix available)
-        run: /tmp/trivy/trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress overhear:ci
+        run: /tmp/trivy/trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress --table-mode detailed overhear:ci
       - name: Start with OVERHEAR_MODEL=api and no key; GET /api/health
         run: |
           docker run -d --name overhear -p 8787:8787 -e OVERHEAR_MODEL=api overhear:ci

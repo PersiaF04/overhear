@@ -11,7 +11,7 @@ import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
 import { createTts } from "./tts.ts";
 import { createSteer } from "./build/steer.ts";
-import { routeByName } from "./build/voice.ts";
+import { createEngineer } from "./build/voice.ts";
 import type { Coordinator, RunModel } from "./ports.ts";
 import { createFileStore } from "./backends/store.ts";
 import { createDataRoutes } from "./backends/routes.ts";
@@ -46,7 +46,8 @@ const team = process.env.OVERHEAR_TEAM;
 const memory = team ? createMemorySync({ store: graphFromEnv(process.env), team }) : undefined;
 export const rooms = createRooms({ ...persist && { store: createJsonRoomStore("data/rooms") }, onChange: memory?.onChange,
   // #119: a deleted room (by its host, or by the retention sweep) takes its built app, saved data and team memory with it.
-  beforeRemove: (roomId) => { forget(roomId); void memory?.forget(roomId); } });
+  beforeRemove: (roomId) => { forget(roomId); void memory?.forget(roomId); },
+  onApproved: (roomId, p) => engineer.onApproved(roomId, p) }); // #213: an approved build card starts the build
 for (const id of rooms.ids()) memory?.onChange(rooms.get(id)!);
 void memory?.prune(rooms.ids());
 const saved = persist ? loadAppFiles("data/apps") : undefined;
@@ -111,7 +112,10 @@ const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build:
 /** "Build it" from the route: refused in plain words once the room is capped, else counted (#120). */
 const build: typeof buildApp = (roomId, opts) => { const over = dailyCheck(roomId); if (over) throw over; usage.startBuild(roomId); return buildApp(roomId, opts); };
 // #212: "Engineer, make it dark" from someone in the room changes the app once a build exists; "Helper, …" and the rest go to the agents.
-const steerByVoice = (inner: Coordinator): Coordinator => routeByName(inner, { rooms, steer });
+// #213: "Engineer, build it" proposes a build card; approving it runs the same build as the button.
+const refusal = (roomId: string) => { try { usage.check(roomId, "builds"); return dailyCheck(roomId)?.message; } catch (e) { return (e as Error).message; } };
+const engineer = createEngineer({ rooms, steer, build: (roomId) => build(roomId), refusal });
+const steerByVoice = (inner: Coordinator): Coordinator => engineer.route(inner);
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
   rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run), { memory: memory?.context })), replay.isReplaying)));

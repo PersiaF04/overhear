@@ -45,6 +45,7 @@ export function createUsage({ get, setUsage, ownKey, env = process.env }: UsageD
 
   return {
     view,
+    check,
     /** Re-publishes the room's usage, e.g. after its Anthropic key was connected or removed. */
     refresh(roomId: string): void { if (get(roomId)) setUsage(roomId, view(roomId)); },
     capped,

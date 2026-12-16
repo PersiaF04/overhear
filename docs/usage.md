@@ -44,6 +44,29 @@ Every room counts its listening time in `usage.listenedSeconds`. This is the tim
 not wall-clock time, so a room nobody is talking in doesn't burn it. The tag and the counters (`runs`, `builds`,
 `changes`, characters, listening seconds) are there to measure what a trial room costs before the limits are chosen.
 
+### Trial limits (off by default)
+
+| Env | Default | Meaning |
+|---|---|---|
+| `OVERHEAR_TRIAL_LIMITS` | `off` | `on` applies the caps below to trial rooms; anything else only tags and counts |
+| `OVERHEAR_TRIAL_LISTEN_MINUTES` | 30 | minutes of listening time per trial room |
+| `OVERHEAR_TRIAL_BUILDS` | 1 | builds per trial room |
+| `OVERHEAR_TRIAL_CHANGES` | 3 | "Change something…" requests per trial room |
+
+The numbers must be whole and at least 1; anything else falls back to the default. While the caps apply,
+`usage.trial` carries them. They apply to a trial room until someone signed in joins it, so "Sign up to keep going"
+works in the same room. The tag stays, for measuring. A room that isn't a trial is never limited by them.
+
+When a cap is used up, the room keeps everything it made: transcript, notes, drawings and the built app.
+- **Listening time:** everyone stops listening, and `usage.capped` is `"trial"`. Starting to listen and posting lines
+  are refused (429), and the agents stop quietly, as at any cap.
+- **Builds and changes:** a build or change past the cap is refused (429).
+
+Every refusal says `TRIAL_LIMIT_MESSAGE`: "Free trial limit reached. Sign up to keep going."
+
+Turn the limits on only on a server with sign-in configured (docs/accounts-signin.md). Without it, nobody can sign up
+to get past them. Trial rooms should run in lean mode (#224) once it lands. That isn't wired yet.
+
 ### Site links
 
 `GET /api/links` returns `SiteLinks`, the marketing site's pages for the app's footer and the trial line. No sign-in
@@ -61,4 +84,6 @@ Only `http(s)` URLs are used. A link that isn't configured is left out, and the 
 A small usage line for everyone (e.g. "12 of 300 runs · 2 of 20 builds · about 40k tokens"), and, for the host, a
 way to lower the caps. When `usage.capped` is set, show the plain-words reason near Build and the agents strip,
 with a link to Accounts.
-Footer or menu: Terms, Privacy and Refund from `GET /api/links`, for whichever are set.
+Footer or menu: Terms, Privacy and Refund from `GET /api/links`, for whichever are set. When `usage.capped` is
+`"trial"`, or a build or change returns 429 with `TRIAL_LIMIT_MESSAGE`, show that one line with a link to
+`links.pricing`, and never hide what the room made.

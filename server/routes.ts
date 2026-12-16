@@ -32,7 +32,9 @@ export interface RouteDeps {
     undo(roomId: string, participantId: string): void;
   };
   /** #120: per-room caps; absent = POST /limits answers 501. */
-  usage?: { setLimits(roomId: string, want: { runs?: number; builds?: number }): unknown };
+  usage?: { setLimits(roomId: string, want: { runs?: number; builds?: number }): unknown;
+    /** #236: the trial's 429 once its listening time is used up; refresh re-publishes the caps after a signed-in join. */
+    checkTrial?(roomId: string, what: "listenSeconds"): void; refresh?(roomId: string): void };
   /** #92: reads and maps an existing GitHub repo for the room (server/repo/reader.ts). */
   repo?: { add(roomId: string, url: string): Promise<void>; remove(roomId: string): void };
   heartbeatMs?: number;
@@ -96,11 +98,12 @@ export function createRoutes(deps: RouteDeps) {
       if (b.kind !== undefined && b.kind !== "person" && b.kind !== "shared-mic-speaker") throw new RoomError(400, "kind must be person or shared-mic-speaker");
       const u = deps.signedIn?.(req);
       const p = rooms.join(id, str(b, "name", 40), b.kind as Participant["kind"], u && { id: u.id, key: (pid) => u.key(id, pid) });
+      if (u) deps.usage?.refresh?.(id); // someone signed in lifts the trial caps (server/trial.ts trialFor)
       return { ...p, key: rooms.keyOf(p.id) };
     },
     listening: (id, b, res) => {
       if (typeof b.listening !== "boolean") throw new RoomError(400, "listening must be a boolean");
-      if (b.listening) mustConsent(rooms.get(id)!, str(b, "participantId"));
+      if (b.listening) { mustConsent(rooms.get(id)!, str(b, "participantId")); deps.usage?.checkTrial?.(id, "listenSeconds"); }
       if (b.deviceId !== undefined && typeof b.deviceId !== "string") throw new RoomError(400, "deviceId must be a string");
       rooms.setListening(id, str(b, "participantId"), b.listening, b.deviceId === undefined ? undefined : str(b, "deviceId", 64));
       send(res, 204);
@@ -110,6 +113,7 @@ export function createRoutes(deps: RouteDeps) {
       const p = rooms.get(id)?.participants.find((x) => x.id === pid);
       if (!p) throw new RoomError(400, "unknown participant");
       mustConsent(rooms.get(id)!, p.id);
+      deps.usage?.checkTrial?.(id, "listenSeconds");
       return rooms.addUtterance(id, p.name, str(b, "text"), p.id);
     },
     settings: (id, b, res) => {

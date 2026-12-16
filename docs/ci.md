@@ -1,0 +1,29 @@
+# CI (#234)
+
+Every PR and every push to `main` runs `.github/workflows/ci.yml`. All of it runs on a **private repo with GitHub Free**: no GitHub secret scanning, CodeQL or other paid add-on. Every tool is commercial-safe (no GPL/AGPL/LGPL engine, no non-commercial licence).
+
+## Checks
+
+| Job | What it checks | Why | When it fails |
+| --- | --- | --- | --- |
+| `changes` | Whether the PR touches anything outside `docs/` and `*.md` | Docs-only PRs skip the slow jobs (they show as skipped, which counts as passed) | Never on its own |
+| `ci` | `npm run build`, `npm test` | The code compiles and the unit tests pass | Read the failing test; run it locally with `node --test path/to/file.test.ts` |
+| `e2e` (slow) | Playwright smoke test on desktop and iPhone | The real server and UI work end to end | Download the `playwright-traces` artifact and open it with `npx playwright show-trace` |
+| `voice` | `python -m unittest discover voice` | The voice front end's tests pass | Run the same command locally |
+
+## Hardening
+
+- Each workflow starts with `permissions: contents: read`. A job that needs more widens it for itself.
+- Every action is pinned to a full commit SHA, with the version in a comment. Dependabot (`.github/dependabot.yml`) bumps both every week.
+- A new push to a PR cancels the run still going for the old one. `main` runs every push.
+- Dependabot opens weekly grouped PRs (minor and patch updates together) for npm, the voice pip requirements and the GitHub Actions. Majors come as separate PRs.
+
+## Not yet
+
+- **Lean mode in CI (item 8 of #234):** once #224 (`OVERHEAR_ENGINE`) merges, run `npm test` and the offline replay demo under both `OVERHEAR_ENGINE=ai` and `OVERHEAR_ENGINE=lean` (a job matrix).
+
+## Owner steps (repo settings, not done by CI)
+
+1. **Branch protection on `main`** (item 11). Turn on: every job above required, at least 1 approving review, no direct pushes, no force pushes, and branches up to date before merging. On a **private** repo this needs **GitHub Pro** (personal owner) or **Team** (organisation). On GitHub Free a private repo can't enforce it, so the rules are a team agreement only.
+   **Decision (owner):** _not yet made. Choose "upgrade to Pro/Team and enforce" or "stay on Free; rules are an unenforced agreement", and record it here with the date._
+2. **Actions minutes** (item 12). Private repos on GitHub Free get 2,000 Linux minutes a month, and each job is rounded up to the minute. The minutes per PR run are recorded below once every job has landed. Docs-only PRs skip the slow jobs.

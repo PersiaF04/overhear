@@ -1,15 +1,22 @@
 // Decides when each agent runs, keeps one call in flight per agent, and turns replies into room changes.
 import { randomUUID } from "node:crypto";
 import { addressedTo, type AgentState, type Utterance } from "../../src/shared/contract.ts";
+import { engineFor } from "../engine.ts";
 import type { Coordinator, RoomOps, RunModel } from "../ports.ts";
 import { AGENTS, type AgentDef, type AgentOutput, buildPrompt, parseOutput, routeDirective } from "./agents.ts";
+import { drawable } from "./gate.ts";
+import { LEAN, type LeanDef } from "./lean.ts";
 import { chooseOrigin, placeElements, topLeft } from "./layout.ts";
 
 export interface CoordinatorOptions { batchLines?: number; quietMs?: number; timeoutMs?: number; interruptMs?: number; drawMs?: number;
   /** #95: the Architect's "decided before" lines from team memory for this room. */
-  memory?: (roomId: string) => string[] }
+  memory?: (roomId: string) => string[];
+  /** #227: a lean room's batch run skipped by the gate (nothing drawable said), counted for the comparison (#226). */
+  onSkip?: (roomId: string, agentId: string) => void }
 
-interface Lane { gen: number; inFlight: boolean; rerun: boolean; directives: Utterance[] }
+/** heard: the last transcript line when the lane last ran; the lean gate checks only what came after. An id, not an
+ * index, because the transcript is trimmed at its limit (and cleared on delete); an id no longer there means all of it. */
+interface Lane { gen: number; inFlight: boolean; rerun: boolean; directives: Utterance[]; heard?: string }
 interface RoomRun { fresh: number; timer?: ReturnType<typeof setTimeout>; lanes: Map<string, Lane> }
 
 export function createCoordinator(rooms: RoomOps, run: RunModel, opts: CoordinatorOptions = {}): Coordinator {
@@ -30,28 +37,37 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
   }
 
   /** One call, plus one retry on an unusable reply unless a directive has made this run stale. */
-  async function ask(a: AgentDef, prompt: string, current: () => boolean, roomId?: string): Promise<AgentOutput | null> {
-    const first = parseOutput(a, await run({ system: a.system, prompt, timeoutMs, roomId, purpose: "agent" }));
+  async function ask(a: AgentDef, prompt: string, current: () => boolean, roomId?: string, lean?: LeanDef): Promise<AgentOutput | null> {
+    const system = lean?.system ?? a.system;
+    const parse = (raw: string) => (lean ? lean.parse(raw) : parseOutput(a, raw));
+    const first = parse(await run({ system, prompt, timeoutMs, roomId, purpose: "agent", agentId: a.id }));
     if (first || !current()) return first;
     const retry = `${prompt}\n\nYour last reply was not valid JSON of the required shape. Reply with the JSON object only.`;
-    return parseOutput(a, await run({ system: a.system, prompt: retry, timeoutMs, roomId, purpose: "agent" }));
+    return parse(await run({ system, prompt: retry, timeoutMs, roomId, purpose: "agent", agentId: a.id }));
   }
 
   // RunModel has no cancel, so an interrupted call is left to finish (bounded by timeoutMs) and ignored.
-  async function start(roomId: string, a: AgentDef): Promise<void> {
+  // force: a nudge ("run the agents now") is asked for, so like a directive it passes the lean gate.
+  async function start(roomId: string, a: AgentDef, force = false): Promise<void> {
     const lane = roomRun(roomId).lanes.get(a.id)!;
     const room = rooms.get(roomId);
     if (!room) return;
     if (lane.inFlight) { lane.rerun = true; return; }
+    const directives = lane.directives.filter((d) => !d.ignored); // a voice muted after queueing loses its command
+    const heard = room.transcript.slice(room.transcript.findIndex((u) => u.id === lane.heard) + 1).filter((u) => !u.directive && !u.ignored);
+    // #227: no call and no "thinking"; the chip keeps what it showed (listening until the agent's first run).
+    if (!force && !directives.length && engineFor(room) === "lean" && !drawable(a.id, heard.map((u) => u.text))) { opts.onSkip?.(roomId, a.id); return; }
+    lane.heard = room.transcript.at(-1)?.id;
     const gen = ++lane.gen; lane.inFlight = true;
     const current = () => gen === lane.gen;
-    const directives = lane.directives.filter((d) => !d.ignored); // a voice muted after queueing loses its command
     const n = Math.min(40, room.transcript.filter((u) => !u.directive && !u.ignored).length);
     set(roomId, a, "thinking", `Reading the last ${n} lines`);
     try {
       // #93: the drawings as the agent saw them; a revision of one that changed meanwhile is rejected as overtaken.
       const seen = new Map((room.drawings ?? []).filter((d) => d.agentId === a.id).map((d) => [d.id, d.elementIds.slice()]));
-      const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id), a.id === "architect" ? opts.memory?.(roomId) : undefined), current, roomId);
+      const lean = engineFor(room) === "lean" ? LEAN[a.id] : undefined; // #228: a lean variant, if the agent has one
+      // #230: a common screen asked for in so many words is drawn from a template, no model call; a directive never is.
+      const out = (!directives.length && lean?.template?.(room, heard)) || await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id), a.id === "architect" ? opts.memory?.(roomId) : undefined, lean), current, roomId, lean);
       if (!current()) return;
       await apply(roomId, a, out, current, seen);
     } catch {
@@ -94,10 +110,10 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     } else set(roomId, a, "idle");
   }
 
-  function runAll(roomId: string): void {
+  function runAll(roomId: string, force = false): void {
     const r = roomRun(roomId);
     clearTimeout(r.timer); r.timer = undefined; r.fresh = 0;
-    for (const a of AGENTS) void start(roomId, a);
+    for (const a of AGENTS) void start(roomId, a, force);
   }
 
   return {
@@ -116,6 +132,6 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
       clearTimeout(r.timer);
       r.timer = setTimeout(() => runAll(roomId), quietMs);
     },
-    nudge: (roomId) => runAll(roomId),
+    nudge: (roomId) => runAll(roomId, true),
   };
 }

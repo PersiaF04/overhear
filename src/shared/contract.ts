@@ -151,6 +151,8 @@ export interface AgentStatus {
 
 /** host: only the host's vote decides. everyone: every listening participant must approve. */
 export type ApprovalMode = "host" | "everyone";
+/** #223: which pipeline a room runs. "ai" is today's; "lean" swaps in deterministic engines and cheaper models (docs/lean-mode.md). */
+export type EngineMode = "ai" | "lean";
 
 export type BuildStatus = "idle" | "building" | "deploying" | "live" | "failed";
 
@@ -295,6 +297,28 @@ export interface RoomUsage {
   limits: { runs: number; builds: number };
   /** Set once a cap is hit: builds and changes are refused and the agents stop. */
   capped?: "runs" | "builds";
+  /** #226: the same spend split by who called, the room's mode and the model, for the lean/full comparison
+   * (docs/usage.md). Absent until the first call or gate skip. */
+  byAgent?: UsageLine[];
+}
+
+/** #226: what one caller used in one mode on one model. Calls that failed with nothing billed count in RoomUsage.runs only. */
+export interface UsageLine {
+  /** An agent id ("scribe", "sketcher", "architect"), or "build", "edit", "recap", "repo", "other". */
+  agent: string;
+  engine: EngineMode;
+  /** The model the API reported, e.g. "claude-haiku-5-5". Absent when none did: the claude CLI, or gate skips only. */
+  model?: string;
+  runs: number;
+  /** #227: lean batch runs the gate skipped (no model call). */
+  skipped: number;
+  inputChars: number;
+  outputChars: number;
+  /** Reported by the Anthropic API (0 on the claude CLI). inputTokens excludes the cache reads and writes. */
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
 }
 
 /** #121: what the meeting left behind, for the recap page and exports (docs/recap.md). Built from RoomState. */
@@ -377,6 +401,8 @@ export interface RoomState {
   /** #163: the host lets the shared mic match voices and people claim them ("That's me"). Absent or false = off (the default):
    * the shared mic only separates speakers, keeps no voice embeddings, and claims are refused (docs/privacy.md). */
   voiceMatching?: boolean;
+  /** #224: the host's choice of pipeline. Absent = the server's default (OVERHEAR_ENGINE, "ai" unless set). */
+  engine?: EngineMode;
   /** Increments on every change. */
   version: number;
 }
@@ -401,7 +427,8 @@ export const API = {
   settings: (roomId: string) => `/api/rooms/${roomId}/settings`,
   /** POST { participantId } -> 202: ask the agents to look at the conversation now. */
   nudge: (roomId: string) => `/api/rooms/${roomId}/nudge`,
-  /** POST { script: "demo" } -> 202: play a recorded conversation into the room (demo fallback). */
+  /** POST { script: "demo" } -> 202: play a recorded conversation into the room (demo fallback).
+   * #224: { script, engine: EngineMode, participantId } first sets the room's engine (host only: 403 otherwise; 400 for a bad value). */
   replay: (roomId: string) => `/api/rooms/${roomId}/replay`,
   /** POST { participantId, targetId, muted } -> 204. Anyone can mute themselves; the host can mute anyone. */
   mute: (roomId: string) => `/api/rooms/${roomId}/mute`,
@@ -442,6 +469,8 @@ export const API = {
   voiceMatching: (roomId: string) => `/api/rooms/${roomId}/voice-matching`,
   /** #119 POST { participantId, retentionDays } -> 204 (host only). Whole days, 1..the server's limit; 400 otherwise. */
   privacy: (roomId: string) => `/api/rooms/${roomId}/privacy`,
+  /** #224 POST { participantId, engine: EngineMode } -> 204 (host only, 403 otherwise): sets RoomState.engine. 400 for any other value. */
+  engine: (roomId: string) => `/api/rooms/${roomId}/engine`,
   /** #119 POST { participantId, what: "transcript" | "room" } -> 204 (host only).
    * transcript: wipes every line said (notes and proposals stay, their basedOn is emptied).
    * room: deletes the whole room from memory and disk; open event streams get event "deleted" and close, then 404. */

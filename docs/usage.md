@@ -15,6 +15,20 @@ owner's Anthropic bill. `RoomState.usage` (`RoomUsage` in `src/shared/contract.t
 Characters stand in for tokens: the CLI doesn't report tokens on every path, and about 4 characters make a token,
 so `inputChars / 4` is a fair estimate for a usage view. They are not a bill.
 
+## Per agent, mode and model (#226)
+
+`usage.byAgent` splits the same spend into `UsageLine`s, one per caller, mode (`engine`) and model, so lean and full
+mode can be compared (docs/lean-mode.md). It is part of `GET /api/rooms/:id`, so a script can read it.
+
+- **Caller (`agent`):** the agent id the coordinator puts on each turn (`RunInput.agentId`: `scribe`, `sketcher`,
+  `architect`), else the call's `purpose`: `build`, `edit`, `recap` or `repo` (mapping an added repo).
+- **Model and tokens:** on the API path (`OVERHEAR_MODEL=api`), the model id and the input, output, cache read and
+  cache write tokens the API reported (`RunInput.onUsage`), so a Haiku call is never priced as Sonnet. The claude CLI
+  reports none: its lines have no `model` and 0 tokens, and only the characters count.
+- **Skips:** `skipped` counts the lean gate's skipped runs (#227) on the agent's line, with no model.
+- A call that failed with nothing billed (a timeout, no key) counts in `runs` but on no line; one the API billed and
+  then refused or cut off is on its line.
+
 ## Caps
 
 | Env | Default | Meaning |

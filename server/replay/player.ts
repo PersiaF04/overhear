@@ -19,9 +19,9 @@ export interface Replay {
 }
 
 /** Delays (ms after an event's start) for the agent's status changes. */
-const INTERRUPTED_MS = 700;
+export const INTERRUPTED_MS = 700;
 const DRAWING_MS = 1800;
-const DONE_MS = 3600;
+export const DONE_MS = 3600;
 /** Each new drawing goes this far to the right of the previous one. */
 export const DRAWING_SPACING = 1000;
 

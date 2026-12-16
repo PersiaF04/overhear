@@ -1,11 +1,12 @@
 // HTTP routes for every API entry in src/shared/contract.ts. JSON in, JSON out, SSE for state.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { AccountKind, ExportedIssue, Participant, Recap, RoomState } from "../src/shared/contract.ts";
+import type { AccountKind, EngineMode, ExportedIssue, Participant, Recap, RoomState } from "../src/shared/contract.ts";
 import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
 import { exportRoom, mustConsent, privacyActions } from "./privacy.ts";
 import { toMarkdown, withOrigin } from "./recap/recap.ts";
+import { isEngine } from "./engine.ts";
 
 export type Replay = (roomId: string, script: string) => void | Promise<void>;
 
@@ -88,6 +89,14 @@ export function createRoutes(deps: RouteDeps) {
   };
   const heartbeatMs = deps.heartbeatMs ?? 15_000;
   const privacy = privacyActions(rooms, (b) => str(b, "participantId"));
+  /** #224: the host picks the room's pipeline (docs/lean-mode.md). */
+  const engineAsked = (id: string, b: Record<string, unknown>) => {
+    if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can change the engine");
+    const engine = b.engine;
+    if (!isEngine(engine)) throw new RoomError(400, "engine must be ai or lean");
+    return engine;
+  };
+  const setEngine = (id: string, engine: EngineMode) => rooms.update(id, (room) => { room.engine = engine; });
 
   const post: Record<string, Handler> = {
     join: (id, b, _res, _extra, req) => {
@@ -132,7 +141,11 @@ export function createRoutes(deps: RouteDeps) {
     replay: async (id, b, res) => {
       const script = str(b, "script");
       if (!deps.replay) throw new RoomError(501, "replay not available");
+      // #224: the same conversation through either pipeline. Checked first, set only once the script is known,
+      // before its first (timer-scheduled) step plays.
+      const engine = b.engine !== undefined ? engineAsked(id, b) : undefined;
       await deps.replay(id, script);
+      if (engine) setEngine(id, engine);
       send(res, 202);
     },
     build: (id, b, res) => {
@@ -185,6 +198,7 @@ export function createRoutes(deps: RouteDeps) {
     consent: (id, b, res) => { privacy.consent(id, b); send(res, 204); },
     privacy: (id, b, res) => { privacy.privacy(id, b); send(res, 204); },
     delete: (id, b, res) => { privacy.delete(id, b); send(res, 204); },
+    engine: (id, b, res) => { setEngine(id, engineAsked(id, b)); send(res, 204); },
     limits: (id, b) => {
       if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can change the limits");
       if (!deps.usage) throw new RoomError(501, "limits not available");

@@ -7,8 +7,9 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "lint:security": "eslint server",
     "preview": "vite preview",
-    "test": "node --test \"server/**/*.test.ts\" \"src/**/*.test.ts\"",
+    "test": "node --test \"server/**/*.test.ts\" \"src/**/*.test.ts\" \"ci/**/*.test.ts\"",
     "server": "node --env-file-if-exists=.env server/index.ts",
     "dev:all": "node --env-file-if-exists=.env server/index.ts & vite",
     "start": "npm run build && node --env-file-if-exists=.env server/index.ts"
@@ -31,10 +32,20 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-security": "^4.2.1",
+    "espree": "^11.2.0",
     "oxlint": "^1.94.0",
     "tailwindcss": "^4.3.5",
     "typescript": "~7.0.2",
     "vite": "^8.4.0"
+  },
+  "overrides": {
+    "lodash-es": "^4.18.1",
+    "nanoid": "^3.3.20",
+    "@excalidraw/mermaid-to-excalidraw": {
+      "nanoid": "^5.1.16"
+    }
   },
   "engines": {
     "node": ">=22.18"

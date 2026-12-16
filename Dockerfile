@@ -10,9 +10,13 @@ RUN npm run build
 
 FROM node:22-slim
 ENV NODE_ENV=production PORT=8787 OVERHEAR_MODEL=api
+# Debian security fixes newer than the base image (CI's Trivy scan fails on fixable HIGH/CRITICAL, #234).
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+# npm is only needed to install: removing it drops its bundled packages (and their CVEs) from the image.
+RUN npm ci --omit=dev && npm cache clean --force \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=build /app/dist ./dist
 COPY server ./server
 COPY src/shared ./src/shared

@@ -48,7 +48,8 @@ class Overhear:
             headers["x-overhear-key"] = key
         req = urllib.request.Request(f"{self.base}/api/rooms/{self.room}{path}", data=data, method=method, headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=15) as r:
+            # bandit B310 reviewed (#234): the room server URL the operator passed.
+            with urllib.request.urlopen(req, timeout=15) as r:  # nosec B310
                 raw = r.read()
                 return {"ok": True, "status": r.status, "data": json.loads(raw) if raw else None}
         except urllib.error.HTTPError as e:

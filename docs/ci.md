@@ -13,7 +13,7 @@ Every PR and every push to `main` runs `.github/workflows/ci.yml`. All of it run
 | `deps` (slow) | Licences of production npm deps (`license-checker-rseidelsohn`, BSD-3) and the resolved `voice/requirements*.txt` (`pip-licenses`, MIT), checked by `ci/licences.ts` against `ci/licences.json` | Overhear is sold: a GPL, AGPL, LGPL, SSPL or non-commercial dependency, or one with no clear licence, can't ship | The error names the package and licence. Replace the package. If its licence is really commercial-safe (read it), add it to `allow`, or the package to `exceptions` with a reason, in a reviewed PR |
 | `voice` | `python -m unittest discover voice` | The voice front end's tests pass | Run the same command locally |
 
-Licence notes: `OFL-1.1` is allowed for the bundled Geist font (it may be embedded in commercial software; only selling the font by itself is restricted). `MPL-2.0` alone is not on the list; `dompurify` passes on its `Apache-2.0` option. Neo4j server is reached over the network and isn't a dependency.
+Licence notes: `OFL-1.1` is allowed for the bundled Geist font (it may be embedded in commercial software; only selling the font by itself is restricted). `MPL-2.0` (file-level copyleft) is not on the list: `dompurify` passes on its `Apache-2.0` option, and `certifi` and `tqdm` are reviewed exceptions (used unmodified). Neo4j server is reached over the network and isn't a dependency.
 
 ## Hardening
 

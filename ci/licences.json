@@ -1,12 +1,16 @@
 {
   "$comment": "Licence gate (#234, docs/ci.md). allow: commercial-safe licences, SPDX ids plus the PyPI classifier names pip-licenses reports. exceptions: package name -> why it is safe, reviewed by a person. Never add GPL, AGPL, LGPL, SSPL or any non-commercial (NC) licence.",
   "allow": [
-    "MIT", "MIT License", "ISC", "ISC License (ISCL)", "0BSD", "BSD-2-Clause", "BSD-3-Clause", "BSD License",
-    "Apache-2.0", "Apache Software License", "Apache License 2.0", "Zlib", "Unlicense", "The Unlicense (Unlicense)", "CC0-1.0",
-    "OFL-1.1", "Python-2.0", "PSF-2.0", "Python Software Foundation License"
+    "MIT", "MIT License", "MIT-0", "ISC", "ISC License (ISCL)", "0BSD", "BSD", "BSD License", "BSD-2-Clause", "BSD-3-Clause",
+    "BSD 3-Clause License", "Apache-2.0", "Apache Software License", "Apache License 2.0", "Apache-2.0 WITH LLVM-exception",
+    "BSL-1.0", "Zlib", "Unlicense", "The Unlicense (Unlicense)", "CC0-1.0", "OFL-1.1", "Python-2.0", "PSF-2.0",
+    "Python Software Foundation License"
   ],
   "exceptions": {
     "overhear": "Our own package: private, so npm reports it as UNLICENSED.",
-    "khroma": "license-checker guesses MIT* because package.json has no licence field; its LICENSE file is the MIT text (reviewed 2026-12-16)."
+    "khroma": "license-checker guesses MIT* because package.json has no licence field; its LICENSE file is the MIT text (reviewed 2026-12-16).",
+    "certifi": "MPL-2.0 (file-level copyleft): we use the CA bundle unmodified, so nothing of ours has to be released. Pulled in by requests (speechbrain).",
+    "tqdm": "MPL-2.0 AND MIT (file-level copyleft): used unmodified as a progress bar, so nothing of ours has to be released. Pulled in by speechbrain.",
+    "scipy": "BSD-3-Clause; pip-licenses includes the bundled libgfortran's GPL-3.0 text, which carries the GCC Runtime Library Exception that allows proprietary use. Pulled in by speechbrain."
   }
 }

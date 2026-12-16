@@ -1,0 +1,89 @@
+import unittest
+
+from local_stt import FRAME, Utterances, words
+from shared_mic import SHARED, stable_lines
+from speakers import SpeakerBank
+
+RATE = 16000
+
+
+def frames(n, level=0):
+    """n VAD frames of int16 PCM; the fake VAD calls any non-zero frame speech."""
+    return bytes([level, 0]) * FRAME * n
+
+
+class FakeVad:
+    def __init__(self):
+        self.calls = 0
+
+    def probs(self, pcm):
+        self.calls += 1
+        assert len(pcm) % (FRAME * 2) == 0, "the VAD only ever sees whole frames"
+        return [1.0 if any(pcm[i:i + FRAME * 2]) else 0.0 for i in range(0, len(pcm), FRAME * 2)]
+
+
+class UtterancesTest(unittest.TestCase):
+    def test_a_pause_ends_an_utterance_with_a_short_lead_in(self):
+        cut = Utterances(FakeVad())  # 0.6 s of quiet = 19 frames; lead 0.2 s = 6 frames
+        self.assertEqual(cut.add(frames(30) + frames(20, 7)), [])
+        got = cut.add(frames(19))
+        self.assertEqual(got, [frames(6) + frames(20, 7) + frames(19)])
+        self.assertEqual(cut.add(frames(40)), [])  # quiet after it: nothing more
+
+    def test_odd_sized_reads_are_kept_until_they_fill_a_frame(self):
+        cut, audio = Utterances(FakeVad()), frames(10, 7) + frames(19)
+        got = [u for i in range(0, len(audio), 4000) for u in cut.add(audio[i:i + 4000])]
+        self.assertEqual(got, [audio])
+
+    def test_clicks_are_dropped(self):
+        cut = Utterances(FakeVad())  # less than 0.25 s (8 frames) of speech
+        self.assertEqual(cut.add(frames(3, 7) + frames(19)), [])
+
+    def test_long_speech_is_cut_at_max_seconds(self):
+        cut = Utterances(FakeVad(), max_seconds=1.0)  # 31 frames
+        got = cut.add(frames(40, 7))
+        self.assertEqual(got, [frames(31, 7)])
+        self.assertEqual(cut.flush(), [frames(9, 7)])  # Ctrl+C: the rest still goes out
+
+    def test_no_audio_no_vad_call(self):
+        vad = FakeVad()
+        self.assertEqual(Utterances(vad).add(b"\x00" * 100), [])
+        self.assertEqual(vad.calls, 0)
+
+
+class FakeEmbedder:
+    """A voice is the first PCM byte; the vector points one way per voice."""
+
+    def __init__(self):
+        self.clips = []
+
+    def embed(self, pcm, rate):
+        self.clips.append(len(pcm))
+        return [1.0, 0.0] if pcm[0] == 7 else [0.0, 1.0]
+
+
+class LinesTest(unittest.TestCase):
+    def test_one_utterance_is_one_timed_voice(self):
+        pcm = frames(50, 7)
+        self.assertEqual(words("Hi there.", pcm), [
+            {"text": "Hi ", "type": "word", "speaker_id": "speaker_0", "start": 0.0, "end": 50 * FRAME / RATE},
+            {"text": "there. ", "type": "word", "speaker_id": "speaker_0"}])
+        self.assertEqual(words("  ", pcm), [])
+
+    def test_each_utterance_is_embedded_once_and_voices_stay_stable(self):
+        emb = FakeEmbedder()
+        bank = SpeakerBank(emb, threshold=0.75)
+        said = [("Let's build a booking page.", frames(50, 7)), ("Add a calendar.", frames(50, 9)),
+                ("Nice. Helper, draw it.", frames(50, 7))]
+        lines = [line for text, pcm in said for line in stable_lines(words(text, pcm), pcm, bank)]
+        self.assertEqual(lines, [("voice_1", "Let's build a booking page."), ("voice_2", "Add a calendar."),
+                                 ("voice_1", "Nice."), ("voice_1", "Helper, draw it.")])
+        self.assertEqual(emb.clips, [50 * FRAME * 2] * 3)  # the whole utterance, once each
+
+    def test_without_voice_matching_lines_go_to_the_shared_mic(self):  # #163, as --batch does
+        pcm = frames(50, 7)
+        self.assertEqual(stable_lines(words("Hello.", pcm), pcm, None), [(SHARED, "Hello.")])
+
+
+if __name__ == "__main__":
+    unittest.main()

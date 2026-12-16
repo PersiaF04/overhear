@@ -9,7 +9,7 @@ Running the same conversation through both modes lets us compare cost and qualit
 
 ## Status
 
-The switch (#224), the gate (#227) and the lean Architect (#228) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #229-#233: layout engines, template screens, cheaper models and local speech. #226 measures the two modes side by side.
+The switch (#224), the gate (#227), the lean Architect (#228) and the lean Sketcher (#229) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #230-#233: template screens, cheaper models and local speech. #226 measures the two modes side by side.
 
 ## Choosing the mode
 
@@ -47,6 +47,23 @@ The server lays the graph out with [dagre](https://github.com/dagrejs/dagre) (MI
 - **Dropped:** edges to unknown nodes, self-loops, duplicate node ids and every node after the 12th.
 
 The output is the same skeleton elements as in full mode, so placement, approval, revisions and the UI don't change. To revise a drawing, the Architect gets its approved drawings back as graphs (`graphFromElements`), not coordinates. A reply that isn't a usable graph (no title, or fewer than 2 nodes) is retried once, like any other reply.
+
+## Lean Sketcher
+
+In a lean room, the Sketcher doesn't write coordinates either (#229). It replies with a component tree:
+
+`{"revises"?, "title", "summary", "basedOn", "device": "mobile" | "desktop", "components": [{"type", "label"?, "items"?}]}`
+
+The types are `header`, `nav`, `tabs`, `search`, `input`, `button`, `list`, `card`, `image`, `text`, `chart` and `bottomNav`. The wireframe engine in `server/agents/wireframe.ts` draws them with no library:
+
+- **Frame:** a mobile frame is 375x667 and a desktop frame 900x600. Either one is scaled into the 900x600 box.
+- **Stacking:** components go top to bottom inside the frame, each with a fixed height, with 16 px of padding and 12 px between them.
+- **Items:** a `list`'s items become rows under its label. The items of `tabs`, `nav` and `bottomNav` become cells side by side, and the first tab is shaded as the selected one. A `card` shows its label and items as lines, and a `chart` is a bar per item on an axis.
+- **Labels:** labels are text in their boxes.
+- **Fitting:** "below the fold is dropped." There are at most 12 components and 6 items each, and a `bottomNav` is pinned to the bottom of the frame. The first component that would pass the bottom is dropped, along with everything after it. So nothing overlaps, and the drawing stays inside the box.
+- **Dropped:** unknown types, and items that aren't text.
+
+There's one draw function per type, in the `DRAW` table. To add a type, add it to `COMPONENT_TYPES` and give it a function. To revise a drawing, the Sketcher gets its approved drawings back as component trees (`screenFromElements`, from each component's `customData`), not coordinates. A reply with no title, or with fewer than 2 known components, is retried once. #230's template screens reuse `wireframe(screen)` and the `Screen` type, with no model call.
 
 ## For code
 

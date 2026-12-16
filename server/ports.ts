@@ -27,8 +27,10 @@ export interface RunInput {
   /** The room's own Anthropic key (#52), used instead of the server's. Never logged. */
   apiKey?: string;
   /** "agent" for short listening-agent turns (the API runner picks a faster model); "edit" for a change to a built app
-   * (a build in full mode, a cheaper model in lean, #231); builds leave it unset. */
-  purpose?: "agent" | "build" | "edit";
+   * (a build in full mode, a cheaper model in lean, #231). "build", "recap" and "repo" only label the call's usage (#226). */
+  purpose?: "agent" | "build" | "edit" | "recap" | "repo";
+  /** #226: the agent this turn is for (set by the coordinator), so usage is split per agent. */
+  agentId?: string;
   /** #224: the room's pipeline (engineFor), stamped by index.ts on every call made for a room; absent = no room. */
   engine?: EngineMode;
   /** #231: told the tokens the call used, once the API answers (the CLI path doesn't report them). */

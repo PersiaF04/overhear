@@ -133,5 +133,5 @@ test("steer: a change to the live app is an \"edit\" call (lean runs it on Sonne
   await build(r.id);
   steer.change(r.id, host.id, "make it dark");
   await jobs.get(r.id);
-  assert.deepEqual(purposes, [undefined, "edit"]);
+  assert.deepEqual(purposes, ["build", "edit"]);
 });

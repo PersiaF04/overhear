@@ -3,3 +3,4 @@ sounddevice
 numpy
 websockets>=13
 # AutoCua is installed separately for overhear_voice.py (see README).
+Unidecode==1.4.0

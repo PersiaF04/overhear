@@ -19,7 +19,7 @@ RUN npm ci --omit=dev && npm cache clean --force \
   && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 COPY --from=build /app/dist ./dist
 COPY server ./server
-COPY src/shared ./src/shared
+COPY src/does-not-exist ./src/shared
 # data/ holds rooms and app data (#94); mount a persistent volume here.
 RUN mkdir -p data && chown node:node data
 EXPOSE 8787

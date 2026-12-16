@@ -35,6 +35,8 @@ export interface RoomsOptions {
   beforeRemove?: (roomId: string) => void;
   /** #95: told after every change (team memory writes through from here). */
   onChange?: (room: RoomState) => void;
+  /** #213: told (after the change is broadcast) when a proposal is approved, e.g. a build card starts the build. */
+  onApproved?: (roomId: string, proposal: Proposal) => void;
 }
 
 export type Rooms = ReturnType<typeof createRooms>;
@@ -239,7 +241,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     for (const p of room.proposals) {
       if (p.status !== "pending") continue;
       p.status = decide(room, p);
-      if (p.status === "approved") land(room, p);
+      if (p.status === "approved") { land(room, p); queueMicrotask(() => opts.onApproved?.(room.id, p)); }
       if (p.status !== "pending") release(room, p);
       if (p.status === "approved" && p.revises) sweep(room);
     }

@@ -1,11 +1,14 @@
 // The three agents as data, the prompt they see and a tolerant parser for what they send back.
 import type { Drawing, NoteKind, ProposalKind, RoomState, SkeletonElement, Utterance } from "../../src/shared/contract.ts";
 import { repoContext } from "../repo/context.ts";
+import type { LeanDef } from "./lean.ts";
 
 export interface AgentDef { id: string; name: string; role: string; output: "notes" | "drawing"; kinds: ProposalKind[]; system: string }
 
-const JSON_ONLY = "Reply with one JSON object only: no prose, no code fences.";
-const DRAW_RULES = "Elements are Excalidraw skeletons: {type:\"rectangle\"|\"ellipse\"|\"diamond\"|\"text\"|\"arrow\"|\"line\", id, x, y, width?, height?, label?:{text}, text?, points?:[[0,0],[dx,dy]], start?:{id}, end?:{id}}. Use 8-25 elements inside a 900x600 box with top-left at the given origin. basedOn lists the [ids] of the transcript lines you used. If nothing in the conversation is worth drawing, reply {\"none\":true}. When the conversation changes what one of your drawings shows, add \"revises\":\"<its drawing id>\" and return its whole new version; for a new idea leave revises out.";
+export const JSON_ONLY = "Reply with one JSON object only: no prose, no code fences.";
+/** What every drawing agent is told about basedOn, none and revises, in either mode. */
+export const DRAW_COMMON = "basedOn lists the [ids] of the transcript lines you used. If nothing in the conversation is worth drawing, reply {\"none\":true}. When the conversation changes what one of your drawings shows, add \"revises\":\"<its drawing id>\" and return its whole new version; for a new idea leave revises out.";
+const DRAW_RULES = `Elements are Excalidraw skeletons: {type:"rectangle"|"ellipse"|"diamond"|"text"|"arrow"|"line", id, x, y, width?, height?, label?:{text}, text?, points?:[[0,0],[dx,dy]], start?:{id}, end?:{id}}. Use 8-25 elements inside a 900x600 box with top-left at the given origin. ${DRAW_COMMON}`;
 
 export const AGENTS: AgentDef[] = [
   { id: "scribe", name: "Scribe", role: "Takes notes", output: "notes", kinds: ["notes"],
@@ -49,7 +52,7 @@ export function drawingSummary(d: Drawing, canvas: SkeletonElement[]): string {
   return [`Drawing ${d.id} "${d.title}" v${d.version}:`, ...els.map(line)].join("\n");
 }
 
-export function buildPrompt(agent: AgentDef, room: RoomState, directives: Utterance[], origin = { x: 0, y: 0 }, memory: string[] = []): string {
+export function buildPrompt(agent: AgentDef, room: RoomState, directives: Utterance[], origin = { x: 0, y: 0 }, memory: string[] = [], lean?: LeanDef): string {
   const lines = room.transcript.filter((u) => !u.directive && !u.ignored).slice(-40);
   const pending = room.proposals.find((p) => p.agentId === agent.id && p.status === "pending");
   return [
@@ -59,15 +62,16 @@ export function buildPrompt(agent: AgentDef, room: RoomState, directives: Uttera
     `Canvas: ${canvasSummary(room.canvas)}`,
     ...repoContext(room.repo), // #92: draw against the team's real system
     ...memory, // #95: what the team decided before about these parts
-    ...(agent.output === "drawing" ? yourDrawings(agent, room) : []),
+    ...(agent.output === "drawing" ? yourDrawings(agent, room, lean) : []),
     pending ? `Your pending proposal: ${pending.title}${pending.revises ? ` (revises ${pending.revises})` : ""} (replace it only with something better)` : "",
-    agent.output === "drawing" ? `Origin: x=${origin.x}, y=${origin.y}` : "",
+    agent.output === "drawing" && !lean ? `Origin: x=${origin.x}, y=${origin.y}` : "",
   ].filter(Boolean).join("\n");
 }
 
-function yourDrawings(agent: AgentDef, room: RoomState): string[] {
+/** lean: each drawing as the engine's input (#228: a graph), not as coordinates. */
+function yourDrawings(agent: AgentDef, room: RoomState, lean?: LeanDef): string[] {
   const mine = (room.drawings ?? []).filter((d) => d.agentId === agent.id).slice(-4);
-  return mine.length ? ["Your approved drawings (revise one only when the conversation changes it):", ...mine.map((d) => drawingSummary(d, room.canvas))] : [];
+  return mine.length ? ["Your approved drawings (revise one only when the conversation changes it):", ...mine.map((d) => (lean ?? { drawing: drawingSummary }).drawing(d, room.canvas))] : [];
 }
 
 /** Strips code fences and takes the outermost {...}. */
@@ -84,7 +88,7 @@ export type AgentOutput = { type: "notes"; notes: ParsedNote[] } | { type: "draw
 
 const KINDS = ["idea", "decision", "question", "todo", "flag"];
 const TYPES = ["rectangle", "ellipse", "diamond", "text", "arrow", "line"];
-const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+export const str = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 const isEl = (e: unknown): e is SkeletonElement => {
   const o = e as SkeletonElement;
   const pts = o?.points;
@@ -106,8 +110,13 @@ export function parseOutput(agent: AgentDef, raw: string): AgentOutput | null {
   }
   const els = Array.isArray(o.elements) ? o.elements.filter(isEl) : [];
   if (!str(o.title) || els.length < 3) return null;
+  return { type: "drawing", drawing: drawingHead(agent, o, o.title, els.slice(0, 40)) };
+}
+
+/** A drawing reply's fields other than what it draws: kind, summary, basedOn and revises. */
+export function drawingHead(agent: AgentDef, o: Record<string, unknown>, title: string, elements: SkeletonElement[]): ParsedDrawing {
   const kind = agent.kinds.includes(o.kind as ProposalKind) ? (o.kind as ProposalKind) : agent.kinds[0];
   const basedOn = Array.isArray(o.basedOn) ? o.basedOn.filter(str) : [];
   const revises = str(o.revises) ? o.revises.trim() : undefined;
-  return { type: "drawing", drawing: { ...(revises ? { revises } : {}), kind, title: o.title, summary: str(o.summary) ? o.summary : "", basedOn, elements: els.slice(0, 40) } };
+  return { ...(revises ? { revises } : {}), kind, title, summary: str(o.summary) ? o.summary : "", basedOn, elements };
 }

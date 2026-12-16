@@ -29,6 +29,7 @@ import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from
 import { createJsonRoomStore } from "./persist/rooms.ts";
 import { appPages, loadAppFiles } from "./persist/apps.ts";
 import { startRetention, sweepOrphanData } from "./privacy.ts";
+import { withEngine } from "./engine.ts";
 import { createMemorySync } from "./memory/sync.ts";
 import { graphFromEnv } from "./memory/neo4j.ts";
 import { authFromEnv, createAuthRoutes, isAuthPath, signedIn } from "./auth/routes.ts";
@@ -63,12 +64,13 @@ const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (i
 const daily = createDailyCap();
 const dailyCheck = (roomId?: string) => roomId && vault.token(roomId, "anthropic") ? undefined : daily.check();
 const admitted = (inner: RunModel): RunModel => (input) => { const over = dailyCheck(input.roomId); return over ? Promise.reject(over) : inner(input); };
-const run = admitted(usage.wrap(limitConcurrency(usage.recheck((input) => {
+// #224: every call made for a room carries that room's engine ("ai" | "lean", docs/lean-mode.md).
+const run = withEngine(admitted(usage.wrap(limitConcurrency(usage.recheck((input) => {
   const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
   const over = apiKey ? undefined : daily.take();
   if (over) return Promise.reject(over);
   return runModel(apiKey ? { ...input, apiKey } : input);
-}), maxClaude())));
+}), maxClaude()))), rooms.get);
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = saved?.apps ?? new Map<string, string>();
 const built = saved?.built ?? new Map<string, string>();

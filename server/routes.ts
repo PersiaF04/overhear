@@ -6,6 +6,7 @@ import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
 import { exportRoom, mustConsent, privacyActions } from "./privacy.ts";
 import { toMarkdown, withOrigin } from "./recap/recap.ts";
+import { isEngine } from "./engine.ts";
 
 export type Replay = (roomId: string, script: string) => void | Promise<void>;
 
@@ -88,6 +89,13 @@ export function createRoutes(deps: RouteDeps) {
   };
   const heartbeatMs = deps.heartbeatMs ?? 15_000;
   const privacy = privacyActions(rooms, (b) => str(b, "participantId"));
+  /** #224: the host picks the room's pipeline (docs/lean-mode.md). */
+  const setEngine = (id: string, b: Record<string, unknown>) => {
+    if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can change the engine");
+    const engine = b.engine;
+    if (!isEngine(engine)) throw new RoomError(400, "engine must be ai or lean");
+    rooms.update(id, (room) => { room.engine = engine; });
+  };
 
   const post: Record<string, Handler> = {
     join: (id, b, _res, _extra, req) => {
@@ -132,6 +140,7 @@ export function createRoutes(deps: RouteDeps) {
     replay: async (id, b, res) => {
       const script = str(b, "script");
       if (!deps.replay) throw new RoomError(501, "replay not available");
+      if (b.engine !== undefined) setEngine(id, b); // #224: the same conversation through either pipeline
       await deps.replay(id, script);
       send(res, 202);
     },
@@ -185,6 +194,7 @@ export function createRoutes(deps: RouteDeps) {
     consent: (id, b, res) => { privacy.consent(id, b); send(res, 204); },
     privacy: (id, b, res) => { privacy.privacy(id, b); send(res, 204); },
     delete: (id, b, res) => { privacy.delete(id, b); send(res, 204); },
+    engine: (id, b, res) => { setEngine(id, b); send(res, 204); },
     limits: (id, b) => {
       if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can change the limits");
       if (!deps.usage) throw new RoomError(501, "limits not available");

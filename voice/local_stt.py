@@ -43,7 +43,7 @@ class Utterances:
         n = len(data) - len(data) % (FRAME * 2)
         self.rest, out = data[n:], []
         frames = [data[i:i + FRAME * 2] for i in range(0, n, FRAME * 2)]
-        for frame, p in zip(frames, self.vad.probs(data[:n]) if n else []):
+        for frame, p in zip(frames, self.vad.probs(data[:n]) if n else [], strict=False):
             self.frames.append(frame)
             if p >= self.threshold:
                 self.speech, self.quiet = self.speech + 1, 0

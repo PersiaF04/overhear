@@ -1,6 +1,6 @@
 // Internal seams between the server modules. Room store (room.ts), routes (routes.ts),
 // agent coordinator (agents/) and replay (replay/) depend only on these.
-import type { AgentStatus, Note, Proposal, RoomState, Utterance } from "../src/shared/contract.ts";
+import type { AgentStatus, EngineMode, Note, Proposal, RoomState, Utterance } from "../src/shared/contract.ts";
 
 export type NewProposal = Omit<Proposal, "id" | "status" | "votes" | "createdAt">;
 
@@ -28,6 +28,8 @@ export interface RunInput {
   apiKey?: string;
   /** "agent" for short listening-agent turns (the API runner picks a faster model); builds leave it unset. */
   purpose?: "agent" | "build";
+  /** #224: the room's pipeline (engineFor), stamped by index.ts on every call made for a room; absent = no room. */
+  engine?: EngineMode;
 }
 export type RunModel = (input: RunInput) => Promise<string>;
 

@@ -13,6 +13,11 @@ refuses to turn on their listening or take their lines (403). Everyone can see w
 The voice helpers (`voice/overhear_voice.py`, `voice/shared_mic.py`) accept on join for the voices they add; whoever
 runs them has asked the people at the table first.
 
+`voice/shared_mic.py --call` (#216) also records the laptop's sound output, so it transcribes **every caller** on a
+Zoom, Discord or Meet call, not only the people in the room. It also hears anything else the laptop plays. Whoever runs
+it consents for those voices too, so they must tell the remote callers first, before starting it, and stop when asked.
+Some places and some workplaces need everyone on a call to agree before it is recorded or transcribed.
+
 ## Voice matching is off unless the host turns it on (#163)
 
 Telling voices apart ("Speaker 1 said this, Speaker 2 said that") is all the shared mic does by default. Linking a voice

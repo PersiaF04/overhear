@@ -104,7 +104,9 @@ export interface SkeletonElement {
   [extra: string]: unknown;
 }
 
-export type ProposalKind = "mockup" | "architecture" | "flow" | "notes";
+/** build (#213): "Engineer, build it" asks to start a build. No elements; approving it (by the room's approval rule) starts
+ * the same build as the "Build it" button, from agentId "engineer", whose AgentStatus says why when the room can't build. */
+export type ProposalKind = "mockup" | "architecture" | "flow" | "notes" | "build";
 export type ProposalStatus = "pending" | "approved" | "rejected" | "superseded";
 export type Vote = "approve" | "reject";
 

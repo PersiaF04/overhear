@@ -5,8 +5,14 @@ Streams the mic to ElevenLabs realtime speech-to-text (stream_stt.py): each line
 --batch: the old path, ~12 s chunks to POST /v1/speech-to-text with diarize=true. Either way speakers.py matches
 each segment's voices to the session's known voices (#104) when its model is installed and the host has turned voice
 matching on (#163); otherwise speakers are only separated, as ElevenLabs numbers them, and no voice embeddings are kept.
+--stt local (or OVERHEAR_STT=local): no ElevenLabs. local_stt.py cuts the mic at pauses and transcribes on this laptop;
+each utterance is one voice, matched like a --batch speaker. It never runs without telling speakers apart: it needs
+voice/requirements-speakers.txt and the host's voice matching on, and pauses (posts nothing) while matching is off.
+--call (#216): also records this computer's sound output, so a Zoom, Discord or Meet call's remote voices are heard too
+(call_audio.py). Tell the callers first: docs/privacy.md.
 """
 import argparse
+import importlib.util
 import json
 import os
 import queue
@@ -16,12 +22,15 @@ import urllib.error
 import urllib.request
 import uuid
 
+from call_audio import open_input
 from echo import is_echo, spoken_texts
+from local_stt import THRESHOLD, Utterances, load, words
 from speakers import load_bank
 from stream_stt import Segments, audio_message, realtime_url
 
 STT_URL = "https://api.elevenlabs.io/v1/speech-to-text"
 RATE = 16000
+ENGINES = ("elevenlabs", "local")
 
 
 def group_lines(words):
@@ -203,20 +212,105 @@ def stream(connect, key, room, read, wait=3.0):
     return False
 
 
-def main():
+PAUSED = ("Local speech-to-text is paused: it can't tell speakers apart while the host has voice matching off "
+          "(or the speaker model didn't load). Turn voice matching on in the room, or run with --stt elevenlabs.")
+
+
+def listen_local(read, room, matching, vad, stt):
+    """--stt local (#232): utterances are transcribed off the capture thread, so the mic is never left unread, and
+    posted like a --batch chunk. Ctrl+C posts the utterance in progress, then returns. Without a voice bank (voice
+    matching off, or no speaker model) nothing is transcribed or posted: one undivided "Shared mic" isn't good enough."""
+    cut, said = Utterances(vad, RATE), queue.Queue()
+    paused = [False]
+
+    def worker():
+        while (pcm := said.get()) is not None:
+            try:
+                bank = matching.bank_for(room.matching())
+                if bank is None:
+                    if not paused[0]:
+                        print(PAUSED)
+                    paused[0] = True
+                    continue
+                if paused[0]:
+                    print("Voice matching is on: local speech-to-text resumed.")
+                paused[0] = False
+                room.post_lines(stable_lines(words(stt.text(pcm), pcm, RATE), pcm, bank))
+            except Exception as e:  # noqa: BLE001 - one bad utterance must not stop the mic
+                print(f"transcription failed: {e}")
+
+    t = threading.Thread(target=worker, daemon=True)
+    t.start()
+    try:
+        while True:
+            for pcm in cut.add(read()):
+                if said.qsize() < 5:  # bounded, as --batch: if the model falls behind, drop rather than lag forever
+                    said.put(pcm)
+                else:
+                    print("transcription is behind: dropped a line")
+    except KeyboardInterrupt:
+        print("Stopping: transcribing the last line...")
+    for pcm in cut.flush():
+        said.put(pcm)
+    said.put(None)
+    t.join()
+
+
+def engine(choice=None):
+    """--stt, else OVERHEAR_STT, else elevenlabs (today's path)."""
+    name = choice or os.environ.get("OVERHEAR_STT") or "elevenlabs"
+    if name not in ENGINES:
+        raise SystemExit(f"OVERHEAR_STT must be one of {', '.join(ENGINES)}, not {name!r}")
+    return name
+
+
+def heard(call):
+    return "the default mic" + ("" if call is None else " and the sound output")
+
+
+def needs_speakers(find=importlib.util.find_spec):
+    """--stt local only runs where it can tell speakers apart: the speaker model must be installed."""
+    if find("speechbrain") is None:
+        raise SystemExit("--stt local needs the speaker model to tell voices apart: "
+                         "pip install -r voice/requirements-speakers.txt (or use --stt elevenlabs).")
+
+
+def run_local(args):
+    needs_speakers()
+    vad, stt = load(args.stt_model)
+    room, matching = Room(args.server, args.room), Matching(lambda: load_bank(THRESHOLD))
+    print(f"Listening on {heard(args.call)} for room {args.room} (local speech-to-text). Ctrl+C to stop.")
+    with open_input(args.call) as read:
+        listen_local(lambda: read(4096), room, matching, vad, stt)
+    matching.drop()  # #163: no voice embeddings outlive the session
+    print("Stopped.")
+
+
+def parse_args(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--room", required=True)
     ap.add_argument("--server", default="http://localhost:8787")
     ap.add_argument("--batch", action="store_true", help="the old ~12 s chunks instead of realtime streaming")
     ap.add_argument("--chunk", type=float, default=12.0, help="with --batch: seconds of audio per request")
-    args = ap.parse_args()
+    ap.add_argument("--stt", choices=ENGINES, help="speech-to-text (default OVERHEAR_STT, else elevenlabs); "
+                    "local runs on this laptop (install: see voice/requirements-local.txt)")
+    ap.add_argument("--stt-model", help="with --stt local: a faster-whisper model "
+                    "(default small.en on a CPU, distil-large-v3 on a CUDA GPU)")
+    ap.add_argument("--call", "--loopback", nargs="?", const="", metavar="DEVICE", help="also record this computer's "
+                    "sound output (a Zoom, Discord or Meet call), or the named device; install voice/requirements-call.txt")
+    return ap.parse_args(argv)
+
+
+def main():
+    args = parse_args()
     from dotenv import load_dotenv
     load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+    if engine(args.stt) == "local":
+        return run_local(args)
     key = os.environ.get("ELEVENLABS_API_KEY")
     if not key:
         raise SystemExit("Set ELEVENLABS_API_KEY in voice/.env")
     import numpy as np
-    import sounddevice as sd
 
     room = Room(args.server, args.room)
     if not args.batch:
@@ -225,10 +319,10 @@ def main():
         except ImportError:
             print("Realtime needs the websockets package (pip install -r voice/requirements.txt); using ~12 s chunks.")
         else:
-            print(f"Listening on the default mic for room {args.room} (realtime). Ctrl+C to stop.")
+            print(f"Listening on {heard(args.call)} for room {args.room} (realtime). Ctrl+C to stop.")
             try:
-                with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
-                    stopped = stream(connect, key, room, lambda: mic.read(RATE // 4)[0].tobytes())
+                with open_input(args.call) as read:
+                    stopped = stream(connect, key, room, lambda: read(RATE // 4))
             except Exception as e:  # noqa: BLE001 - e.g. a refused key or no network: the batch path still works
                 print(f"could not open realtime speech-to-text: {e}")
                 stopped = False
@@ -254,11 +348,11 @@ def main():
     t = threading.Thread(target=worker, daemon=True)
     t.start()
     buf = []
-    print(f"Listening on the default mic for room {args.room}. Ctrl+C to stop.")
+    print(f"Listening on {heard(args.call)} for room {args.room}. Ctrl+C to stop.")
     try:
-        with sd.InputStream(samplerate=RATE, channels=1, dtype="int16") as mic:
+        with open_input(args.call) as read:
             while True:
-                buf.append(mic.read(RATE // 2)[0])
+                buf.append(np.frombuffer(read(RATE // 2), dtype=np.int16))
                 if sum(len(b) for b in buf) >= frames:
                     if chunks.qsize() < 3:  # bounded: if ElevenLabs falls behind, drop rather than lag forever
                         chunks.put(np.concatenate(buf))

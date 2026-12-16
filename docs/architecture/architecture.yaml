@@ -26,13 +26,16 @@ externalSystems:
   - id: oauth
     name: GitHub and Google sign-in
     description: Optional OAuth (code + PKCE) so a person stays themselves across devices (#94)
+  - id: callapp
+    name: Call app
+    description: Zoom, Discord, Meet or any app playing remote callers on the shared-mic laptop (#216)
   - id: neo4j
     name: Neo4j AuraDB
     description: Team memory graph in the product (#95), only when OVERHEAR_NEO4J_* are set
 containers:
   - id: sharedmic
     name: Shared mic diarisation
-    technology: Python, ElevenLabs STT
+    technology: Python, ElevenLabs STT or local faster-whisper + silero VAD (--stt local), soundcard (--call)
     description: One mic on the table; each voice is attributed to a person
   - id: localtts
     name: Local TTS sidecar (optional)
@@ -86,8 +89,9 @@ relations:
   - { from: teammate, to: ui, description: Talks and approves, technology: browser }
   - { from: ui, to: webspeech, description: Transcribes own mic, technology: Web Speech API }
   - { from: ui, to: server, description: Sends lines and votes; receives room state, technology: HTTPS JSON + SSE }
-  - { from: sharedmic, to: elevenlabs, description: Diarises the room's voices, technology: ElevenLabs STT }
+  - { from: sharedmic, to: elevenlabs, description: Diarises the room's voices (not with --stt local), technology: ElevenLabs STT }
   - { from: sharedmic, to: server, description: Speaker lines, one per voice }
+  - { from: callapp, to: sharedmic, description: Remote callers' voices, mixed with the mic (--call), technology: WASAPI loopback or PulseAudio monitor }
   - { from: voiceagent, to: server, description: Joins the room and talks like a person }
   - { from: server, to: elevenlabs, description: Speaks replies aloud, technology: ElevenLabs TTS }
   - { from: server, to: localtts, description: Speaks replies aloud instead when OVERHEAR_TTS=local, technology: HTTP POST /speak (WAV) }
@@ -126,6 +130,7 @@ flows:
     steps:
       - One mic on the table hears the whole room; ElevenLabs splits the audio by voice.
       - Each line reaches the server already tagged with its speaker, so one voice is one person.
+      - On a call, --call also records the laptop's sound output, so remote callers become speakers too.
       - The voice agent front end listens like another teammate and speaks its replies aloud.
   - name: One-shot app
     steps:

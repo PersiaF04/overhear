@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { createRooms } from "./room.ts";
+import { createRooms, RoomError } from "./room.ts";
 import { createRoutes } from "./routes.ts";
 import { json, type Joined } from "./testing.ts";
 import { engineFor, serverEngine, withEngine } from "./engine.ts";
@@ -37,7 +37,10 @@ test("every model call made for a room carries its engine", async () => {
 async function start() {
   const rooms = createRooms();
   const played: string[] = [];
-  const routes = createRoutes({ rooms, replay: (id, script) => { played.push(`${id}:${script}:${rooms.get(id)!.engine}`); } });
+  const routes = createRoutes({ rooms, replay: (id, script) => {
+    if (script !== "demo") throw new RoomError(400, "unknown script"); // as index.ts does
+    played.push(`${id}:${script}`);
+  } });
   const server = createServer((req, res) => void routes(req, res));
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -73,8 +76,10 @@ test("replay can set the engine first (host only); without it, replay is as befo
     assert.equal((await post(`${r}/replay`, { script: "demo" })).status, 202);
     assert.equal((await post(`${r}/replay`, { script: "demo", engine: "lean", participantId: guest.id })).status, 403);
     assert.equal((await post(`${r}/replay`, { script: "demo", engine: "turbo", participantId: host.id })).status, 400);
+    assert.equal((await post(`${r}/replay`, { script: "nope", engine: "lean", participantId: host.id })).status, 400);
+    assert.equal(rooms.get(id)!.engine, undefined, "an unknown script changes nothing");
     assert.equal((await post(`${r}/replay`, { script: "demo", engine: "lean", participantId: host.id })).status, 202);
-    assert.deepEqual(played, [`${id}:demo:undefined`, `${id}:demo:lean`]);
+    assert.deepEqual(played, [`${id}:demo`, `${id}:demo`]);
     assert.equal(rooms.get(id)!.engine, "lean");
   } finally { stop(); }
 });

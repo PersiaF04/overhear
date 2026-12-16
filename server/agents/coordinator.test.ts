@@ -164,7 +164,7 @@ test("#228 lean: the Architect is asked for a graph and its reply is laid out; f
   const els = t.room.proposals[0].elements;
   const arrow = els.find((e) => e.type === "arrow")!;
   assert.deepEqual([arrow.start?.id, arrow.end?.id], [els[0].id, els[1].id], "bound to the placed boxes");
-  assert.doesNotMatch(t.of("Sketcher")[0].system, /"nodes":/, "Sketcher has no lean variant yet");
+  assert.doesNotMatch(t.of("Sketcher")[0].system, /"nodes":/, "the Sketcher has its own lean variant, not the graph one");
   mock.timers.reset();
   const full = setup("ai");
   full.c.nudge("r");
@@ -184,5 +184,32 @@ test("#229 lean: the Sketcher is asked for components and its wireframe is place
   const full = setup("ai");
   full.c.nudge("r");
   assert.match(full.of("Sketcher")[0].system, /"elements":/);
+  mock.timers.reset();
+});
+
+test("#230 lean: a clear ask for a common screen is drawn from a template with no model call", async () => {
+  const t = setup("lean");
+  t.say("We need a login screen with email and Google"); t.say("ok"); t.say("yes");
+  assert.equal(t.of("Sketcher").length, 0, "no model call");
+  mock.timers.tick(1000); await flush();
+  const p = t.room.proposals[0];
+  assert.deepEqual([p.agentId, p.title, p.summary, p.basedOn], ["sketcher", "Sign in", "From template: a standard sign-in screen.", ["u1"]]);
+  assert.ok(p.elements.some((e) => e.label?.text === "Continue with Google"));
+  assert.ok(p.elements.every((e) => e.id?.startsWith("sketcher-")), "placed like a model drawing");
+  t.say("and a settings page"); t.say("ok"); t.say("fine");
+  assert.equal(t.of("Sketcher").length, 0, "another clear screen: another template");
+  mock.timers.reset();
+});
+
+test("#230 unclear talk, a directive, a revision and full mode still ask the model", () => {
+  const ask = (engine: "ai" | "lean", ...says: string[]) => { const t = setup(engine); for (const s of says) t.say(s); mock.timers.tick(1000); mock.timers.reset(); return t; };
+  assert.equal(ask("lean", "a login screen and a settings page", "ok", "yes").of("Sketcher").length, 1, "two screens");
+  assert.equal(ask("lean", "the screen needs a map", "ok", "yes").of("Sketcher").length, 1, "no template");
+  assert.match(ask("lean", "helper, draw the login screen").of("Sketcher")[0].prompt, /^Instruction from Ana/, "a directive");
+  assert.equal(ask("ai", "We need a login screen with email and Google", "ok", "yes").of("Sketcher").length, 1, "full mode");
+  const t = setup("lean");
+  t.room.drawings = [{ id: "d1", title: "Login", kind: "mockup", agentId: "sketcher", elementIds: [], version: 1, proposalId: "p", updatedAt: 0 }];
+  t.say("the login screen needs Apple too"); t.say("ok"); t.say("yes");
+  assert.equal(t.of("Sketcher").length, 1, "a revision");
   mock.timers.reset();
 });

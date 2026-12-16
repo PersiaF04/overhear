@@ -9,7 +9,7 @@ Running the same conversation through both modes lets us compare cost and qualit
 
 ## Status
 
-The switch (#224), the gate (#227), the lean Architect (#228) and the lean Sketcher (#229) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #230-#233: template screens, cheaper models and local speech. #226 measures the two modes side by side.
+The switch (#224), the gate (#227), the lean Architect (#228), the lean Sketcher (#229) and template screens (#230) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #231-#233: cheaper models and local speech. #226 measures the two modes side by side.
 
 ## Choosing the mode
 
@@ -63,8 +63,20 @@ The types are `header`, `nav`, `tabs`, `search`, `input`, `button`, `list`, `car
 - **Fitting:** "below the fold is dropped." There are at most 12 components and 6 items each, and a `bottomNav` is pinned to the bottom of the frame. The first component that would pass the bottom is dropped, along with everything after it. So nothing overlaps, and the drawing stays inside the box.
 - **Dropped:** unknown types, and items that aren't text.
 
-There's one draw function per type, in the `DRAW` table. To add a type, add it to `COMPONENT_TYPES` and give it a function. To revise a drawing, the Sketcher gets its approved drawings back as component trees (`screenFromElements`, from each component's `customData`), not coordinates. A reply with no title, or with fewer than 2 known components, is retried once. #230's template screens reuse `wireframe(screen)` and the `Screen` type, with no model call.
+There's one draw function per type, in the `DRAW` table. To add a type, add it to `COMPONENT_TYPES` and give it a function. To revise a drawing, the Sketcher gets its approved drawings back as component trees (`screenFromElements`, from each component's `customData`), not coordinates. A reply with no title, or with fewer than 2 known components, is retried once. Template screens (below) reuse `wireframe(screen)` and the `Screen` type, with no model call.
+
+## Templates
+
+Teams keep describing the same few screens, so in a lean room the Sketcher draws those from a template with no model call (#230). `server/agents/templates.ts` has seven: Sign in, Onboarding, Feed, Details, Dashboard, Settings and Checkout. Each one is a `Screen`, drawn by `wireframe()`.
+
+- **Asking:** a line asks for a template with one of its names followed by screen, page, view or form ("login page", "the settings screen"), or with one of its phrases ("sign in with email", "news feed", "shopping cart"). A name on its own ("login", "checkout") is often backend talk, so it isn't enough.
+- **Only when clear:** a template is used only when the new lines ask for exactly one of them and none of them mention a screen's parts (button, field, tab, card, chart, ...). Two screens, detail talk and anything else go to the model as usual.
+- **Never for a directive or a revision:** a "Helper, ..." instruction always goes to the model. So does a screen the Sketcher already has, as a drawing or a pending card with a title that names it, because changing it is a revision.
+- **The card:** the title is the screen ("Sign in"), `basedOn` is the lines that asked, and the summary starts "From template:" so reviewers can judge it fairly. It's placed, approved and revised like any other drawing.
+- **Details:** the sign-in template adds a "Continue with ..." button for each provider named (Google, Apple, GitHub, Facebook, Microsoft). The other templates are fixed.
+
+So "We need a login screen with email and Google" gives a Sign in card with a Google button, and makes no model call. To add a template, add a `Template` to `TEMPLATES`. Its title must contain one of its names, so a later ask about it is treated as a revision.
 
 ## For code
 
-`engineFor(room)` in `server/engine.ts` is the one place that decides the mode, and every lean change branches on it. A drawing agent's lean variant is a `LeanDef` in `LEAN` (`server/agents/lean.ts`), keyed by agent id: its system prompt, how its own drawings are shown to it, and how its reply becomes elements. The coordinator picks it with `engineFor(room) === "lean"`, after the gate. Every model call made for a room carries `RunInput.engine`, so usage can be split by mode.
+`engineFor(room)` in `server/engine.ts` is the one place that decides the mode, and every lean change branches on it. A drawing agent's lean variant is a `LeanDef` in `LEAN` (`server/agents/lean.ts`), keyed by agent id: its system prompt, how its own drawings are shown to it, how its reply becomes elements and, optionally, a `template` that draws from the new lines with no model call (batch runs only). The coordinator picks it with `engineFor(room) === "lean"`, after the gate. Every model call made for a room carries `RunInput.engine`, so usage can be split by mode.

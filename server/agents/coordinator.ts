@@ -54,9 +54,9 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
     if (!room) return;
     if (lane.inFlight) { lane.rerun = true; return; }
     const directives = lane.directives.filter((d) => !d.ignored); // a voice muted after queueing loses its command
-    const heard = room.transcript.slice(room.transcript.findIndex((u) => u.id === lane.heard) + 1).filter((u) => !u.directive && !u.ignored).map((u) => u.text);
+    const heard = room.transcript.slice(room.transcript.findIndex((u) => u.id === lane.heard) + 1).filter((u) => !u.directive && !u.ignored);
     // #227: no call and no "thinking"; the chip keeps what it showed (listening until the agent's first run).
-    if (!force && !directives.length && engineFor(room) === "lean" && !drawable(a.id, heard)) { opts.onSkip?.(roomId, a.id); return; }
+    if (!force && !directives.length && engineFor(room) === "lean" && !drawable(a.id, heard.map((u) => u.text))) { opts.onSkip?.(roomId, a.id); return; }
     lane.heard = room.transcript.at(-1)?.id;
     const gen = ++lane.gen; lane.inFlight = true;
     const current = () => gen === lane.gen;
@@ -66,7 +66,8 @@ export function createCoordinator(rooms: RoomOps, run: RunModel, opts: Coordinat
       // #93: the drawings as the agent saw them; a revision of one that changed meanwhile is rejected as overtaken.
       const seen = new Map((room.drawings ?? []).filter((d) => d.agentId === a.id).map((d) => [d.id, d.elementIds.slice()]));
       const lean = engineFor(room) === "lean" ? LEAN[a.id] : undefined; // #228: a lean variant, if the agent has one
-      const out = await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id), a.id === "architect" ? opts.memory?.(roomId) : undefined, lean), current, roomId, lean);
+      // #230: a common screen asked for in so many words is drawn from a template, no model call; a directive never is.
+      const out = (!directives.length && lean?.template?.(room, heard)) || await ask(a, buildPrompt(a, room, directives, freeOrigin(roomId, a.id), a.id === "architect" ? opts.memory?.(roomId) : undefined, lean), current, roomId, lean);
       if (!current()) return;
       await apply(roomId, a, out, current, seen);
     } catch {

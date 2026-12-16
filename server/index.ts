@@ -125,7 +125,7 @@ const steerByVoice = (inner: Coordinator): Coordinator => ({
 });
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
-  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run), { memory: memory?.context })), replay.isReplaying)));
+  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run), { memory: memory?.context, onSkip: usage.skip })), replay.isReplaying)));
 }
 export const deps: RouteDeps = {
   rooms,

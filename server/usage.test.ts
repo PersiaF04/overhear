@@ -134,3 +134,12 @@ test("usage: a run the daily cap refused gives the room its run back, so the roo
   await assert.rejects(run({ system: "", prompt: "boom", timeoutMs: 1, roomId: id }), { status: 429 });
   assert.equal(rooms.get(id)!.usage!.runs, 0);
 });
+
+test("usage: #227 counts gate skips per room and agent, without touching runs", () => {
+  const { rooms, id, usage } = setup();
+  const skip = usage.skip; // passed unbound as CoordinatorOptions.onSkip
+  skip(id, "sketcher"); skip(id, "sketcher"); skip(id, "architect");
+  assert.deepEqual(usage.skipped(id), { sketcher: 2, architect: 1 });
+  assert.deepEqual(usage.skipped("other"), {});
+  assert.equal(rooms.get(id)!.usage, undefined);
+});

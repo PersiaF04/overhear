@@ -7,6 +7,7 @@ and the echo guard see one mic, as before. The sound output is read with the sou
 on Linux, or on a Mac a virtual device such as BlackHole named with --call (docs/shared-mic.md).
 Pure Python, so tests need neither numpy nor a sound card.
 """
+import sys
 import threading
 from array import array
 from contextlib import contextmanager
@@ -49,8 +50,14 @@ class Backlog:
         return out + bytes(n - len(out))
 
 
-def loopback(device="", sc=None):
+MAC = ("A Mac can't record its sound output: install a virtual device such as BlackHole and run --call BlackHole "
+       "(docs/shared-mic.md).")
+
+
+def loopback(device="", sc=None, platform=sys.platform):
     """The sound output as a soundcard microphone: device names one (part of its name), else the default output."""
+    if not device and platform == "darwin":
+        raise SystemExit(MAC)
     if sc is None:
         try:
             import soundcard as sc
@@ -60,8 +67,7 @@ def loopback(device="", sc=None):
     try:
         return sc.get_microphone(name, include_loopback=True)
     except IndexError:
-        raise SystemExit(f"No sound output to record for {name!r}. On a Mac, install a virtual device such as "
-                         "BlackHole and run --call BlackHole (docs/shared-mic.md).") from None
+        raise SystemExit(f"No sound output or device matches {name!r} (docs/shared-mic.md).") from None
 
 
 def capture(recorder, backlog, stop):

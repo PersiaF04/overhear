@@ -340,6 +340,8 @@ class CallAudioTest(unittest.TestCase):  # #216
         self.assertEqual(sc.asked, ("BlackHole", True))
         with self.assertRaises(SystemExit):
             loopback("nothing", sc)
+        with self.assertRaises(SystemExit):  # no loopback on a Mac: it must be named, never guessed
+            loopback("", sc, platform="darwin")
 
     def test_a_failed_capture_ends_quietly(self):
         recorder = mock.Mock(record=mock.Mock(side_effect=RuntimeError("unplugged")))

@@ -11,7 +11,7 @@ MAX_WEIGHT = 10  # running mean over at most the last ~10 turns, so a voice can 
 
 
 def cosine(a, b):
-    dot = sum(x * y for x, y in zip(a, b))
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
     na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(y * y for y in b))
     return dot / (na * nb) if na and nb else 0.0
 
@@ -51,7 +51,7 @@ class SpeakerBank:
     def _update(self, vid, vec):
         mean, n = self.voices[vid]
         n = min(n + 1, MAX_WEIGHT)
-        self.voices[vid] = [[m + (x - m) / n for m, x in zip(mean, vec)], n]
+        self.voices[vid] = [[m + (x - m) / n for m, x in zip(mean, vec, strict=False)], n]
 
     def match(self, words, pcm, rate):
         """{chunk speaker_id: stable voice id}. Each voice takes one chunk speaker at most: long turns first."""

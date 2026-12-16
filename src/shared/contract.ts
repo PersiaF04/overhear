@@ -295,6 +295,28 @@ export interface RoomUsage {
   limits: { runs: number; builds: number };
   /** Set once a cap is hit: builds and changes are refused and the agents stop. */
   capped?: "runs" | "builds";
+  /** #226: the same spend split by who called, the room's mode and the model, for the lean/full comparison
+   * (docs/usage.md). Absent until the first call or gate skip. */
+  byAgent?: UsageLine[];
+}
+
+/** #226: what one caller used in one mode on one model. Calls that failed with nothing billed count in RoomUsage.runs only. */
+export interface UsageLine {
+  /** An agent id ("scribe", "sketcher", "architect"), or "build", "edit", "recap", "repo", "other". */
+  agent: string;
+  engine: EngineMode;
+  /** The model the API reported, e.g. "claude-haiku-5-5". Absent when none did: the claude CLI, or gate skips only. */
+  model?: string;
+  runs: number;
+  /** #227: lean batch runs the gate skipped (no model call). */
+  skipped: number;
+  inputChars: number;
+  outputChars: number;
+  /** Reported by the Anthropic API (0 on the claude CLI). inputTokens excludes the cache reads and writes. */
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
 }
 
 /** #121: what the meeting left behind, for the recap page and exports (docs/recap.md). Built from RoomState. */

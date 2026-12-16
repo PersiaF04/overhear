@@ -21,7 +21,8 @@ INSTALL = "pip install -r voice/requirements-local.txt (see its header: faster-w
 # One utterance (~2 s) embeds less steadily than a --batch speaker's 12 s chunk: on voice/testdata the same voice
 # scored ~0.7 and the other ~0.2, so the speaker bank's default (0.75) would split one person into several.
 THRESHOLD = 0.6
-NAMES = "Helper, Scribe, Sketcher, Architect, Engineer."  # primes Whisper: "Helper, ..." not "Help her ..."
+# Primes Whisper with the agents' names, as a sentence: "Helper, draw ..." rather than "Help her draw ..."
+NAMES = "Helper, add that. Scribe, Sketcher, Architect and Engineer listen in."
 
 
 class Utterances:

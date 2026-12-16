@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "test": "node --test \"server/**/*.test.ts\" \"src/**/*.test.ts\"",
+    "test": "node --test \"server/**/*.test.ts\" \"src/**/*.test.ts\" \"ci/**/*.test.ts\"",
     "server": "node server/index.ts",
     "dev:all": "node server/index.ts & vite",
     "start": "npm run build && node server/index.ts"

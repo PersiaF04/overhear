@@ -1,22 +1,12 @@
 // Sign-in end to end: create an account by the emailed link, sign in with the password, add a passkey (Chrome's virtual
 // authenticator) and sign in with it alone. Emails come from the server log (OVERHEAR_MAIL_CONSOLE=1, e2e/server.ts).
-import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
+import { mailLink } from "./server.ts";
 
 const base = () => process.env.E2E_BASE_URL!;
 const EMAIL = `ana.${Date.now()}@example.com`, PASSWORD = `tulip river ${Date.now()} window`;
 
-/** The newest sign-in link printed for this address. */
-async function linkFor(email: string): Promise<string> {
-  for (let i = 0; i < 50; i++) {
-    const log = readFileSync(process.env.E2E_SERVER_LOG!, "utf8");
-    const at = log.lastIndexOf(`mail to ${email}`);
-    const m = at >= 0 ? /(http\S+\/account\/password\?token=\S+)/.exec(log.slice(at)) : null;
-    if (m) return m[1];
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error(`no email for ${email}`);
-}
+const linkFor = (email: string) => mailLink(process.env.E2E_SERVER_LOG!, email);
 const form = (page: Page) => page.getByRole("form", { name: "Sign in with email" });
 const menu = (page: Page) => page.getByRole("button", { name: "Sign in", exact: true }).first();
 async function signOut(page: Page) {

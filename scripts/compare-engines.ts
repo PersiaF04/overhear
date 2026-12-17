@@ -1,22 +1,25 @@
 // Lean vs full on the same conversation (#226, docs/lean-mode.md). Against a running server:
-//   node scripts/compare-engines.ts http://localhost:8787 [--source live|replay] [--speed 1] [--out docs/lean-mode-report.md]
+//   node scripts/compare-engines.ts http://localhost:8787 [--source live|replay] [--speed 1] [--out docs/lean-mode-report.md] [--check]
 // live (default): a fresh room per mode; the demo's people join and say its lines through POST /utterances on the demo's
 // timing, so the live agents run (a real key: OVERHEAR_MODEL=api + ANTHROPIC_API_KEY). Drawing cards are approved as
 // they come, the recap is asked for once, then usage.byAgent, notes and drawings are read back.
 // replay: the recorded demo (no model calls), to check the script offline. OVERHEAR_CREATE_TOKEN is sent if set.
+// --check (CI, #234): exit 1 unless both modes behaved (server/compare/check.ts); meant for a live run on OVERHEAR_MODEL=fake.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import type { EngineMode, Participant, RoomState } from "../src/shared/contract.ts";
+import { checkModes } from "../server/compare/check.ts";
 import { renderReport, skeletonSvg, type ModeResult } from "../server/compare/report.ts";
 import { busy, drawingsOf, replayEndMs, toApprove } from "../server/compare/watch.ts";
 import { SCRIPTS } from "../server/replay/demo.ts";
 
 const args = process.argv.slice(2);
+const check = args.includes("--check") && !!args.splice(args.indexOf("--check"), 1);
 const flag = (name: string, d: string) => { const i = args.indexOf(name); return i < 0 ? d : args.splice(i, 2)[1]; };
 const source = flag("--source", "live") as ModeResult["source"], speed = Number(flag("--speed", "1")), out = flag("--out", "docs/lean-mode-report.md");
 const server = args[0]?.replace(/\/$/, "");
 if (!server || (source !== "live" && source !== "replay") || !(speed > 0)) {
-  console.error("usage: compare-engines.ts <server-url> [--source live|replay] [--speed 1] [--out docs/lean-mode-report.md]");
+  console.error("usage: compare-engines.ts <server-url> [--source live|replay] [--speed 1] [--out docs/lean-mode-report.md] [--check]");
   process.exit(2);
 }
 const demo = SCRIPTS.demo;
@@ -80,3 +83,9 @@ async function runMode(engine: EngineMode): Promise<ModeResult> {
 const results = [await runMode("ai"), await runMode("lean")];
 writeFileSync(out, renderReport(results, { date: new Date().toISOString().slice(0, 10), server, speed: source === "replay" ? 1 : speed }));
 console.log(`wrote ${out}`);
+if (check) {
+  const problems = checkModes(results);
+  for (const p of problems) console.error(`check failed: ${p}`);
+  if (problems.length) process.exit(1);
+  console.log("check passed: both modes ran the demo");
+}

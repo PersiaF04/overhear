@@ -9,7 +9,7 @@ Running the same conversation through both modes lets us compare cost and qualit
 
 ## Status
 
-The switch (#224), the gate (#227), the lean Architect (#228), the lean Sketcher (#229), template screens (#230) cheaper models with prompt caching and the template recap (#231) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #232-#233: local speech. #226 measures the two modes side by side (below).
+The switch (#224), the lean Architect (#228), the lean Sketcher (#229), template screens (#230) cheaper models with prompt caching and the template recap (#231) are in. Everything else in a lean room still runs today's pipeline. The rest arrives in #232-#233: local speech. #226 measures the two modes side by side (below).
 
 ## Choosing the mode
 
@@ -17,20 +17,12 @@ The switch (#224), the gate (#227), the lean Architect (#228), the lean Sketcher
 - **Per room (the host):** `POST /api/rooms/:id/engine { participantId, engine: "ai" | "lean" }` returns 204. A non-host gets 403, and any other value gets 400. The room's setting overrides the server default and shows as `RoomState.engine`. If it's absent, the room follows the server default.
 - **Replay:** `POST /api/rooms/:id/replay { script: "demo", engine: "lean", participantId }` sets the room's engine (host only), then plays the demo. That runs one conversation through either mode.
 
-## Gate
+## No gate
 
-In a lean room, the Sketcher and the Architect run only when there's something to draw (#227). Before a batch run (3 new lines, or 8 s of quiet), each one checks the lines said since its own last run against its word list in `server/agents/gate.ts`:
-
-- **Sketcher:** UI words, such as screen, page, button, login, dashboard, list, form, mobile, tab, card and onboarding.
-- **Architect:** system words, such as API, backend, database, queue, service, flow, step, webhook, auth, then and after.
-
-Words match whole, in any case, with an optional plural "s", so "tab" doesn't match "tablet". If nothing matches, the run is skipped: no model call, and the chip never says "thinking". It keeps what it showed before, which is "listening" until the agent's first run.
-
-- A directive ("Helper, ...") and a nudge ("run the agents now") always run.
-- The Scribe is never gated.
-- In `ai` mode, nothing is gated.
-
-Skips are counted on each agent's line in `RoomState.usage.byAgent` (`skipped`, docs/usage.md) so the comparison (#226) can show what the gate saves. To widen or narrow the gate, edit the word lists.
+Lean rooms used to run the Sketcher and the Architect only when a line had a UI or system word (#227). That was taken
+out: a conversation about a product rarely uses those words, so rooms got no drawings. Now every batch run (3 new lines,
+or 8 s of quiet) runs every agent in both modes, so drawings come as people talk. Lean still saves through its layout
+engines, templates, cheaper models with prompt caching and the template recap.
 
 ## Lean Architect
 
@@ -104,13 +96,12 @@ node scripts/compare-engines.ts http://localhost:8787 --source replay   # offlin
 
 - **Live (the default)** is the real comparison. The demo's people join, and they say its lines through
   `POST /utterances` on the demo's timing (`--speed 2` halves the waits, but it batches more lines per run). So the
-  coordinator, the gate, the templates and the models all run as they would in a meeting. The host approves each
-  drawing card as it arrives, so later turns revise it, and asks for the recap once at the end.
+  coordinator, the templates and the models all run as they would in a meeting. Drawings land as they arrive, so
+  later turns revise them, and the host asks for the recap once at the end.
 - **Replay** plays the recorded agent outputs and pauses the live agents, so nothing is measured. It shows that the
   script and the report work with no key.
 - **CI (`--check`, #234):** the `e2e` job runs the live demo at `--speed 20` against a server on `OVERHEAR_MODEL=fake`
-  in both modes (about 35 s). `server/compare/check.ts` then fails the job unless every agent ran in full mode, the
-  lean gate skipped batches, lean made fewer model calls than full mode, and the lean recap used its template. The
+  in both modes (about 35 s). `server/compare/check.ts` then fails the job unless every agent ran in full mode, lean made fewer model calls than full mode, and the lean recap used its template. The
   fake model draws nothing, so this guards the toggle's plumbing, not the drawings.
 - **Report:** what's real and what's recorded; runs, skips, tokens and an estimated $ per mode and per agent, from
   `usage.byAgent` (docs/usage.md); then each mode's notes and final drawings side by side. Prices are in one table,
@@ -123,4 +114,10 @@ node scripts/compare-engines.ts http://localhost:8787 --source replay   # offlin
 
 ## For code
 
-`engineFor(room)` in `server/engine.ts` is the one place that decides the mode, and every lean change branches on it. A drawing agent's lean variant is a `LeanDef` in `LEAN` (`server/agents/lean.ts`), keyed by agent id: its system prompt, how its own drawings are shown to it, how its reply becomes elements and, optionally, a `template` that draws from the new lines with no model call (batch runs only). The coordinator picks it with `engineFor(room) === "lean"`, after the gate. Every model call made for a room carries `RunInput.engine`, so usage can be split by mode.
+`engineFor(room)` in `server/engine.ts` is the one place that decides the mode, and every lean change branches on it. A drawing agent's lean variant is a `LeanDef` in `LEAN` (`server/agents/lean.ts`), keyed by agent id: its system prompt, how its own drawings are shown to it, how its reply becomes elements and, optionally, a `template` that draws from the new lines with no model call (batch runs only). The coordinator picks it with `engineFor(room) === "lean"`. Every model call made for a room carries `RunInput.engine`, so usage can be split by mode.
+
+## Who is speaking
+
+Lean rooms have no speaker separation in the browser: a laptop mic hears everyone near it. So a browser mic's lines
+read "Ana's session", not "Ana". Shared-mic voices ("Speaker 2") keep their own names. The server sends every room's
+effective engine to browsers (`RoomState.engine`, filled with the server default when the host has not chosen).

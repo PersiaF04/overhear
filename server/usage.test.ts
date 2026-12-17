@@ -137,16 +137,6 @@ test("usage: a run the daily cap refused gives the room its run back, so the roo
   assert.equal(rooms.get(id)!.usage!.runs, 0);
 });
 
-test("usage: #227 counts gate skips per agent and mode on byAgent, without touching runs", () => {
-  const { rooms, id, usage } = setup();
-  rooms.update(id, (r) => { r.engine = "lean"; });
-  const skip = usage.skip; // passed unbound as CoordinatorOptions.onSkip
-  skip(id, "sketcher"); skip(id, "sketcher"); skip(id, "architect"); skip("gone", "sketcher");
-  const u = rooms.get(id)!.usage!;
-  assert.equal(u.runs, 0);
-  assert.deepEqual(u.byAgent!.map((l) => [l.agent, l.engine, l.model, l.skipped, l.runs]), [["sketcher", "lean", undefined, 2, 0], ["architect", "lean", undefined, 1, 0]]);
-});
-
 test("usage: #226 each call lands on its agent, mode and model line with the API's tokens", async () => {
   const rooms = createRooms(); const id = rooms.createRoom("U").id;
   const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: () => false, env: {} });

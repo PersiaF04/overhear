@@ -22,14 +22,14 @@ At a hackathon the best ideas are said out loud and lost the moment someone stop
 - **Sketcher** draws mockups of what you're describing on a shared Excalidraw canvas.
 - **Architect** draws the architecture and flows.
 
-Nothing lands on the shared canvas until it's approved (by the host, or by everyone). Say "helper, ..." to steer an agent mid-task.
+Drawings land on the shared canvas as you talk, with no approval step. Only a build waits: "Engineer, build it" shows **Build it** / **Don't build it** (decided by the host, or by everyone). Say "helper, ..." to steer an agent mid-task.
 
 Two fixed names you can talk to ([docs/build-steering.md](docs/build-steering.md)):
 
 | Say | Who | Does |
 |---|---|---|
 | "Helper, ..." | **Helper** | Draws: steers the Scribe, Sketcher and Architect ("Helper, draw the login screen") |
-| "Engineer, ..." | **Engineer** | Builds: "Engineer, build it" puts a **Build the app** card in Approvals; once the app is live, "Engineer, make it dark" changes it straight away |
+| "Engineer, ..." | **Engineer** | Builds: "Engineer, build it" puts a **Build the app** card in the Build tab with **Build it** / **Don't build it**; once the app is live, "Engineer, make it dark" changes it straight away |
 
 Only the first word counts (after an optional "hey"): "we need an engineer for this" triggers nothing.
 
@@ -62,6 +62,7 @@ When several people share one laptop mic, run this on that laptop instead of pre
 
 1. `voice/.venv/Scripts/pip install -r voice/requirements.txt`, and put `ELEVENLABS_API_KEY` in `voice/.env`.
 2. `voice/.venv/Scripts/python voice/shared_mic.py --room ABCDE [--server http://localhost:8787]`. Ctrl+C stops it.
+   On Windows, `powershell -File scripts/shared-mic.ps1 ABCDE` does both steps (it sets up `voice/.venv` the first time).
 
 Each voice joins the room as Speaker 1, Speaker 2, ... with its own mute button (the agents ignore muted speakers). Audio streams to ElevenLabs realtime speech-to-text (`scribe_v3_live`, `diarize=true`), so each line shows up after a short pause; `--batch` uses the old ~12 s chunks, in which ElevenLabs renumbers speakers every chunk. Realtime speaker ids hold all session; for stable speakers in `--batch` also install `voice/requirements-speakers.txt` (SpeechBrain's ECAPA voice model, CPU only, ~80 MB on first run): each chunk's voices are then matched to the session's known voices by cosine similarity (`OVERHEAR_SPEAKER_THRESHOLD`, default 0.75). Without it, speaker numbers may shift between chunks. Echo guard: a heard line that closely matches something Overhear or another participant said in the last minute (the spoken-mode lines, Researcher posts) is dropped, so the helper's voice doesn't come back as a speaker. It matches text, not audio: a person repeating a recent line word for word is dropped too. None of the hackathon partners offer diarization, so this uses ElevenLabs. Anyone in the room can tap a speaker and say "That's me" to take that voice's lines as their own ([docs/shared-mic.md](docs/shared-mic.md)).
 

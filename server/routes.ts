@@ -6,7 +6,10 @@ import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
 import { exportRoom, mustConsent, privacyActions } from "./privacy.ts";
 import { toMarkdown, withOrigin } from "./recap/recap.ts";
-import { isEngine } from "./engine.ts";
+import { engineFor, isEngine } from "./engine.ts";
+
+/** What browsers get: the room with the engine it actually runs (its own choice, else the server default), so lean rooms can show it. */
+const forClient = (s: RoomState): RoomState => ({ ...s, engine: engineFor(s) });
 import { audioType } from "./tts.ts";
 
 export type Replay = (roomId: string, script: string) => void | Promise<void>;
@@ -252,7 +255,7 @@ export function createRoutes(deps: RouteDeps) {
   function events(req: IncomingMessage, res: ServerResponse, roomId: string, pid: string | null, device: string | null): void {
     // no-transform + x-accel-buffering ask proxies not to compress or buffer; the UI also polls if the stream stalls.
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", connection: "keep-alive" });
-    const push = (s: RoomState) => res.write(`event: state\ndata: ${JSON.stringify(s)}\n\n`);
+    const push = (s: RoomState) => res.write(`event: state\ndata: ${JSON.stringify(forClient(s))}\n\n`);
     push(rooms.get(roomId)!);
     // #119: a deleted room tells its streams, then closes them.
     const unsubscribe = rooms.subscribe(roomId, push, () => { res.write("event: deleted\ndata: {}\n\n"); res.end(); done(); });
@@ -372,7 +375,7 @@ export function createRoutes(deps: RouteDeps) {
       const [, roomId, section, proposalId, voteSeg, ghSeg] = m;
       const state = rooms.get(roomId);
       if (!state) return send(res, 404, { error: "room not found" });
-      if (req.method === "GET" && !section) return send(res, 200, state);
+      if (req.method === "GET" && !section) return send(res, 200, forClient(state));
       if (req.method === "GET" && section === "export") {
         const hk = req.headers["x-overhear-key"];
         const room = exportRoom(rooms, roomId, url.searchParams.get("participantId"), typeof hk === "string" ? hk : url.searchParams.get("key") ?? undefined);

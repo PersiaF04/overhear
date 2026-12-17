@@ -58,11 +58,11 @@ test("plays the whole demo in order with well-formed outputs", () => {
   const idx = (pred: (c: Call) => boolean) => calls.findIndex(pred);
   const secondDirective = idx((c) => c.op === "utterance" && c.text!.includes("agents panel on the right"));
   assert.ok(idx((c) => c.proposal?.title === "Editor screen, revised") > secondDirective);
-  // Agent statuses go thinking -> drawing -> waiting around each proposal.
+  // Agent statuses go thinking -> drawing -> listening around each proposal.
   const arch = calls.filter((c) => c.agent?.id === "architect").map((c) => c.agent!.state);
-  assert.deepEqual(arch, ["listening", "thinking", "drawing", "waiting"]);
+  assert.deepEqual(arch, ["listening", "thinking", "drawing", "listening"]);
   const sketch = calls.filter((c) => c.agent?.id === "sketcher").map((c) => c.agent!.state);
-  assert.deepEqual(sketch.slice(1, 5), ["interrupted", "thinking", "drawing", "waiting"]);
+  assert.deepEqual(sketch.slice(1, 5), ["interrupted", "thinking", "drawing", "listening"]);
   // Proposals are well-formed: unique ids, arrows bound to existing elements.
   for (const p of proposals) {
     const ids = p.elements.map((e) => e.id);

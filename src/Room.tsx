@@ -140,7 +140,7 @@ function PhoneRoom(props: Parameters<typeof TopBar>[0]) {
   const [tab, setTab] = useState<Tab>("talk");
   const speech = useSpeech(props.room.id, props.me?.id ?? null);
   const pending = props.room.proposals.filter((p) => p.status === "pending").length;
-  const tabs: [Tab, string][] = [["talk", "Talk"], ["canvas", "Canvas"], ["approve", pending ? `Approve (${pending})` : "Approve"], ["notes", "Notes"]];
+  const tabs: [Tab, string][] = [["talk", "Talk"], ["canvas", "Canvas"], ["approve", pending ? `Build (${pending})` : "Build"], ["notes", "Notes"]];
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <div className="relative z-40 h-14 shrink-0 [&>header]:h-full [&>header]:gap-2 [&>header]:px-3"><TopBar {...props} /></div>

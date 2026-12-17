@@ -414,9 +414,16 @@ export function createRooms(opts: RoomsOptions = {}) {
       const said = new Set(room.transcript.flatMap((u) => [u.id, u.text]));
       const p: Proposal = { ...np, basedOn: np.basedOn.filter((x) => said.has(x)), id: id("item"), status: "pending", votes: {}, createdAt: now() };
       room.proposals.push(p);
-      sweep(room); // a revision of a drawing that changed while the agent was drawing never shows as pending
+      sweep(room); // a revision of a drawing that changed while the agent was drawing never lands
+      // Drawings and notes land as they are made, no vote; only a build card waits for a decision.
+      if (np.kind !== "build" && p.status === "pending") {
+        p.status = "approved";
+        land(room, p);
+        if (p.revises) sweep(room);
+      }
       const agent = room.agents.find((a) => a.id === np.agentId);
-      if (agent) agent.log = [...agent.log ?? [], { at: now(), text: `${np.kind === "build" ? "Proposed" : "Drew"} "${np.title}": waiting for approval` }].slice(-AGENT_LOG);
+      const line = np.kind === "build" ? `Proposed "${np.title}": waiting for a decision` : p.status === "approved" ? `Drew "${np.title}"` : `Dropped "${np.title}": the drawing changed meanwhile`;
+      if (agent) agent.log = [...agent.log ?? [], { at: now(), text: line }].slice(-AGENT_LOG);
       changed(room);
       return p;
     },

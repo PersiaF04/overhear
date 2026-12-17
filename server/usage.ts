@@ -116,8 +116,6 @@ export function createUsage({ get, setUsage, ownKey, env = process.env, trial = 
         return u && u.runs > u.limits.runs ? Promise.reject(new RoomError(429, `This room has used its ${u.limits.runs} AI runs.`)) : run(input);
       };
     },
-    /** CoordinatorOptions.onSkip: one drawing run the lean gate skipped (no model call), on the agent's line (#226). */
-    skip(roomId: string, agentId: string): void { bump(roomId, {}, { key: { agent: agentId, engine: engineFor(get(roomId)) }, add: { skipped: 1 } }); },
     /** Call where a build starts: throws the plain-words 429 when capped, else counts it. */
     startBuild(roomId: string): void { check(roomId, "builds"); checkTrial(roomId, "builds"); bump(roomId, { builds: 1 }); },
     /** Host only (the route checks): lowers the caps, never above the server max for this room. */

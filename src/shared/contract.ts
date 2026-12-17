@@ -26,17 +26,40 @@ export interface Participant {
   userId?: string;
 }
 
-/** #94: someone signed in with GitHub or Google (docs/accounts-signin.md). Optional: guests join by link without one. */
+/** #94: someone signed in with GitHub, Google, a password or a passkey (docs/accounts-signin.md). Optional: guests join by link without one. */
 export interface User {
   /** Overhear's own opaque id, not the provider's. */
   id: string;
   name: string;
   email?: string;
   avatarUrl?: string;
+  /** This account can sign in with email and password. */
+  hasPassword?: boolean;
 }
 
 /** #94: the sign-in providers this server can offer (only those configured from env). */
 export type AuthProvider = "github" | "google";
+
+/** GET /api/auth/providers: the sign-in methods this server offers. Nothing offered = sign-in is off: hide every control. */
+export interface AuthOptions {
+  providers: AuthProvider[];
+  /** Email and password (sign-up and reset by an emailed link). */
+  email?: boolean;
+  /** Passkeys (WebAuthn): sign in with one; signed-in people can add them. */
+  passkeys?: boolean;
+}
+
+/** One passkey on your account (GET /api/me/passkeys). Never includes the key itself. */
+export interface PasskeySummary {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsedAt?: number;
+}
+
+/** Password length (NIST 800-63B): no other composition rules; known-breached passwords are refused. */
+export const PASSWORD_MIN = 12;
+export const PASSWORD_MAX = 128;
 
 /** #94: one entry of GET /api/me/rooms: a room you hosted or joined while signed in. */
 export interface MyRoom {
@@ -502,7 +525,7 @@ export const API = {
   /** #119 GET ?participantId=...&key=... (or the x-overhear-key header) -> RoomState as a JSON download (members only, 403 otherwise).
    * Never includes join keys or account tokens. */
   exportData: (roomId: string) => `/api/rooms/${roomId}/export`,
-  /** #94 GET -> { providers: AuthProvider[] }. Empty = sign-in is off on this server: hide every sign-in control. */
+  /** #94 GET -> AuthOptions. Nothing offered (no providers, no email, no passkeys) = sign-in is off: hide every sign-in control. */
   authProviders: "/api/auth/providers",
   /** #94 GET ?returnTo=/r/abcde -> 302 to the provider (a full-page navigation, not fetch). returnTo: a path on this site, default "/". */
   authStart: (provider: AuthProvider) => `/api/auth/${provider}/start`,
@@ -519,6 +542,26 @@ export const API = {
   /** #94 POST -> { participantId, key }: your join key for a room you joined while signed in, on any device;
    * store it like a join reply. 401 when not signed in, 404 if you haven't joined that room signed in. */
   myKey: (roomId: string) => `/api/me/rooms/${roomId}/key`,
+  /** POST { email, returnTo? } -> 204, always (whether or not there is an account: no one can probe for emails), 429 { error } when
+   * asked too often. Emails a link to <PUBLIC_URL>/account/password?token=...: it creates the account, or sets a new password. */
+  emailLink: "/api/auth/email",
+  /** GET ?token= -> { email, newAccount, returnTo } for the page behind the link; 400 { error } when it is used, expired or changed.
+   * POST { token, password, name? } -> 204 and the session cookie: sets the password, verifies the email and signs out every
+   * other device. 400 { error } in plain words (too short, found in a data breach, expired link). Each link works once. */
+  password: "/api/auth/password",
+  /** POST { email, password } -> 204 and the session cookie. 401 { error } (the same for an unknown email and a wrong password),
+   * 429 { error } after too many tries. */
+  login: "/api/auth/login",
+  /** POST -> PublicKeyCredentialRequestOptionsJSON (and a short-lived challenge cookie): pass it to startAuthentication(). */
+  passkeyOptions: "/api/auth/passkey/options",
+  /** POST { response } (what startAuthentication() returned) -> 204 and the session cookie; 401 { error } if it doesn't check out. */
+  passkeyLogin: "/api/auth/passkey",
+  /** GET -> { passkeys: PasskeySummary[] }. POST { response, name? } (what startRegistration() returned) -> 200 PasskeySummary. 401 when not signed in. */
+  myPasskeys: "/api/me/passkeys",
+  /** POST -> PublicKeyCredentialCreationOptionsJSON for startRegistration(). Signed in only. */
+  myPasskeyOptions: "/api/me/passkeys/options",
+  /** POST -> 204: removes that passkey. 404 if it isn't yours. */
+  removePasskey: (id: string) => `/api/me/passkeys/${encodeURIComponent(id)}/delete`,
   /** #122 POST { email, note? } with content-type: application/json (415 otherwise) -> 204 (also 204 if already on the list). email max 254 chars, note max 280.
    * 400 { error } in plain words for a bad email or note; 429 { error } after 5 sign-ups an hour from one IP. */
   waitlist: "/api/waitlist",

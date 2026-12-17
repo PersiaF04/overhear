@@ -70,6 +70,23 @@ or `OVERHEAR_MAIL_CONSOLE=1` for local work, which prints each email to the serv
   other way round: an emailed link for a Google account's email adds a password to it). GitHub's email isn't verified, so
   it never links.
 
+## Passkeys
+
+On whenever `PUBLIC_URL` is set (`OVERHEAR_PASSKEYS=0` turns them off): a passkey belongs to that host name, so changing
+the domain means everyone adds their passkeys again. Built on `@simplewebauthn/server` (MIT); `GET /api/auth/providers`
+says `"passkeys": true`.
+
+- **Add one** while signed in any other way: `POST /api/me/passkeys/options`, `startRegistration()` in the browser, then
+  `POST /api/me/passkeys { response, name? }`. Discoverable (resident) credentials with user verification required, since a
+  passkey stands in for the password: the device checks a fingerprint, face or PIN. Attestation "none": we don't ask
+  which device it is, only for its public key. Up to 20 per account; one passkey can't be on two accounts.
+- **Sign in** with no email typed: `POST /api/auth/passkey/options`, `startAuthentication()`, `POST /api/auth/passkey { response }`.
+  The browser offers this site's passkeys only; a look-alike site's origin is refused, which is why passkeys can't be phished.
+- The challenge travels in `__Host-overhear_webauthn` (signed, 5 minutes) and is accepted once, so a captured response
+  can't be replayed (synced passkeys always report signature counter 0, so the counter alone wouldn't catch it).
+- `GET /api/me/passkeys` lists name, created and last used; `POST /api/me/passkeys/:id/delete` removes one. Stored per
+  account in `data/users.json`: the credential id, its public key, counter and transports. No private key ever reaches us.
+
 ## The session cookie
 
 `__Host-overhear_session`: `HttpOnly; Secure; SameSite=Lax; Path=/`, valid 30 days. It holds only the user id, the

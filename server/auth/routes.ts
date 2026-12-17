@@ -7,6 +7,7 @@ import { createUsers, type Users } from "./users.ts";
 import { createEmailFlow, type EmailFlow, type Out } from "./emailFlow.ts";
 import { createLimiter } from "./limiter.ts";
 import { mailerFromEnv, type Mailer } from "./mail.ts";
+import { createPasskeys, type Passkeys } from "./passkeys.ts";
 import type { TextFetch } from "./password.ts";
 import { clientAddress } from "../ops/errors.ts";
 
@@ -18,7 +19,7 @@ export interface AuthRooms {
   /** This user's participant in the room with their key, (re)registered so it works; undefined if they never joined signed in. */
   keyFor?(roomId: string, userId: string, key: (participantId: string) => string): { participantId: string; key: string } | undefined;
 }
-export interface Auth { sessions: Sessions; users: Users; oauth: OAuth; email?: EmailFlow }
+export interface Auth { sessions: Sessions; users: Users; oauth: OAuth; email?: EmailFlow; passkeys?: Passkeys }
 /** For tests: the mailer, a breach-check fetch and a cheaper scrypt cost. */
 export interface AuthTestHooks { mailer?: Mailer; http?: TextFetch; logN?: number }
 
@@ -29,7 +30,9 @@ export function authFromEnv(env: Record<string, string | undefined>, usersFile =
   if (secret.length < 32) { console.warn("auth: sign-in is off: set OVERHEAR_SESSION_SECRET (32+ characters)"); return undefined; }
   const sessions = createSessions(secret), users = createUsers(usersFile), limiter = createLimiter();
   const email = mailer && createEmailFlow({ users, sessions, mailer, limiter, http: hooks.http, logN: hooks.logN });
-  return { sessions, users, oauth: createOAuth({ clients, sessions, users, fetch }), ...(email ? { email } : {}) };
+  // Passkeys are bound to the site's host name, so they need PUBLIC_URL. OVERHEAR_PASSKEYS=0 turns them off.
+  const passkeys = env.PUBLIC_URL && env.OVERHEAR_PASSKEYS !== "0" ? createPasskeys({ users, sessions, publicUrl: env.PUBLIC_URL }) : undefined;
+  return { sessions, users, oauth: createOAuth({ clients, sessions, users, fetch }), ...(email ? { email } : {}), ...(passkeys ? { passkeys } : {}) };
 }
 
 /** The signed-in user id, if the cookie checks, the account still exists and no password change has ended this session since. */
@@ -81,7 +84,7 @@ export function createAuthRoutes(auth: Auth | undefined, rooms: AuthRooms, publi
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? "/", "http://x"), path = url.pathname, post = req.method === "POST";
-    if (path === "/api/auth/providers" && req.method === "GET") return send(res, 200, { providers: auth?.oauth.providers() ?? [], ...(auth?.email ? { email: true } : {}) });
+    if (path === "/api/auth/providers" && req.method === "GET") return send(res, 200, { providers: auth?.oauth.providers() ?? [], ...(auth?.email ? { email: true } : {}), ...(auth?.passkeys ? { passkeys: true } : {}) });
     if (!auth) return send(res, path.startsWith("/api/me") ? 401 : 404, { error: path.startsWith("/api/me") ? "not signed in" : "sign-in is off on this server" });
     // Cookies are SameSite=Lax; also refuse a POST that says it comes from another site (host only: the dev proxy changes ports).
     if (post && req.headers.origin && hostOf(req.headers.origin) !== hostOf(originOf(req))) return send(res, 403, { error: "wrong origin" });
@@ -92,6 +95,8 @@ export function createAuthRoutes(auth: Auth | undefined, rooms: AuthRooms, publi
     if (auth.email && path === "/api/auth/password" && req.method === "GET") return out(auth.email.peek(url.searchParams.get("token")));
     if (auth.email && path === "/api/auth/password" && post) return out(await auth.email.setPassword(await body(req), clientAddress(req)));
     if (auth.email && path === "/api/auth/login" && post) return out(await auth.email.login(await body(req), clientAddress(req)));
+    if (auth.passkeys && path === "/api/auth/passkey/options" && post) return out(await auth.passkeys.loginOptions());
+    if (auth.passkeys && path === "/api/auth/passkey" && post) return out(await auth.passkeys.login(await body(req), req.headers.cookie));
     const flow = /^\/api\/auth\/(github|google)\/(start|callback)$/.exec(path);
     if (flow && req.method === "GET") {
       const p = flow[1] as AuthProvider;
@@ -114,6 +119,14 @@ export function createAuthRoutes(auth: Auth | undefined, rooms: AuthRooms, publi
       return send(res, 204, undefined, { "set-cookie": auth.sessions.clear() });
     }
     if (path === "/api/me/rooms" && req.method === "GET") return send(res, 200, { rooms: mine(uid) });
+    const pk = /^\/api\/me\/passkeys(?:\/(options)|\/([^/]+)\/(delete))?$/.exec(path);
+    if (pk && auth.passkeys) {
+      if (!pk[1] && !pk[2] && req.method === "GET") return out(auth.passkeys.list(uid));
+      if (post && !/^application\/json\b/i.test(req.headers["content-type"] ?? "")) return send(res, 415, { error: "send JSON" });
+      if (pk[1] && post) return out(await auth.passkeys.addOptions(uid));
+      if (pk[3] && post) return out(auth.passkeys.remove(uid, decodeURIComponent(pk[2])));
+      if (!pk[1] && !pk[2] && post) return out(await auth.passkeys.add(uid, await body(req), req.headers.cookie));
+    }
     const km = /^\/api\/me\/rooms\/([^/]+)\/key$/.exec(path);
     if (km && post) {
       const derive = (pid: string) => auth.sessions.joinKey(km[1], pid, uid);

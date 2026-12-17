@@ -112,11 +112,16 @@ once to read the profile and then dropped. Rooms store only `userId` on the part
 participants (they stay in the room as a guest, keeping their key) and signs the browser out. Deleting a room is
 separate (docs/privacy.md).
 
-## UI (Devin)
+## UI
 
 - On load, `GET /api/auth/providers`; if empty, show nothing about accounts.
 - Otherwise, a quiet "Sign in" in the header with one button per provider (a link to `authStart`, with `returnTo`
   the current path). Signed in (`GET /api/me` → 200): avatar and name, with My rooms and Sign out.
 - My rooms: the list from `GET /api/me/rooms`; opening one calls `POST myKey` and stores the key as a join reply.
 - `?signin=failed` on return: a short "Sign-in didn't work. Try again." message.
+- With `email`: an email and password form, with "Forgot password?" and "Create an account" both asking for the emailed
+  link. `/account/password?token=` is the page behind it (name for a new account, password with a show toggle); it takes the
+  token out of the address bar on load.
+- With `passkeys` (and a browser that supports WebAuthn): "Sign in with a passkey"; signed in, a Sign-in section lists
+  passkeys with Add and Remove, and "Set a password" / "Change password" emails the link to the account's address.
 - The join screen never requires sign-in.

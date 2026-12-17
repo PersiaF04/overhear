@@ -111,6 +111,14 @@ export function createRoutes(deps: RouteDeps) {
       if (u) deps.usage?.refresh?.(id); // someone signed in raises the trial caps a little (server/trial.ts trialFor)
       return { ...p, key: rooms.keyOf(p.id) };
     },
+    /** #236: signed in after joining as a guest (readAs proved the participant's key): link them, raising the trial caps. */
+    link: (id, b, _res, _extra, req) => {
+      const u = deps.signedIn?.(req);
+      if (!u) throw new RoomError(401, "Sign in first.");
+      const out = rooms.linkUser(id, str(b, "participantId"), { id: u.id, key: (pid) => u.key(id, pid) });
+      deps.usage?.refresh?.(id);
+      return out;
+    },
     listening: (id, b, res) => {
       if (typeof b.listening !== "boolean") throw new RoomError(400, "listening must be a boolean");
       if (b.listening) { mustConsent(rooms.get(id)!, str(b, "participantId")); deps.usage?.checkTrial?.(id, "listenSeconds"); }

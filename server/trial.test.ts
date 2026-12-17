@@ -6,7 +6,7 @@ import { createRooms, RoomError } from "./room.ts";
 import { createRoutes, type RouteDeps } from "./routes.ts";
 import { createUsage } from "./usage.ts";
 import { listenClock, siteLinks, trialFor, trialFromEnv } from "./trial.ts";
-import { TRIAL_LIMIT_MESSAGE } from "../src/shared/contract.ts";
+import { TRIAL_LIMIT_MESSAGE, TRIAL_LIMIT_SIGNED_IN_MESSAGE } from "../src/shared/contract.ts";
 
 async function serve(deps: Partial<RouteDeps>, fn: (url: string) => Promise<void>) {
   const srv = createServer(createRoutes({ rooms: createRooms(), ...deps }));
@@ -132,7 +132,31 @@ test("trial limits on: a signed-in room is never limited; someone signing in rai
   assert.deepEqual([rooms.get(trial)!.usage!.trial, rooms.get(trial)!.usage!.capped, rooms.get(trial)!.tier],
     [{ listenSeconds: 120, builds: 2, changes: 6 }, undefined, "trial"]);
   usage.startBuild(trial); usage.startBuild(trial);
-  assert.throws(() => usage.startBuild(trial), /Free trial limit reached/);
+  assert.deepEqual(refused(() => usage.startBuild(trial)), [429, TRIAL_LIMIT_SIGNED_IN_MESSAGE], "signing in again adds nothing more");
   listen(trial, 1);
   assert.equal(rooms.get(trial)!.usage!.capped, "trial");
+});
+
+test("trial: a guest who signs in after joining is linked by POST /link, raising the caps; their key becomes the account's", async () => {
+  const { rooms, usage, trial, listen } = setup(ON);
+  const ana = listen(trial, 1), guestKey = rooms.keyOf(ana.id)!;
+  const bo = rooms.join(trial, "Bo"), voice = rooms.join(trial, "Voice 1", "shared-mic-speaker");
+  assert.equal(rooms.get(trial)!.usage!.capped, "trial");
+  assert.deepEqual(refused(() => usage.checkTrial(trial, "listenSeconds")), [429, TRIAL_LIMIT_MESSAGE], "a guest-only room: sign in");
+  let who: typeof user | undefined;
+  await serve({ rooms, usage, signedIn: () => who }, async (url) => {
+    const link = (pid: string, key = rooms.keyOf(pid)!) => fetch(`${url}/api/rooms/${trial}/link`,
+      { method: "POST", headers: { "x-overhear-key": key }, body: JSON.stringify({ participantId: pid }) });
+    assert.equal((await link(ana.id)).status, 401, "not signed in");
+    who = user;
+    assert.equal((await link(ana.id, "wrong")).status, 403, "someone else's person");
+    assert.equal((await link(voice.id)).status, 400, "a shared-mic voice");
+    const r = await link(ana.id);
+    assert.deepEqual(await r.json(), { participantId: ana.id, key: "k" });
+    assert.deepEqual((await (await link(ana.id, "k")).json()), { participantId: ana.id, key: "k" }, "again: the same");
+    assert.equal((await link(bo.id)).status, 409, "the account is already in this room as Ana");
+  });
+  assert.equal(rooms.get(trial)!.participants.find((p) => p.id === ana.id)!.userId, "u1");
+  assert.deepEqual([rooms.keyMatches(ana.id, "k"), rooms.keyMatches(ana.id, guestKey)], [true, false]);
+  assert.deepEqual([rooms.get(trial)!.usage!.trial?.listenSeconds, rooms.get(trial)!.usage!.capped], [120, undefined]);
 });

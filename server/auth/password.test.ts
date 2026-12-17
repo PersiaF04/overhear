@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, scryptSync } from "node:crypto";
 import { decoyHash, hashPassword, isBreached, passwordProblem, verifyPassword, type TextFetch } from "./password.ts";
 import { createLimiter } from "./limiter.ts";
 import { linkMail, mailerFromEnv, type PostFetch } from "./mail.ts";
 
 test("hash and verify: right, wrong, salted, unreadable", async () => {
   const h = await hashPassword("correct horse battery", 10);
-  assert.match(h, /^scrypt\$10\$8\$1\$[\w-]+\$[\w-]+$/);
+  assert.match(h, /^scrypt\$10\$8\$3\$[\w-]+\$[\w-]+$/);
   assert.equal(await verifyPassword("correct horse battery", h), true);
   assert.equal(await verifyPassword("correct horse batterY", h), false);
   assert.notEqual(await hashPassword("correct horse battery", 10), h, "a fresh salt each time");
@@ -15,8 +15,10 @@ test("hash and verify: right, wrong, salted, unreadable", async () => {
   assert.equal(await verifyPassword("anything", await decoyHash(10)), false);
 });
 
-test("the default is OWASP's N=2^17", async () => {
-  assert.match(await hashPassword("long enough pass"), /^scrypt\$17\$8\$1\$/);
+test("the default is OWASP's N=2^15, r=8, p=3; an older N=2^17, p=1 hash still verifies", async () => {
+  assert.match(await hashPassword("long enough pass"), /^scrypt\$15\$8\$3\$/);
+  const salt = Buffer.alloc(16, 1), old = scryptSync("long enough pass", salt, 32, { N: 2 ** 17, r: 8, p: 1, maxmem: 2 ** 28 });
+  assert.equal(await verifyPassword("long enough pass", `scrypt$17$8$1$${salt.toString("base64url")}$${old.toString("base64url")}`), true);
 });
 
 test("password rules: length, not the email, not one repeated character", () => {

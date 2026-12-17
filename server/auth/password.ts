@@ -11,10 +11,11 @@ const mem = (logN: number, r: number, p: number) => 256 * 2 ** logN * r * p;
 const scrypt = (pw: string, salt: Buffer, len: number, o: ScryptOptions) =>
   new Promise<Buffer>((ok, fail) => scryptCb(pw.normalize("NFKC"), salt, len, o, (e, k) => (e ? fail(e) : ok(k))));
 
-/** OWASP Password Storage Cheat Sheet: N=2^17, r=8, p=1 (128 MiB, a few hundred ms). Tests pass a cheaper logN. */
-export async function hashPassword(pw: string, logN = 17): Promise<string> {
-  const salt = randomBytes(16), key = await scrypt(pw, salt, 32, { N: 2 ** logN, r: 8, p: 1, maxmem: mem(logN, 8, 1) });
-  return `scrypt$${logN}$8$1$${salt.toString("base64url")}$${key.toString("base64url")}`;
+/** OWASP Password Storage Cheat Sheet: N=2^15, r=8, p=3, as strong as its N=2^17/p=1 but 32 MiB instead of 128, so four
+ *  sign-ins at once (node's thread pool) fit on a small server. Tests pass a cheaper logN. */
+export async function hashPassword(pw: string, logN = 15): Promise<string> {
+  const salt = randomBytes(16), key = await scrypt(pw, salt, 32, { N: 2 ** logN, r: 8, p: 3, maxmem: mem(logN, 8, 3) });
+  return `scrypt$${logN}$8$3$${salt.toString("base64url")}$${key.toString("base64url")}`;
 }
 
 /** false for a wrong password or a hash it can't read. Constant-time compare. */
@@ -29,7 +30,7 @@ export async function verifyPassword(pw: string, stored: string): Promise<boolea
 
 /** A hash of a password no one has, to spend the same time on an unknown email as on a known one. */
 let decoy: Promise<string> | undefined;
-export const decoyHash = (logN = 17) => (decoy ??= hashPassword(randomBytes(18).toString("base64url"), logN));
+export const decoyHash = (logN = 15) => (decoy ??= hashPassword(randomBytes(18).toString("base64url"), logN));
 
 /** What is wrong with this password in plain words, or null. Length only, plus the obvious: not your email. */
 export function passwordProblem(pw: unknown, email = ""): string | null {

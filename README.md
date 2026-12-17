@@ -55,6 +55,15 @@ When several people share one laptop mic, run this on that laptop instead of pre
 
 Each voice joins the room as Speaker 1, Speaker 2, ... with its own mute button (the agents ignore muted speakers). Audio streams to ElevenLabs realtime speech-to-text (`scribe_v3_live`, `diarize=true`), so each line shows up after a short pause; `--batch` uses the old ~12 s chunks, in which ElevenLabs renumbers speakers every chunk. Realtime speaker ids hold all session; for stable speakers in `--batch` also install `voice/requirements-speakers.txt` (SpeechBrain's ECAPA voice model, CPU only, ~80 MB on first run): each chunk's voices are then matched to the session's known voices by cosine similarity (`OVERHEAR_SPEAKER_THRESHOLD`, default 0.75). Without it, speaker numbers may shift between chunks. Echo guard: a heard line that closely matches something Overhear or another participant said in the last minute (the spoken-mode lines, Researcher posts) is dropped, so the helper's voice doesn't come back as a speaker. It matches text, not audio: a person repeating a recent line word for word is dropped too. None of the hackathon partners offer diarization, so this uses ElevenLabs. Anyone in the room can tap a speaker and say "That's me" to take that voice's lines as their own ([docs/shared-mic.md](docs/shared-mic.md)).
 
+### Local voice (optional Kokoro sidecar)
+
+Spoken replies come from ElevenLabs by default. To make them locally instead (no per-character cost), run the Kokoro-82M sidecar (Apache-2.0, CPU is enough) and start the room server with `OVERHEAR_TTS=local OVERHEAR_TTS_URL=http://127.0.0.1:8788`:
+
+1. A clean Python 3.10-3.12 venv: `py -3.12 -m venv voice/.tts`, then `voice/.tts/Scripts/pip install -r voice/requirements-tts.txt`. The file's comments give the exact commands (CPU torch first, then kokoro and misaki with `--no-deps`).
+2. `voice/.tts/Scripts/python voice/tts_server.py [--port 8788] [--voice bm_george]`. The first run downloads the weights (~330 MB) from Hugging Face.
+
+If the sidecar is down, the room stays silent, the same as with no ElevenLabs key. Licence: a plain `pip install kokoro` pulls in espeak-ng and phonemizer (GPL-3.0) and num2words (LGPL-2.1). We leave them out. `voice/kokoro_safe.py` stubs the espeak fallback, so a word outside misaki's dictionary is skipped instead of guessed, and it spells numbers itself (`voice/numwords.py`). The sidecar won't start if any of those packages can be imported (`OVERHEAR_TTS_STRICT=0` only warns).
+
 ### End-to-end tests
 
 `npm run build && npx playwright test` starts the real server (`e2e/server.ts`) on a free port with `OVERHEAR_AGENTS=off` and `OVERHEAR_MODEL=fake`, then runs `e2e/smoke.spec.ts` on desktop and iPhone 13 viewports: start a room, type a line, build, open the app, and a guest joins and sees the transcript. `OVERHEAR_MODEL=fake` is for tests only: builds return a fixed small page and agents a fixed "nothing to add". CI runs it in the `e2e` job.
@@ -68,6 +77,7 @@ flowchart LR
   T[Teammates] -->|talk, approve, steer| UI[Room UI<br/>React + Excalidraw]
   UI -->|own mic| WS[Browser speech recognition]
   UI <-->|lines, votes / room state via SSE| S[Room server<br/>Node 22]
+  S -.->|spoken lines, OVERHEAR_TTS=local| TTS[Local TTS sidecar<br/>optional, Python, Kokoro-82M]
   S --> C[Agent coordinator<br/>Scribe, Sketcher, Architect]
   C -->|claude -p| CL[Claude]
   C -->|notes, proposals| S

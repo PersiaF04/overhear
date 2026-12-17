@@ -1,0 +1,15 @@
+# Optional local voice sidecar (#233), voice/tts_server.py. Python 3.10-3.12, in its own clean venv:
+#   pip install --index-url https://download.pytorch.org/whl/cpu torch==2.16.0
+#   pip install --no-deps kokoro==0.9.4 misaki==0.9.4
+#   pip install -r voice/requirements-tts.txt
+# --no-deps keeps out misaki[en]'s espeakng-loader + phonemizer-fork (GPL-3.0) and num2words (LGPL-2.1);
+# voice/kokoro_safe.py stands in for them. Never `pip install kokoro` with its deps. Licences: see PR #233.
+transformers==5.27.1
+huggingface_hub==2.7.0
+loguru==0.8.0
+numpy==2.4.6
+attrs==26.1.0
+addict==2.4.0
+regex==2026.12.10
+spacy==3.8.21
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl

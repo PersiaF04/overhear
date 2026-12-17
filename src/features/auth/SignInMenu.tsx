@@ -22,6 +22,12 @@ export function SignInMenu() {
     void api.authProviders().then(setOptions).catch(() => setOptions({ providers: [] }));
     void api.me().then(setUser).catch(() => {});
   }, [failed]);
+  // #236: the trial line's "Sign in" button opens this menu.
+  useEffect(() => {
+    const show = () => setOpen(true);
+    addEventListener("overhear:open-signin", show);
+    return () => removeEventListener("overhear:open-signin", show);
+  }, []);
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
@@ -35,7 +41,8 @@ export function SignInMenu() {
   }, [open, user]);
 
   if (!options || !(options.providers.length || options.email || options.passkeys)) return null;
-  const signedIn = () => void api.me().then((u) => { setUser(u); setOpen(false); });
+  // #236: tells the room, which links this guest to the account (TrialNotice).
+  const signedIn = () => void api.me().then((u) => { setUser(u); setOpen(false); dispatchEvent(new Event("overhear:signed-in")); });
 
   async function openRoom(roomId: string) {
     try {

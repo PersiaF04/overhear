@@ -1,5 +1,5 @@
 // Typed helpers for every route in src/shared/contract.ts.
-import { API, type AccountKind, type AppKey, type ApprovalMode, type AuthOptions, type BuildMode, type ConnectedAccount, type ExportedIssue, type MyRoom, type Note, type PasskeySummary, type NoteKind, type Participant, type ParticipantId, type Proposal, type Recap, type RoomState, type User, type Utterance, type Vote } from "../shared/contract.ts";
+import { API, type AccountKind, type AppKey, type ApprovalMode, type AuthOptions, type BuildMode, type ConnectedAccount, type ExportedIssue, type MyRoom, type Note, type PasskeySummary, type NoteKind, type Participant, type ParticipantId, type Proposal, type Recap, type RoomState, type SiteLinks, type User, type Utterance, type Vote } from "../shared/contract.ts";
 
 /** Headers for a POST in a room: the secret this browser got when it joined (#54). */
 export function authHeaders(url: string): Record<string, string> {
@@ -142,6 +142,10 @@ export const api = {
     return res.ok ? (res.json() as Promise<User>) : null;
   },
   myRooms: () => getJson<{ rooms: MyRoom[] }>(API.myRooms),
+  /** #236: signed in after joining as a guest: link this person to the account (use linkSignedIn, which saves the new key). */
+  link: (roomId: string, participantId: string) => call<{ participantId: ParticipantId; key: string }>(API.link(roomId), { participantId }),
+  /** #236: the marketing site's pages (pricing for the trial line); each one absent when not configured. */
+  links: () => getJson<SiteLinks>(API.links),
   /** Your join key for a room you joined signed in, on any device — store it like a join reply. */
   myKey: (roomId: string) => call<{ participantId: ParticipantId; key: string }>(API.myKey(roomId), {}),
   logout: () => call<void>(API.logout, {}),
@@ -172,6 +176,15 @@ export function saveIdentity(roomId: string, id: Identity): void {
 }
 export const lastName = () => localStorage.getItem("overhear:name") ?? "";
 export const rememberName = (name: string) => localStorage.setItem("overhear:name", name);
+
+/** #236: links this browser's guest in the room to the signed-in account and keeps the account's key, which replaces
+ * the guest one. Does nothing without a saved identity; throws what the server said (401, 409). */
+export async function linkSignedIn(roomId: string): Promise<void> {
+  const mine = loadIdentity(roomId);
+  if (!mine?.key) return;
+  const { key: k } = await api.link(roomId, mine.participantId);
+  saveIdentity(roomId, { ...mine, key: k });
+}
 
 /** Join a room and remember who this browser is in it. */
 export async function joinRoom(roomId: string, name: string): Promise<string> {

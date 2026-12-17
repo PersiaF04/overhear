@@ -3,10 +3,13 @@
 import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { AuthProvider, User } from "../../src/shared/contract.ts";
+import type { AuthProvider, PasskeySummary, User } from "../../src/shared/contract.ts";
 
 /** What a provider tells us after sign-in; subject is the provider's own account id. emailVerified: the provider vouches for the email. */
 export interface Profile { provider: AuthProvider; subject: string; name: string; email?: string; avatarUrl?: string; emailVerified?: boolean }
+/** A WebAuthn credential: its id and COSE public key (base64url), signature counter and transports. */
+export interface StoredPasskey extends PasskeySummary { publicKey: string; counter: number; transports?: string[] }
+export const MAX_PASSKEYS = 20;
 /** "email": an account made from an emailed link; its subject is the email. */
 type Kind = AuthProvider | "email";
 interface Stored extends User {
@@ -17,6 +20,7 @@ interface Stored extends User {
   passwordHash?: string;
   /** Session version: raised when the password changes, so every older session cookie stops working. */
   sv?: number;
+  passkeys?: StoredPasskey[];
 }
 
 export interface Users {
@@ -33,6 +37,13 @@ export interface Users {
   version(id: string): number;
   /** Sets the password on the account with this verified email (making one if there is none), and raises its session version. */
   setPassword(email: string, hash: string, name?: string): User;
+  /** This account's passkeys, full (for the WebAuthn checks); summaries go out through the API. */
+  passkeys(id: string): StoredPasskey[];
+  /** The account a passkey belongs to, with the passkey. */
+  byPasskey(credentialId: string): { userId: string; passkey: StoredPasskey } | undefined;
+  /** Adds (or, same id, replaces) a passkey. false when the account is gone or already has MAX_PASSKEYS. */
+  savePasskey(id: string, p: StoredPasskey): boolean;
+  removePasskey(id: string, credentialId: string): boolean;
 }
 
 const pub = ({ id, name, email, avatarUrl, passwordHash }: Stored): User =>
@@ -102,6 +113,23 @@ export function createUsers(file: string, opts: { now?: () => number; log?: (lin
         : { id: newId(), provider: "email", subject: e, createdAt: now(), name: name?.trim().slice(0, 80) || e.split("@")[0].slice(0, 80) || "Someone", email: e, emailVerified: true, passwordHash: hash, sv: 1 };
       commit(() => byId.set(u.id, u));
       return pub(u);
+    },
+    passkeys: (id) => byId.get(id)?.passkeys ?? [],
+    byPasskey(cid) {
+      for (const u of byId.values()) { const p = u.passkeys?.find((k) => k.id === cid); if (p) return { userId: u.id, passkey: p }; }
+      return undefined;
+    },
+    savePasskey(id, p) {
+      const u = byId.get(id), rest = (u?.passkeys ?? []).filter((k) => k.id !== p.id);
+      if (!u || rest.length >= MAX_PASSKEYS) return false;
+      commit(() => byId.set(id, { ...u, passkeys: [...rest, p] }));
+      return true;
+    },
+    removePasskey(id, cid) {
+      const u = byId.get(id);
+      if (!u?.passkeys?.some((k) => k.id === cid)) return false;
+      commit(() => byId.set(id, { ...u, passkeys: u.passkeys!.filter((k) => k.id !== cid) }));
+      return true;
     },
     remove(id) {
       if (!byId.has(id)) return false;

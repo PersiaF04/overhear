@@ -7,8 +7,9 @@ import { createCoordinator } from "./coordinator.ts";
 const flush = () => new Promise((r) => setImmediate(r));
 const DRAW = JSON.stringify({ title: "Login", summary: "S", basedOn: ["u1"], elements: [1, 2, 3].map((i) => ({ type: "rectangle", x: i * 10, y: 0, width: 5, height: 5 })) });
 
+// Full mode ("ai") unless a test picks lean: a room with no engine would follow OVERHEAR_ENGINE in the shell.
 function fakeRooms() {
-  const room: RoomState = { id: "r", title: "", hostId: null, approvalMode: "host", participants: [], transcript: [], notes: [], canvas: [], proposals: [], agents: [], version: 0, build: { status: "idle" } };
+  const room: RoomState = { id: "r", title: "", hostId: null, approvalMode: "host", participants: [], transcript: [], notes: [], canvas: [], proposals: [], agents: [], version: 0, build: { status: "idle" }, engine: "ai" };
   const statuses: AgentStatus[] = [];
   const ops: RoomOps = {
     get: () => room,

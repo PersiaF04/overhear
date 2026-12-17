@@ -104,6 +104,6 @@ function buildSteps(rooms: RoomOps, roomId: string, script: DemoScript, runId: s
       elements, notes: toNotes(p.notes), basedOn: said.slice(-3),
     });
     if (p.page) onPage(made.id, p.page);
-    agent(ev.agentId, "waiting", "Waiting for approval");
+    agent(ev.agentId, "listening", `Drew: ${p.title}`);
   }
 }

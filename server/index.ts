@@ -125,7 +125,7 @@ const engineer = createEngineer({ rooms, steer, build: (roomId, card) => build(r
 const steerByVoice = (inner: Coordinator): Coordinator => engineer.route(inner);
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
-  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run), { memory: memory?.context, onSkip: usage.skip })), replay.isReplaying)));
+  rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run), { memory: memory?.context })), replay.isReplaying)));
 }
 export const deps: RouteDeps = {
   rooms,

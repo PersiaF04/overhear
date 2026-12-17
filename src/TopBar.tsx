@@ -1,4 +1,5 @@
-import { api } from "./lib/api.ts";
+import { api, joinRoom, lastName } from "./lib/api.ts";
+import { navigate } from "./lib/nav.ts";
 import { useEffect, useRef, useState } from "react";
 import type { PanelProps } from "./features/types.ts";
 import { AccountsMenu } from "./features/accounts/AccountsMenu.tsx";
@@ -26,7 +27,8 @@ export function TopBar({ room, me }: PanelProps) {
         <span className="text-sm text-muted max-[900px]:hidden">{copied ?? "Copy link"}</span>
       </button>
       <JoinQr roomId={room.id} />
-      <div id="agents-slot" className="min-w-0 flex-1 max-[900px]:hidden"><AgentsStrip room={room} me={me} /></div>
+      <NewRoom me={me} />
+      <div id="agents-slot" className="@container min-w-0 flex-1 max-[900px]:hidden"><AgentsStrip room={room} me={me} /></div>
       <AccountsMenu room={room} me={me} />
       <PrivacyMenu room={room} me={me} />
       <RecapView room={room} me={me} />
@@ -34,6 +36,35 @@ export function TopBar({ room, me }: PanelProps) {
       <SignInMenu />
       <div className="max-[900px]:hidden"><DemoMenu room={room} me={me} /></div>
     </header>
+  );
+}
+
+/** Starts a fresh room and goes straight in under the same name. Guests get a trial room, as on the landing page. */
+function NewRoom({ me }: Pick<PanelProps, "me">) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function start() {
+    const name = (me && me.kind !== "shared-mic-speaker" ? me.name : lastName()).trim();
+    if (!name) return navigate("/"); // nobody to join as yet: the landing page asks for a name
+    setBusy(true); setErr(null);
+    try {
+      const { roomId } = await api.createRoom();
+      await joinRoom(roomId, name);
+      navigate(`/r/${roomId}`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Couldn't start a room");
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="relative shrink-0">
+      <button onClick={() => void start()} disabled={busy} title="Start a new room"
+        className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1 text-sm hover:bg-ground disabled:opacity-60">
+        <span aria-hidden className="text-base leading-none">+</span>
+        <span className="max-[900px]:sr-only">{busy ? "Starting…" : "New room"}</span>
+      </button>
+      {err && <p role="alert" className="absolute left-0 top-full z-50 mt-2 w-64 rounded-md border border-line bg-panel p-2 text-xs text-air shadow-lg">{err}</p>}
+    </div>
   );
 }
 

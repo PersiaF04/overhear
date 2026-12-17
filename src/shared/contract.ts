@@ -451,7 +451,8 @@ export interface RoomState {
   /** #163: the host lets the shared mic match voices and people claim them ("That's me"). Absent or false = off (the default):
    * the shared mic only separates speakers, keeps no voice embeddings, and claims are refused (docs/privacy.md). */
   voiceMatching?: boolean;
-  /** #224: the host's choice of pipeline. Absent = the server's default (OVERHEAR_ENGINE, "ai" unless set). */
+  /** #224: the host's choice of pipeline. Absent = the server's default (OVERHEAR_ENGINE, "ai" unless set).
+   * Browsers always get it filled in with the engine the room runs, so a lean room can label lines by session. */
   engine?: EngineMode;
   /** Increments on every change. */
   version: number;

@@ -72,7 +72,7 @@ export function SharedCanvas({ room }: PanelProps) {
       {room.canvas.length === 0 && (
         <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center px-8">
           <p className="max-w-md rounded-md border border-line bg-panel px-5 py-4 text-center text-xl text-muted shadow-xs">
-            Start listening and talk about your idea. Approved drawings land here.
+            Start listening and talk about your idea. Drawings land here as you talk.
           </p>
         </div>
       )}

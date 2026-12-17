@@ -43,12 +43,12 @@ test("drawMap: layered boxes (screens, then services, then stores) joined by bou
   assert.deepEqual(arrows.map((a) => [a.start!.id, a.end!.id]), [[box("Shop web").id, box("API").id], [box("API").id, box("Postgres").id]]);
 });
 
-test("proposeCurrent: the Architect proposes 'Current architecture' as a pending proposal beside the canvas", () => {
+test("proposeCurrent: the Architect draws 'Current architecture' beside the canvas", () => {
   const rooms = createRooms(); const r = rooms.createRoom("Shop");
   proposeCurrent(rooms)(r.id, repo);
   const [p] = rooms.get(r.id)!.proposals;
   assert.equal(p.title, "Current architecture"); assert.equal(p.agentId, "architect");
-  assert.equal(p.kind, "architecture"); assert.equal(p.status, "pending");
+  assert.equal(p.kind, "architecture"); assert.equal(p.status, "approved");
   assert.equal(p.elements.filter((e) => e.type !== "arrow").length, 3);
   proposeCurrent(rooms)(r.id, repo);
   const ids = rooms.get(r.id)!.proposals.flatMap((x) => x.elements.map((e) => e.id));

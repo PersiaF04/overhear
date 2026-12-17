@@ -26,7 +26,7 @@ mode can be compared (docs/lean-mode.md). It is part of `GET /api/rooms/:id`, so
 - **Model and tokens:** on the API path (`OVERHEAR_MODEL=api`), the model id and the input, output, cache read and
   cache write tokens the API reported (`RunInput.onUsage`), so a Haiku call is never priced as Sonnet. The claude CLI
   reports none: its lines have no `model` and 0 tokens, and only the characters count.
-- **Skips:** `skipped` counts the lean gate's skipped runs (#227) on the agent's line, with no model.
+- **Skips:** `skipped` is always 0 now: the lean gate that skipped runs (#227) was removed (docs/lean-mode.md).
 - A call that failed with nothing billed (a timeout, no key) counts in `runs` but on no line; one the API billed and
   then refused or cut off is on its line.
 

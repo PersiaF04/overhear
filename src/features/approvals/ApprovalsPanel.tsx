@@ -1,4 +1,4 @@
-// Agent proposals waiting for a person to approve them, plus the last few decisions.
+// Build requests waiting for a decision, plus the last few decisions. Drawings skip this: they land as people talk.
 import { useState } from "react";
 import { api } from "../../lib/api.ts";
 import type { ApprovalMode, Participant, Proposal, RoomState, Vote } from "../../shared/contract.ts";
@@ -13,18 +13,18 @@ function voters(room: RoomState): Participant[] {
 }
 
 export function ApprovalsPanel({ room, me }: PanelProps) {
-  const byNewest = [...room.proposals].sort((a, b) => b.createdAt - a.createdAt);
+  const byNewest = room.proposals.filter((p) => p.kind === "build").sort((a, b) => b.createdAt - a.createdAt);
   const pending = byNewest.filter((p) => p.status === "pending");
   const decided = byNewest.filter((p) => p.status === "approved" || p.status === "rejected").slice(0, 3);
   const isHost = !!me && me.id === room.hostId;
   return (
     <section>
       <div className="flex items-center justify-between gap-2 pr-4">
-        <h2 className="panel-title">Approvals</h2>
+        <h2 className="panel-title">Build requests</h2>
         {isHost && <ModeToggle room={room} me={me} />}
       </div>
       {pending.length === 0 && (
-        <p className="px-4 text-sm text-muted">Agent proposals appear here for approval.</p>
+        <p className="px-4 text-sm text-muted">Drawings go straight onto the canvas as you talk. Say "Engineer, build it" and the build waits here for a yes or no.</p>
       )}
       <ul className="flex flex-col gap-3 px-4 pb-4">
         {pending.map((p) => <li key={p.id}><ProposalCard proposal={p} room={room} me={me} /></li>)}
@@ -45,8 +45,8 @@ function ModeToggle({ room, me }: { room: RoomState; me: Participant }) {
       className={`h-7 px-2 text-[12px] whitespace-nowrap ${room.approvalMode === mode ? "bg-ink text-white" : "text-muted hover:text-ink"}`}>{label}</button>
   );
   return (
-    <div role="group" aria-label="Who approves" className="mt-2 flex overflow-hidden rounded-sm border border-line">
-      {opt("host", "Host approves")}{opt("everyone", "Everyone approves")}
+    <div role="group" aria-label="Who decides" className="mt-2 flex overflow-hidden rounded-sm border border-line">
+      {opt("host", "Host decides")}{opt("everyone", "Everyone decides")}
     </div>
   );
 }
@@ -106,16 +106,16 @@ function ProposalCard({ proposal: p, room, me }: { proposal: Proposal; room: Roo
         </p>
       )}
       {!canVote && room.approvalMode === "host" && (
-        <p className="text-sm text-muted">Waiting for {who[0]?.name ?? "the host"} to approve</p>
+        <p className="text-sm text-muted">Waiting for {who[0]?.name ?? "the host"} to decide</p>
       )}
-      {mine && <p className="text-sm text-muted">You voted to {mine}.</p>}
-      {/* Sticky so Approve stays in reach while the card is taller than the panel. */}
+      {mine && <p className="text-sm text-muted">You said {mine === "approve" ? "build it" : "don't build it"}.</p>}
+      {/* Sticky so both choices stay in reach while the card is taller than the panel. */}
       <div className="sticky bottom-0 -mx-3 -mb-3 flex gap-2 rounded-b-md bg-panel p-3 pt-1">
         <button type="button" className="btn btn-air flex-1" disabled={!canVote || !!busy || mine === "approve"} onClick={() => cast("approve")}>
-          {busy === "approve" ? "Approving…" : "Approve"}
+          {busy === "approve" ? "Starting…" : "Build it"}
         </button>
-        <button type="button" className="btn border-transparent text-muted shadow-none" disabled={!canVote || !!busy} onClick={() => cast("reject")}>
-          Reject
+        <button type="button" className="btn flex-1" disabled={!canVote || !!busy || mine === "reject"} onClick={() => cast("reject")}>
+          {busy === "reject" ? "Saving…" : "Don't build it"}
         </button>
       </div>
       {error && <p role="alert" className="text-sm text-air">{error}</p>}
@@ -127,7 +127,7 @@ function DecidedRow({ proposal: p, room }: { proposal: Proposal; room: RoomState
   const ok = p.status === "approved";
   return (
     <li className="flex items-center gap-2 py-1 text-sm text-muted">
-      <svg viewBox="0 0 16 16" width="14" height="14" aria-label={ok ? "Approved" : "Rejected"} role="img"
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-label={ok ? "Built" : "Not built"} role="img"
         fill="none" stroke={ok ? "var(--color-ink)" : "var(--color-air)"} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         {ok ? <path d="M3 8.5l3.2 3L13 4.5" /> : <path d="M4 4l8 8M12 4l-8 8" />}
       </svg>

@@ -7,7 +7,7 @@
 transformers==5.27.1
 huggingface_hub==2.7.0
 loguru==0.8.0
-numpy==2.4.6
+numpy==2.5.5
 attrs==26.1.0
 addict==2.4.0
 regex==2026.12.10

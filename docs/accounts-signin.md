@@ -58,7 +58,7 @@ or `OVERHEAR_MAIL_CONSOLE=1` for local work, which prints each email to the serv
 - **Passwords:** 12 to 128 characters, no composition rules; refused if it is the email or appears in a known breach
   ([Have I Been Pwned's range API](https://haveibeenpwned.com/API/v3#PwnedPasswords): only the first 5 hex characters
   of its SHA-1 leave the server, with padding; if the service is down the check is skipped and logged). Stored as
-  scrypt (N=2^17, r=8, p=1, 16-byte salt); the parameters are in the hash so they can be raised later.
+  scrypt (N=2^15, r=8, p=3: 32 MiB, OWASP; 16-byte salt); the parameters are in the hash so they can be raised later.
 - **Sign-in:** `POST /api/auth/login { email, password }`. Unknown email and wrong password get the same 401 message, and
   an unknown email still spends a scrypt on a decoy hash, so timing doesn't tell them apart either.
 - **Limits** (in memory, per server): 5 wrong passwords per email and 30 per address per 15 minutes; 3 emails per address

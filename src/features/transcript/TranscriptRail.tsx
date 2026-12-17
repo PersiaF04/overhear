@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { PanelProps } from "../types.ts";
 import { useSpeech, type Speech } from "./useSpeech.ts";
 import { linkify } from "../../lib/linkify.ts";
+import { speakerLabel } from "./speakerLabel.ts";
 
 const Mic = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
@@ -83,7 +84,7 @@ export function TranscriptRail({ room, me, speech: shared }: PanelProps & { spee
           {room.transcript.map((u) => (
             <li key={u.id} className={`${u.directive && !u.ignored ? "border-l-2 border-air pl-2" : ""} ${u.ignored ? "opacity-45" : ""}`}>
               <span className="text-sm font-semibold" style={{ color: colors.get(u.speakerId) ?? "var(--color-muted)" }}>
-                {u.speakerName}
+                {speakerLabel(room, u.speakerId, u.speakerName)}
               </span>
               {u.directive && !u.ignored && <span className="ml-2 text-xs font-semibold tracking-wide text-air uppercase">steering</span>}
               {u.ignored && <span className="ml-2 text-xs font-semibold tracking-wide text-muted uppercase">muted · agents ignore</span>}
@@ -91,7 +92,7 @@ export function TranscriptRail({ room, me, speech: shared }: PanelProps & { spee
             </li>
           ))}
           {speech.interim && me && (
-            <li><span className="text-sm font-semibold" style={{ color: me.color }}>{me.name}</span>
+            <li><span className="text-sm font-semibold" style={{ color: me.color }}>{speakerLabel(room, me.id, me.name)}</span>
               <p className="leading-snug text-muted italic">{speech.interim}</p></li>
           )}
         </ol>

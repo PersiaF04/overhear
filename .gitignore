@@ -24,10 +24,12 @@ dist-ssr
 *.sw?
 .env
 .env.*
+!.env.example
 data/
 .claude/
 voice/.venv/
 voice/.env
+!voice/.env.example
 __pycache__/
 
 # Playwright

@@ -1,11 +1,16 @@
 // HTTP routes for every API entry in src/shared/contract.ts. JSON in, JSON out, SSE for state.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createHash, timingSafeEqual } from "node:crypto";
-import type { AccountKind, ExportedIssue, Participant, Recap, RoomState } from "../src/shared/contract.ts";
+import type { AccountKind, EngineMode, ExportedIssue, Participant, Recap, RoomState, SiteLinks } from "../src/shared/contract.ts";
 import { KINDS, type Vault } from "./accounts.ts";
 import { RoomError, type Rooms } from "./room.ts";
 import { exportRoom, mustConsent, privacyActions } from "./privacy.ts";
 import { toMarkdown, withOrigin } from "./recap/recap.ts";
+import { engineFor, isEngine } from "./engine.ts";
+
+/** What browsers get: the room with the engine it actually runs (its own choice, else the server default), so lean rooms can show it. */
+const forClient = (s: RoomState): RoomState => ({ ...s, engine: engineFor(s) });
+import { audioType } from "./tts.ts";
 
 export type Replay = (roomId: string, script: string) => void | Promise<void>;
 
@@ -17,7 +22,7 @@ export interface RouteDeps {
   build?: (roomId: string, opts?: { mode?: "page" | "oneshot" }) => Promise<void>;
   /** Injected by index.ts when gh is signed in: saves the live app to a new GitHub repo; runs in the background. */
   saveRepo?: (roomId: string) => Promise<void>;
-  /** Injected by index.ts: speaks a line with ElevenLabs (null when no key). */
+  /** Injected by index.ts: speaks a line with ElevenLabs or the local sidecar (null when neither is available). */
   speak?: (text: string) => Promise<Buffer | null>;
   /** Per-room accounts (#52); absent = the routes answer 501. */
   vault?: Vault;
@@ -32,7 +37,9 @@ export interface RouteDeps {
     undo(roomId: string, participantId: string): void;
   };
   /** #120: per-room caps; absent = POST /limits answers 501. */
-  usage?: { setLimits(roomId: string, want: { runs?: number; builds?: number }): unknown };
+  usage?: { setLimits(roomId: string, want: { runs?: number; builds?: number }): unknown;
+    /** #236: the trial's 429 once its listening time is used up; refresh re-publishes the caps after a signed-in join. */
+    checkTrial?(roomId: string, what: "listenSeconds"): void; refresh?(roomId: string): void };
   /** #92: reads and maps an existing GitHub repo for the room (server/repo/reader.ts). */
   repo?: { add(roomId: string, url: string): Promise<void>; remove(roomId: string): void };
   heartbeatMs?: number;
@@ -44,6 +51,8 @@ export interface RouteDeps {
   recap?: (roomId: string) => Promise<Recap | undefined>;
   /** #121: todos to GitHub issues (server/recap/issues.ts). */
   exportIssues?: (roomId: string, repo: string, todoIds?: string[]) => Promise<ExportedIssue[]>;
+  /** #236: GET /api/links (server/trial.ts siteLinks); absent = {}. */
+  links?: SiteLinks;
   /** #122: the landing page's waitlist (server/waitlist.ts); absent = 404. */
   waitlist?: (req: IncomingMessage, res: ServerResponse) => Promise<void>;
 }
@@ -88,17 +97,34 @@ export function createRoutes(deps: RouteDeps) {
   };
   const heartbeatMs = deps.heartbeatMs ?? 15_000;
   const privacy = privacyActions(rooms, (b) => str(b, "participantId"));
+  /** #224: the host picks the room's pipeline (docs/lean-mode.md). */
+  const engineAsked = (id: string, b: Record<string, unknown>) => {
+    if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can change the engine");
+    const engine = b.engine;
+    if (!isEngine(engine)) throw new RoomError(400, "engine must be ai or lean");
+    return engine;
+  };
+  const setEngine = (id: string, engine: EngineMode) => rooms.update(id, (room) => { room.engine = engine; });
 
   const post: Record<string, Handler> = {
     join: (id, b, _res, _extra, req) => {
       if (b.kind !== undefined && b.kind !== "person" && b.kind !== "shared-mic-speaker") throw new RoomError(400, "kind must be person or shared-mic-speaker");
       const u = deps.signedIn?.(req);
       const p = rooms.join(id, str(b, "name", 40), b.kind as Participant["kind"], u && { id: u.id, key: (pid) => u.key(id, pid) });
+      if (u) deps.usage?.refresh?.(id); // someone signed in raises the trial caps a little (server/trial.ts trialFor)
       return { ...p, key: rooms.keyOf(p.id) };
+    },
+    /** #236: signed in after joining as a guest (readAs proved the participant's key): link them, raising the trial caps. */
+    link: (id, b, _res, _extra, req) => {
+      const u = deps.signedIn?.(req);
+      if (!u) throw new RoomError(401, "Sign in first.");
+      const out = rooms.linkUser(id, str(b, "participantId"), { id: u.id, key: (pid) => u.key(id, pid) });
+      deps.usage?.refresh?.(id);
+      return out;
     },
     listening: (id, b, res) => {
       if (typeof b.listening !== "boolean") throw new RoomError(400, "listening must be a boolean");
-      if (b.listening) mustConsent(rooms.get(id)!, str(b, "participantId"));
+      if (b.listening) { mustConsent(rooms.get(id)!, str(b, "participantId")); deps.usage?.checkTrial?.(id, "listenSeconds"); }
       if (b.deviceId !== undefined && typeof b.deviceId !== "string") throw new RoomError(400, "deviceId must be a string");
       rooms.setListening(id, str(b, "participantId"), b.listening, b.deviceId === undefined ? undefined : str(b, "deviceId", 64));
       send(res, 204);
@@ -108,6 +134,7 @@ export function createRoutes(deps: RouteDeps) {
       const p = rooms.get(id)?.participants.find((x) => x.id === pid);
       if (!p) throw new RoomError(400, "unknown participant");
       mustConsent(rooms.get(id)!, p.id);
+      deps.usage?.checkTrial?.(id, "listenSeconds");
       return rooms.addUtterance(id, p.name, str(b, "text"), p.id);
     },
     settings: (id, b, res) => {
@@ -132,7 +159,11 @@ export function createRoutes(deps: RouteDeps) {
     replay: async (id, b, res) => {
       const script = str(b, "script");
       if (!deps.replay) throw new RoomError(501, "replay not available");
+      // #224: the same conversation through either pipeline. Checked first, set only once the script is known,
+      // before its first (timer-scheduled) step plays.
+      const engine = b.engine !== undefined ? engineAsked(id, b) : undefined;
       await deps.replay(id, script);
+      if (engine) setEngine(id, engine);
       send(res, 202);
     },
     build: (id, b, res) => {
@@ -161,7 +192,7 @@ export function createRoutes(deps: RouteDeps) {
       if (!text) throw new RoomError(400, "text is required");
       const audio = deps.speak ? await deps.speak(text) : null;
       if (!audio) throw new RoomError(501, "voice not configured");
-      res.writeHead(200, { "content-type": "audio/mpeg", "content-length": audio.length, "cache-control": "no-store" });
+      res.writeHead(200, { "content-type": audioType(audio), "content-length": audio.length, "cache-control": "no-store" });
       res.end(audio);
     },
     accounts: async (id, b, res) => {
@@ -185,6 +216,7 @@ export function createRoutes(deps: RouteDeps) {
     consent: (id, b, res) => { privacy.consent(id, b); send(res, 204); },
     privacy: (id, b, res) => { privacy.privacy(id, b); send(res, 204); },
     delete: (id, b, res) => { privacy.delete(id, b); send(res, 204); },
+    engine: (id, b, res) => { setEngine(id, engineAsked(id, b)); send(res, 204); },
     limits: (id, b) => {
       if (rooms.get(id)!.hostId !== str(b, "participantId")) throw new RoomError(403, "only the host can change the limits");
       if (!deps.usage) throw new RoomError(501, "limits not available");
@@ -223,7 +255,7 @@ export function createRoutes(deps: RouteDeps) {
   function events(req: IncomingMessage, res: ServerResponse, roomId: string, pid: string | null, device: string | null): void {
     // no-transform + x-accel-buffering ask proxies not to compress or buffer; the UI also polls if the stream stalls.
     res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no", connection: "keep-alive" });
-    const push = (s: RoomState) => res.write(`event: state\ndata: ${JSON.stringify(s)}\n\n`);
+    const push = (s: RoomState) => res.write(`event: state\ndata: ${JSON.stringify(forClient(s))}\n\n`);
     push(rooms.get(roomId)!);
     // #119: a deleted room tells its streams, then closes them.
     const unsubscribe = rooms.subscribe(roomId, push, () => { res.write("event: deleted\ndata: {}\n\n"); res.end(); done(); });
@@ -251,13 +283,15 @@ export function createRoutes(deps: RouteDeps) {
       const url = new URL(req.url ?? "/", "http://x");
       const path = url.pathname;
       if (path === "/api/waitlist" && deps.waitlist) return await deps.waitlist(req, res);
+      if (path === "/api/links" && req.method === "GET") return send(res, 200, deps.links ?? {});
       if (path === "/api/rooms" && req.method === "POST") {
         if (deps.createToken && !sameSecret(req.headers["x-overhear-create-token"], deps.createToken)) {
           throw new RoomError(403, "Only this server's owner can start rooms here. Ask them for a room link.");
         }
         const b = await readJson(req);
         const title = typeof b.title === "string" ? b.title.slice(0, 80) : undefined;
-        const created = rooms.createRoom(title);
+        // #236: started by someone not signed in = a free-trial room. The create token is the server owner's, so not a trial.
+        const created = rooms.createRoom(title, deps.createToken || deps.signedIn?.(req) ? undefined : "trial");
         if (deps.vault) rooms.setAccounts(created.id, deps.vault.view(created.id));
         return send(res, 201, { roomId: created.id });
       }
@@ -341,7 +375,7 @@ export function createRoutes(deps: RouteDeps) {
       const [, roomId, section, proposalId, voteSeg, ghSeg] = m;
       const state = rooms.get(roomId);
       if (!state) return send(res, 404, { error: "room not found" });
-      if (req.method === "GET" && !section) return send(res, 200, state);
+      if (req.method === "GET" && !section) return send(res, 200, forClient(state));
       if (req.method === "GET" && section === "export") {
         const hk = req.headers["x-overhear-key"];
         const room = exportRoom(rooms, roomId, url.searchParams.get("participantId"), typeof hk === "string" ? hk : url.searchParams.get("key") ?? undefined);

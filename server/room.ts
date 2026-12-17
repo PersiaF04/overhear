@@ -1,6 +1,6 @@
 // In-memory room store. Every mutation bumps version and notifies SSE subscribers.
 import { createHash, randomUUID, randomInt, randomBytes, timingSafeEqual } from "node:crypto";
-import { isDirective } from "../src/shared/contract.ts";
+import { addressedTo } from "../src/shared/contract.ts";
 import type { AgentStatus, ApprovalMode, BuildState, Note, Participant, Proposal, RoomState, Utterance, Vote } from "../src/shared/contract.ts";
 import type { Coordinator, NewProposal, RoomOps } from "./ports.ts";
 import { debouncedSaver, restored, type RoomStore } from "./persist/rooms.ts";
@@ -35,6 +35,8 @@ export interface RoomsOptions {
   beforeRemove?: (roomId: string) => void;
   /** #95: told after every change (team memory writes through from here). */
   onChange?: (room: RoomState) => void;
+  /** #213: told (after the change is broadcast) when a proposal is approved, e.g. a build card starts the build. */
+  onApproved?: (roomId: string, proposal: Proposal) => void;
 }
 
 export type Rooms = ReturnType<typeof createRooms>;
@@ -83,7 +85,8 @@ export function createRooms(opts: RoomsOptions = {}) {
     opts.onChange?.(room);
   }
 
-  function createRoom(title?: string): RoomState {
+  /** tier (#236): "trial" when started by someone not signed in (server/trial.ts); absent = today's behaviour. */
+  function createRoom(title?: string, tier?: RoomState["tier"]): RoomState {
     let roomId = id("room");
     while (rooms.has(roomId)) roomId = id("room");
     const t = now();
@@ -92,7 +95,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       id: roomId, title: title?.trim() || "Hackathon room", hostId: null, approvalMode: "host", build: { status: "idle" },
       participants: [], transcript: [], notes: [], canvas: [], drawings: [], proposals: [],
       agents: [agent("scribe", "Scribe", "notes"), agent("sketcher", "Sketcher", "mockups"), agent("architect", "Architect", "architecture")],
-      version: 0, retentionDays: serverRetentionDays(), lastActivityAt: t,
+      version: 0, retentionDays: serverRetentionDays(), lastActivityAt: t, ...tier && { tier },
     };
     rooms.set(roomId, room);
     saver?.schedule(room);
@@ -127,6 +130,20 @@ export function createRooms(opts: RoomsOptions = {}) {
     issued.set(p.id, k);
     if (!keyMatches(p.id, k)) { hashes.set(p.id, sha(k)); saver?.schedule(room); }
     return { participantId: p.id, key: k };
+  }
+
+  /** #236: a guest who signed in after joining becomes linked to the account, as if they had joined signed in. Their
+   * key becomes the account's derived one (keyFor), so "Your rooms" opens this same person on any device. */
+  function linkUser(roomId: string, participantId: string, user: { id: string; key: (participantId: string) => string }): { participantId: string; key: string } {
+    const room = must(roomId), p = member(room, participantId);
+    if (p.kind === "shared-mic-speaker") throw new RoomError(400, "a voice from the shared mic can't be signed in");
+    if (p.userId && p.userId !== user.id) throw new RoomError(409, "this person is signed in to another account");
+    if (!p.userId) {
+      if (room.participants.some((x) => x.userId === user.id)) throw new RoomError(409, "your account is already in this room as someone else; open it from Your rooms");
+      p.userId = user.id;
+      changed(room, false);
+    }
+    return keyFor(roomId, user.id, user.key)!;
   }
 
   /** The secret this participant got at join (never in RoomState, which every browser sees). Memory only, for the join reply. */
@@ -239,7 +256,7 @@ export function createRooms(opts: RoomsOptions = {}) {
     for (const p of room.proposals) {
       if (p.status !== "pending") continue;
       p.status = decide(room, p);
-      if (p.status === "approved") land(room, p);
+      if (p.status === "approved") { land(room, p); queueMicrotask(() => opts.onApproved?.(room.id, p)); }
       if (p.status !== "pending") release(room, p);
       if (p.status === "approved" && p.revises) sweep(room);
     }
@@ -375,7 +392,7 @@ export function createRooms(opts: RoomsOptions = {}) {
       const who = owner(room, said); // a claimed shared-mic voice speaks as the person who claimed it (#104)
       const u: Utterance = {
         id: id("item"), speakerId: who?.id ?? speakerId ?? "replay", speakerName: who?.name ?? speakerName, text, at: now(),
-        directive: isDirective(text), ignored: !!who?.muted || !!said?.muted, ...who !== said && { voiceId: said!.id },
+        directive: !!addressedTo(text) /* "Helper, …" or "Engineer, …" (#211) */, ignored: !!who?.muted || !!said?.muted, ...who !== said && { voiceId: said!.id },
       };
       room.transcript.push(u);
       if (room.transcript.length > TRANSCRIPT_LIMIT) room.transcript.splice(0, room.transcript.length - TRANSCRIPT_LIMIT);
@@ -397,9 +414,16 @@ export function createRooms(opts: RoomsOptions = {}) {
       const said = new Set(room.transcript.flatMap((u) => [u.id, u.text]));
       const p: Proposal = { ...np, basedOn: np.basedOn.filter((x) => said.has(x)), id: id("item"), status: "pending", votes: {}, createdAt: now() };
       room.proposals.push(p);
-      sweep(room); // a revision of a drawing that changed while the agent was drawing never shows as pending
+      sweep(room); // a revision of a drawing that changed while the agent was drawing never lands
+      // Drawings and notes land as they are made, no vote; only a build card waits for a decision.
+      if (np.kind !== "build" && p.status === "pending") {
+        p.status = "approved";
+        land(room, p);
+        if (p.revises) sweep(room);
+      }
       const agent = room.agents.find((a) => a.id === np.agentId);
-      if (agent) agent.log = [...agent.log ?? [], { at: now(), text: `Drew "${np.title}": waiting for approval` }].slice(-AGENT_LOG);
+      const line = np.kind === "build" ? `Proposed "${np.title}": waiting for a decision` : p.status === "approved" ? `Drew "${np.title}"` : `Dropped "${np.title}": the drawing changed meanwhile`;
+      if (agent) agent.log = [...agent.log ?? [], { at: now(), text: line }].slice(-AGENT_LOG);
       changed(room);
       return p;
     },
@@ -421,7 +445,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   return {
     ...ops,
     update, removeRoom, saveNow, setVoiceMatching, list: () => [...rooms.values()],
-    createRoom, join, claimSpeaker, keyOf, keyFor, keyMatches, setListening, dropDevice, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
+    createRoom, join, linkUser, claimSpeaker, keyOf, keyFor, keyMatches, setListening, dropDevice, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */

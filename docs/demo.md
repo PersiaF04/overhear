@@ -20,7 +20,7 @@ Lines to say (0:20-0:55):
 - B: "And you approve changes by watching them, like ten seconds either side of the edit."
 - A: "Helper, draw the main editor screen."
 
-Fallback (no wifi or mic): **Demo > Replay demo conversation** plays the same story with recorded agent outputs; approve the cards live. Backup video: `docs/demo.mp4` (record before 18:00).
+Fallback (no wifi or mic): **Demo > Replay demo conversation** plays the same story with recorded agent outputs; approve the cards live. It ends with "Engineer, build it.": approve the **Build the app** card and a recorded app goes live with no model call (#215). Backup video: `docs/demo.mp4` (record before 18:00).
 
 Q&A prep:
 - *How does it know who's speaking?* Each laptop transcribes its own mic, so speaker = participant; no diarisation step.

@@ -1,6 +1,6 @@
 // Internal seams between the server modules. Room store (room.ts), routes (routes.ts),
 // agent coordinator (agents/) and replay (replay/) depend only on these.
-import type { AgentStatus, Note, Proposal, RoomState, Utterance } from "../src/shared/contract.ts";
+import type { AgentStatus, EngineMode, Note, Proposal, RoomState, Utterance } from "../src/shared/contract.ts";
 
 export type NewProposal = Omit<Proposal, "id" | "status" | "votes" | "createdAt">;
 
@@ -26,9 +26,18 @@ export interface RunInput {
   roomId?: string;
   /** The room's own Anthropic key (#52), used instead of the server's. Never logged. */
   apiKey?: string;
-  /** "agent" for short listening-agent turns (the API runner picks a faster model); builds leave it unset. */
-  purpose?: "agent" | "build";
+  /** "agent" for short listening-agent turns (the API runner picks a faster model); "edit" for a change to a built app
+   * (a build in full mode, a cheaper model in lean, #231). "build", "recap" and "repo" only label the call's usage (#226). */
+  purpose?: "agent" | "build" | "edit" | "recap" | "repo";
+  /** #226: the agent this turn is for (set by the coordinator), so usage is split per agent. */
+  agentId?: string;
+  /** #224: the room's pipeline (engineFor), stamped by index.ts on every call made for a room; absent = no room. */
+  engine?: EngineMode;
+  /** #231: told the tokens the call used, once the API answers (the CLI path doesn't report them). */
+  onUsage?: (usage: ModelUsage) => void;
 }
+/** What one API call used, cache reads and writes included, so lean and full can be compared (#226). */
+export interface ModelUsage { model: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
 export type RunModel = (input: RunInput) => Promise<string>;
 
 /** Implemented by server/agents/coordinator.ts. */

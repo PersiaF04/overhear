@@ -32,3 +32,21 @@ test("recap and export send who is asking with the key, as the server checks bot
   }
   assert.equal(seen.length, 3);
 });
+
+test("#236 link: sends the guest key, then keeps the account's key in its place", async () => {
+  const store = new Map<string, string>([["overhear:ROOM2", JSON.stringify({ participantId: "p2", name: "Bo", key: "guest" })]]);
+  const g = globalThis as Record<string, unknown>;
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v), removeItem: (k: string) => store.delete(k) };
+  g.location = { search: "", pathname: "/" };
+  const seen: [string, string | undefined, string][] = [];
+  g.fetch = async (url: string, init: { headers: Record<string, string>; body: string }) => {
+    seen.push([url, init.headers["x-overhear-key"], init.body]);
+    return new Response(JSON.stringify({ participantId: "p2", key: "account" }), { status: 200 });
+  };
+  const { linkSignedIn, loadIdentity } = await import("./api.ts");
+  await linkSignedIn("ROOM2");
+  assert.deepEqual(seen, [[API.link("ROOM2"), "guest", JSON.stringify({ participantId: "p2" })]]);
+  assert.deepEqual(loadIdentity("ROOM2"), { participantId: "p2", name: "Bo", key: "account" });
+  await linkSignedIn("NOPE");
+  assert.equal(seen.length, 1, "no saved identity: nothing to link");
+});

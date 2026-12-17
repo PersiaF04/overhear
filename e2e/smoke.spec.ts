@@ -13,7 +13,7 @@ async function agree(page: Page) {
 
 /** Phones show one panel at a time: switch to the tab that holds the build controls. */
 async function showBuild(page: Page) {
-  const tab = page.getByRole("navigation", { name: "Panels" }).getByRole("button", { name: /^Approve/ });
+  const tab = page.getByRole("navigation", { name: "Panels" }).getByRole("button", { name: /^Build/ });
   if (await tab.isVisible()) await tab.click();
 }
 

@@ -26,14 +26,27 @@ externalSystems:
   - id: oauth
     name: GitHub and Google sign-in
     description: Optional OAuth (code + PKCE) so a person stays themselves across devices (#94)
+  - id: resend
+    name: Resend
+    description: Sends the sign-up and password-reset links for email sign-in, only when OVERHEAR_RESEND_API_KEY is set
+  - id: hibp
+    name: Have I Been Pwned
+    description: Pwned Passwords range API; a new password is refused if it appears in a breach (first 5 SHA-1 characters only)
+  - id: callapp
+    name: Call app
+    description: Zoom, Discord, Meet or any app playing remote callers on the shared-mic laptop (#216)
   - id: neo4j
     name: Neo4j AuraDB
     description: Team memory graph in the product (#95), only when OVERHEAR_NEO4J_* are set
 containers:
   - id: sharedmic
     name: Shared mic diarisation
-    technology: Python, ElevenLabs STT
+    technology: Python, ElevenLabs STT or local faster-whisper + silero VAD (--stt local), soundcard (--call)
     description: One mic on the table; each voice is attributed to a person
+  - id: localtts
+    name: Local TTS sidecar (optional)
+    technology: Python, Kokoro-82M (voice/tts_server.py)
+    description: Speaks replies on CPU when OVERHEAR_TTS=local; no espeak-ng or other copyleft code. Down means silent
   - id: voiceagent
     name: Voice agent front end
     technology: Python (PolyAI)
@@ -50,6 +63,10 @@ containers:
     name: Agent coordinator
     technology: Node 22
     description: Runs Scribe, Sketcher and Architect; handles directives and interrupts
+  - id: builder
+    name: Builder (Engineer)
+    technology: Node 22 (server/build/*)
+    description: Turns approved designs and notes into a web app and deploys it; "Engineer, ..." steers it (#212, #213)
   - id: replay
     name: Replay script
     technology: JSON fixtures
@@ -78,18 +95,24 @@ relations:
   - { from: teammate, to: ui, description: Talks and approves, technology: browser }
   - { from: ui, to: webspeech, description: Transcribes own mic, technology: Web Speech API }
   - { from: ui, to: server, description: Sends lines and votes; receives room state, technology: HTTPS JSON + SSE }
-  - { from: sharedmic, to: elevenlabs, description: Diarises the room's voices, technology: ElevenLabs STT }
+  - { from: sharedmic, to: elevenlabs, description: Diarises the room's voices (not with --stt local), technology: ElevenLabs STT }
   - { from: sharedmic, to: server, description: Speaker lines, one per voice }
+  - { from: callapp, to: sharedmic, description: Remote callers' voices, mixed with the mic (--call), technology: WASAPI loopback or PulseAudio monitor }
   - { from: voiceagent, to: server, description: Joins the room and talks like a person }
   - { from: server, to: elevenlabs, description: Speaks replies aloud, technology: ElevenLabs TTS }
+  - { from: server, to: localtts, description: Speaks replies aloud instead when OVERHEAR_TTS=local, technology: HTTP POST /speak (WAV) }
   - { from: server, to: coordinator, description: New lines and directives }
   - { from: coordinator, to: claude, description: One prompt per agent turn, technology: claude -p JSON or streamed Messages API }
   - { from: coordinator, to: server, description: Notes and proposals }
   - { from: replay, to: server, description: Plays the demo conversation }
+  - { from: server, to: builder, description: '"Engineer, ..." changes the live app; an approved build card starts a build' }
+  - { from: builder, to: claude, description: Writes and edits the app page, technology: claude -p or streamed Messages API }
   - { from: server, to: github, description: Reads a repo's tree and key files to map it, technology: HTTPS REST }
   - { from: ui, to: vault, description: Tokens once, write-only, technology: HTTPS JSON }
   - { from: ui, to: auth, description: Sign in, my rooms, my key, technology: HTTPS JSON + cookie }
   - { from: auth, to: oauth, description: Exchanges the code once; keeps no provider token, technology: HTTPS OAuth 2 }
+  - { from: auth, to: resend, description: Emails a one-use sign-in link, technology: HTTPS JSON }
+  - { from: auth, to: hibp, description: Checks a new password against breaches (k-anonymity), technology: HTTPS }
   - { from: server, to: datastore, description: Reads and writes built-app data }
   - { from: server, to: teammemory, description: Writes each room's notes, drawings and repo map through; removes a deleted room }
   - { from: coordinator, to: teammemory, description: Reads what the team decided before about the repo's parts }
@@ -106,10 +129,16 @@ flows:
     steps:
       - Someone says "helper, ..."; the line is marked as a directive.
       - The coordinator interrupts the matching agent and re-runs it with the instruction first.
+  - name: Engineer
+    steps:
+      - Someone says "Engineer, build it"; a Build the app card appears in Approvals.
+      - The host (or everyone) approves; the builder runs the same build as the Build it button, within the room's caps.
+      - Once live, "Engineer, make it dark" changes the app straight away; "Helper, ..." never touches the build.
   - name: Shared mic at the table
     steps:
       - One mic on the table hears the whole room; ElevenLabs splits the audio by voice.
       - Each line reaches the server already tagged with its speaker, so one voice is one person.
+      - On a call, --call also records the laptop's sound output, so remote callers become speakers too.
       - The voice agent front end listens like another teammate and speaks its replies aloud.
   - name: One-shot app
     steps:

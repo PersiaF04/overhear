@@ -11,7 +11,7 @@ MAX_WEIGHT = 10  # running mean over at most the last ~10 turns, so a voice can 
 
 
 def cosine(a, b):
-    dot = sum(x * y for x, y in zip(a, b))
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
     na, nb = math.sqrt(sum(x * x for x in a)), math.sqrt(sum(y * y for y in b))
     return dot / (na * nb) if na and nb else 0.0
 
@@ -30,10 +30,10 @@ def speaker_audio(words, pcm, rate):
 class SpeakerBank:
     """Known voices for this session: 'voice_N' -> running mean embedding."""
 
-    def __init__(self, embedder, threshold=None):
-        # Read at construction, after main() has loaded voice/.env.
-        env = os.environ.get("OVERHEAR_SPEAKER_THRESHOLD", "0.75")
-        self.threshold = float(env) if threshold is None else threshold
+    def __init__(self, embedder, threshold=None, default=0.75):
+        # Read at construction, after main() has loaded voice/.env; it overrides the caller's default.
+        env = os.environ.get("OVERHEAR_SPEAKER_THRESHOLD")
+        self.threshold = threshold if threshold is not None else float(env) if env else default
         self.embedder = embedder
         self.voices = {}  # voice id -> [vector, weight]; memory only, never written to disk (#163)
         self.dropped = 0  # voices forgotten so far, so a new voice never reuses an old one's id
@@ -51,7 +51,7 @@ class SpeakerBank:
     def _update(self, vid, vec):
         mean, n = self.voices[vid]
         n = min(n + 1, MAX_WEIGHT)
-        self.voices[vid] = [[m + (x - m) / n for m, x in zip(mean, vec)], n]
+        self.voices[vid] = [[m + (x - m) / n for m, x in zip(mean, vec, strict=False)], n]
 
     def match(self, words, pcm, rate):
         """{chunk speaker_id: stable voice id}. Each voice takes one chunk speaker at most: long turns first."""
@@ -102,10 +102,10 @@ class EcapaEmbedder:
             return self.model.encode_batch(self.torch.from_numpy(wav).unsqueeze(0)).squeeze().tolist()
 
 
-def load_bank():
+def load_bank(default=0.75):
     """A SpeakerBank with the real model, or None (speaker numbers as ElevenLabs gives them) when it isn't installed."""
     try:
-        return SpeakerBank(EcapaEmbedder())
+        return SpeakerBank(EcapaEmbedder(), default=default)
     except Exception as e:  # noqa: BLE001 - missing package or model download failed: keep today's behaviour
         print(f"Stable speakers off ({e.__class__.__name__}: {e}). "
               "pip install -r voice/requirements-speakers.txt to keep voices apart across chunks.")

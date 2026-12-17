@@ -26,17 +26,40 @@ export interface Participant {
   userId?: string;
 }
 
-/** #94: someone signed in with GitHub or Google (docs/accounts-signin.md). Optional: guests join by link without one. */
+/** #94: someone signed in with GitHub, Google, a password or a passkey (docs/accounts-signin.md). Optional: guests join by link without one. */
 export interface User {
   /** Overhear's own opaque id, not the provider's. */
   id: string;
   name: string;
   email?: string;
   avatarUrl?: string;
+  /** This account can sign in with email and password. */
+  hasPassword?: boolean;
 }
 
 /** #94: the sign-in providers this server can offer (only those configured from env). */
 export type AuthProvider = "github" | "google";
+
+/** GET /api/auth/providers: the sign-in methods this server offers. Nothing offered = sign-in is off: hide every control. */
+export interface AuthOptions {
+  providers: AuthProvider[];
+  /** Email and password (sign-up and reset by an emailed link). */
+  email?: boolean;
+  /** Passkeys (WebAuthn): sign in with one; signed-in people can add them. */
+  passkeys?: boolean;
+}
+
+/** One passkey on your account (GET /api/me/passkeys). Never includes the key itself. */
+export interface PasskeySummary {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsedAt?: number;
+}
+
+/** Password length (NIST 800-63B): no other composition rules; known-breached passwords are refused. */
+export const PASSWORD_MIN = 12;
+export const PASSWORD_MAX = 128;
 
 /** #94: one entry of GET /api/me/rooms: a room you hosted or joined while signed in. */
 export interface MyRoom {
@@ -56,7 +79,7 @@ export interface Utterance {
   speakerName: string;
   text: string;
   at: number;
-  /** True when the line steers the agents ("helper, ..." / "hey helper ..."). */
+  /** True when the line steers the agents: it starts with one of AGENT_NAMES ("Helper, ...", "hey engineer ..."), #211. */
   directive: boolean;
   /** True while the speaker is muted: shown greyed, never seen by the agents. */
   ignored: boolean;
@@ -104,7 +127,9 @@ export interface SkeletonElement {
   [extra: string]: unknown;
 }
 
-export type ProposalKind = "mockup" | "architecture" | "flow" | "notes";
+/** build (#213): "Engineer, build it" asks to start a build. No elements; approving it (by the room's approval rule) starts
+ * the same build as the "Build it" button, from agentId "engineer", whose AgentStatus says why when the room can't build. */
+export type ProposalKind = "mockup" | "architecture" | "flow" | "notes" | "build";
 export type ProposalStatus = "pending" | "approved" | "rejected" | "superseded";
 export type Vote = "approve" | "reject";
 
@@ -149,6 +174,8 @@ export interface AgentStatus {
 
 /** host: only the host's vote decides. everyone: every listening participant must approve. */
 export type ApprovalMode = "host" | "everyone";
+/** #223: which pipeline a room runs. "ai" is today's; "lean" swaps in deterministic engines and cheaper models (docs/lean-mode.md). */
+export type EngineMode = "ai" | "lean";
 
 export type BuildStatus = "idle" | "building" | "deploying" | "live" | "failed";
 
@@ -289,10 +316,57 @@ export interface RoomUsage {
   /** Characters sent to and received from the model. */
   inputChars: number;
   outputChars: number;
+  /** #236: seconds while anyone in the room was listening (not wall-clock). Absent on older servers. */
+  listenedSeconds?: number;
   /** The caps in force for this room (server default, lowered by the host, or raised by the room's own Anthropic key). */
   limits: { runs: number; builds: number };
-  /** Set once a cap is hit: builds and changes are refused and the agents stop. */
-  capped?: "runs" | "builds";
+  /** #236: the free-trial caps, present only while they apply to this room (a trial room, the server's
+   * OVERHEAR_TRIAL_LIMITS on, nobody signed in has joined). Past them: TRIAL_LIMIT_MESSAGE, with SiteLinks.pricing. */
+  trial?: { listenSeconds: number; builds: number; changes: number };
+  /** Set once a cap is hit: builds and changes are refused and the agents stop.
+   * "trial" (#236): the trial's listening time is used up, so listening and new lines are refused too. */
+  capped?: "runs" | "builds" | "trial";
+  /** #226: the same spend split by who called, the room's mode and the model, for the lean/full comparison
+   * (docs/usage.md). Absent until the first call or gate skip. */
+  byAgent?: UsageLine[];
+}
+
+/** #226: what one caller used in one mode on one model. Calls that failed with nothing billed count in RoomUsage.runs only. */
+export interface UsageLine {
+  /** An agent id ("scribe", "sketcher", "architect"), or "build", "edit", "recap", "repo", "other". */
+  agent: string;
+  engine: EngineMode;
+  /** The model the API reported, e.g. "claude-haiku-5-5". Absent when none did: the claude CLI, or gate skips only. */
+  model?: string;
+  runs: number;
+  /** #227: lean batch runs the gate skipped (no model call). */
+  skipped: number;
+  inputChars: number;
+  outputChars: number;
+  /** Reported by the Anthropic API (0 on the claude CLI). inputTokens excludes the cache reads and writes. */
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+}
+
+/** #236: a "trial" room was started by someone not signed in, with no paid plan; "paid" is for the plans to come (#220).
+ * Absent: neither, so trial limits never apply (signed-in creators, older rooms). */
+export type RoomTier = "trial" | "paid";
+
+/** #236: the one plain line a room shows (and the 429 says) when a free-trial limit is reached and nobody in the
+ * room is signed in yet: signing in raises the room's caps (server/trial.ts signedInTrial). */
+export const TRIAL_LIMIT_MESSAGE = "Free trial limit reached. Sign in to keep going.";
+/** The same, once someone signed in is in the room: its caps are already raised, so signing in adds nothing more. */
+export const TRIAL_LIMIT_SIGNED_IN_MESSAGE = "This room has used its free trial, including the extra for signing in.";
+
+/** #236: links on the marketing site, from the server's env (docs/usage.md). Absent = not configured: hide that link. */
+export interface SiteLinks {
+  site?: string;
+  pricing?: string;
+  terms?: string;
+  privacy?: string;
+  refund?: string;
 }
 
 /** #121: what the meeting left behind, for the recap page and exports (docs/recap.md). Built from RoomState. */
@@ -367,6 +441,8 @@ export interface RoomState {
   repo?: RoomRepo;
   /** #120: usage counters and caps. Absent on older servers. */
   usage?: RoomUsage;
+  /** #236: set when the room is created; absent = today's behaviour (see RoomTier). */
+  tier?: RoomTier;
   /** #119: the room and everything in it is deleted after this many days without activity (docs/privacy.md).
    * Starts at the server's OVERHEAR_RETENTION_DAYS (default 30); the host can lower it, never raise it. */
   retentionDays?: number;
@@ -375,6 +451,9 @@ export interface RoomState {
   /** #163: the host lets the shared mic match voices and people claim them ("That's me"). Absent or false = off (the default):
    * the shared mic only separates speakers, keeps no voice embeddings, and claims are refused (docs/privacy.md). */
   voiceMatching?: boolean;
+  /** #224: the host's choice of pipeline. Absent = the server's default (OVERHEAR_ENGINE, "ai" unless set).
+   * Browsers always get it filled in with the engine the room runs, so a lean room can label lines by session. */
+  engine?: EngineMode;
   /** Increments on every change. */
   version: number;
 }
@@ -389,9 +468,13 @@ export const API = {
    * #94: signed in (session cookie), the participant gets userId; if you already joined this room signed in,
    * you get that same participant and key back instead of a second you. */
   join: (roomId: string) => `/api/rooms/${roomId}/join`,
-  /** POST { participantId, listening } -> 204 */
+  /** POST { participantId } (with that person's key) -> { participantId, key }: someone who joined as a guest and then
+   * signed in becomes linked to their account, as if they had joined signed in, so the trial caps go up (#236). The key
+   * is replaced by the account's: save it. 401 not signed in; 409 the account already has another person in this room. */
+  link: (roomId: string) => `/api/rooms/${roomId}/link`,
+  /** POST { participantId, listening } -> 204. #236: 429 TRIAL_LIMIT_MESSAGE to start listening once usage.capped is "trial". */
   listening: (roomId: string) => `/api/rooms/${roomId}/listening`,
-  /** POST { participantId, text } -> Utterance */
+  /** POST { participantId, text } -> Utterance. #236: 429 TRIAL_LIMIT_MESSAGE once usage.capped is "trial". */
   utterance: (roomId: string) => `/api/rooms/${roomId}/utterances`,
   /** POST { participantId, vote } -> Proposal */
   vote: (roomId: string, proposalId: string) => `/api/rooms/${roomId}/proposals/${proposalId}/vote`,
@@ -399,7 +482,8 @@ export const API = {
   settings: (roomId: string) => `/api/rooms/${roomId}/settings`,
   /** POST { participantId } -> 202: ask the agents to look at the conversation now. */
   nudge: (roomId: string) => `/api/rooms/${roomId}/nudge`,
-  /** POST { script: "demo" } -> 202: play a recorded conversation into the room (demo fallback). */
+  /** POST { script: "demo" } -> 202: play a recorded conversation into the room (demo fallback).
+   * #224: { script, engine: EngineMode, participantId } first sets the room's engine (host only: 403 otherwise; 400 for a bad value). */
   replay: (roomId: string) => `/api/rooms/${roomId}/replay`,
   /** POST { participantId, targetId, muted } -> 204. Anyone can mute themselves; the host can mute anyone. */
   mute: (roomId: string) => `/api/rooms/${roomId}/mute`,
@@ -440,6 +524,8 @@ export const API = {
   voiceMatching: (roomId: string) => `/api/rooms/${roomId}/voice-matching`,
   /** #119 POST { participantId, retentionDays } -> 204 (host only). Whole days, 1..the server's limit; 400 otherwise. */
   privacy: (roomId: string) => `/api/rooms/${roomId}/privacy`,
+  /** #224 POST { participantId, engine: EngineMode } -> 204 (host only, 403 otherwise): sets RoomState.engine. 400 for any other value. */
+  engine: (roomId: string) => `/api/rooms/${roomId}/engine`,
   /** #119 POST { participantId, what: "transcript" | "room" } -> 204 (host only).
    * transcript: wipes every line said (notes and proposals stay, their basedOn is emptied).
    * room: deletes the whole room from memory and disk; open event streams get event "deleted" and close, then 404. */
@@ -447,7 +533,7 @@ export const API = {
   /** #119 GET ?participantId=...&key=... (or the x-overhear-key header) -> RoomState as a JSON download (members only, 403 otherwise).
    * Never includes join keys or account tokens. */
   exportData: (roomId: string) => `/api/rooms/${roomId}/export`,
-  /** #94 GET -> { providers: AuthProvider[] }. Empty = sign-in is off on this server: hide every sign-in control. */
+  /** #94 GET -> AuthOptions. Nothing offered (no providers, no email, no passkeys) = sign-in is off: hide every sign-in control. */
   authProviders: "/api/auth/providers",
   /** #94 GET ?returnTo=/r/abcde -> 302 to the provider (a full-page navigation, not fetch). returnTo: a path on this site, default "/". */
   authStart: (provider: AuthProvider) => `/api/auth/${provider}/start`,
@@ -464,6 +550,26 @@ export const API = {
   /** #94 POST -> { participantId, key }: your join key for a room you joined while signed in, on any device;
    * store it like a join reply. 401 when not signed in, 404 if you haven't joined that room signed in. */
   myKey: (roomId: string) => `/api/me/rooms/${roomId}/key`,
+  /** POST { email, returnTo? } -> 204, always (whether or not there is an account: no one can probe for emails), 429 { error } when
+   * asked too often. Emails a link to <PUBLIC_URL>/account/password?token=...: it creates the account, or sets a new password. */
+  emailLink: "/api/auth/email",
+  /** GET ?token= -> { email, newAccount, returnTo } for the page behind the link; 400 { error } when it is used, expired or changed.
+   * POST { token, password, name? } -> 204 and the session cookie: sets the password, verifies the email and signs out every
+   * other device. 400 { error } in plain words (too short, found in a data breach, expired link). Each link works once. */
+  password: "/api/auth/password",
+  /** POST { email, password } -> 204 and the session cookie. 401 { error } (the same for an unknown email and a wrong password),
+   * 429 { error } after too many tries. */
+  login: "/api/auth/login",
+  /** POST -> PublicKeyCredentialRequestOptionsJSON (and a short-lived challenge cookie): pass it to startAuthentication(). */
+  passkeyOptions: "/api/auth/passkey/options",
+  /** POST { response } (what startAuthentication() returned) -> 204 and the session cookie; 401 { error } if it doesn't check out. */
+  passkeyLogin: "/api/auth/passkey",
+  /** GET -> { passkeys: PasskeySummary[] }. POST { response, name? } (what startRegistration() returned) -> 200 PasskeySummary. 401 when not signed in. */
+  myPasskeys: "/api/me/passkeys",
+  /** POST -> PublicKeyCredentialCreationOptionsJSON for startRegistration(). Signed in only. */
+  myPasskeyOptions: "/api/me/passkeys/options",
+  /** POST -> 204: removes that passkey. 404 if it isn't yours. */
+  removePasskey: (id: string) => `/api/me/passkeys/${encodeURIComponent(id)}/delete`,
   /** #122 POST { email, note? } with content-type: application/json (415 otherwise) -> 204 (also 204 if already on the list). email max 254 chars, note max 280.
    * 400 { error } in plain words for a bad email or note; 429 { error } after 5 sign-ups an hour from one IP. */
   waitlist: "/api/waitlist",
@@ -471,6 +577,8 @@ export const API = {
    * Until accounts carry teams (#94), the team is the server's OVERHEAR_TEAM (docs/team-memory.md); 404 for any other team.
    * Needs the x-overhear-team-key header equal to OVERHEAR_TEAM_KEY (403 otherwise); 404 while either is unset. */
   teamMemory: (team: string) => `/api/teams/${encodeURIComponent(team)}/memory`,
+  /** #236 GET -> SiteLinks: pricing and legal pages (Terms, Privacy, Refund) for the footer and the trial line. No sign-in needed. */
+  links: "/api/links",
   /** GET, Server-Sent Events: event "state" with a RoomState on connect and on every change;
    * event "deleted" (#119) just before the server closes the stream because the room was deleted. */
   events: (roomId: string) => `/api/rooms/${roomId}/events`,
@@ -481,4 +589,29 @@ export const DIRECTIVE_PREFIX = /^\s*(hey\s+)?helper\b[\s,:-]*/i;
 
 export function isDirective(text: string): boolean {
   return DIRECTIVE_PREFIX.test(text);
+}
+
+/** #211: who a spoken line can address. Fixed names, not renamable: dictionary words with different stress
+ * (HEL-per vs en-gi-NEER) so speech-to-text keeps them apart. Add a role (e.g. "researcher") as one more row. */
+export type AgentRole = "helper" | "engineer";
+
+export interface AgentName {
+  role: AgentRole;
+  /** The name to show and say, e.g. "Engineer". */
+  name: string;
+  /** What it does, in a few words, for chips and hints. */
+  does: string;
+  /** Lower-case first words that address it (plurals and possessives too); "hey" before any of them is fine. */
+  variants: readonly string[];
+}
+
+export const AGENT_NAMES: readonly AgentName[] = [
+  { role: "helper", name: "Helper", does: "Draws mockups and diagrams", variants: ["helper", "helpers", "helper's"] },
+  { role: "engineer", name: "Engineer", does: "Builds, changes and deploys the app", variants: ["engineer", "engineers", "engineer's", "engineers'"] },
+];
+
+/** The name a line starts with ("Engineer, …", "hey helper …"), or undefined. A name later in the sentence never counts. */
+export function addressedTo(text: string): AgentName | undefined {
+  const word = /^\s*(?:hey[\s,]+)?([a-z'’]+)/i.exec(text)?.[1].toLowerCase().replace(/’/g, "'");
+  return word ? AGENT_NAMES.find((a) => a.variants.includes(word)) : undefined;
 }

@@ -1,0 +1,13 @@
+# Optional local speech-to-text for the shared mic (#232: shared_mic.py --stt local). Needs no torch.
+# faster-whisper hard-requires PyAV, whose wheels bundle FFmpeg built with libx264/libx265 (GPL), so install it
+# without its dependencies, then its permissive ones from this file:
+#   pip install --no-deps faster-whisper==1.2.1
+#   pip install -r voice/requirements-local.txt
+# Stable speakers (the host's voice matching on, #163) also need voice/requirements-speakers.txt.
+# Models download on first run to ~/.cache/overhear/whisper: small.en on a CPU, distil-large-v3 on a CUDA GPU.
+ctranslate2==4.9.3
+tokenizers==0.23.3
+huggingface-hub==2.7.0
+onnxruntime==1.32.0
+tqdm
+numpy

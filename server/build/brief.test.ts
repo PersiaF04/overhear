@@ -20,23 +20,20 @@ test("describeElements: boxes in reading order with sizes, arrows by label", () 
   ]);
 });
 
-test("makeBrief: idea, notes by kind, approved proposals only", () => {
+test("makeBrief: idea, notes by kind, drawings on the canvas only", () => {
   const rooms = createRooms();
   const room = rooms.createRoom("Plant app");
   const note = (kind: "idea" | "decision" | "todo", text: string) => ({ id: text, kind, text, at: 0 });
   rooms.addNotes(room.id, [note("idea", "An app that reminds you to water plants"), note("decision", "Mobile first"), note("todo", "Pick colours")]);
   const base = { agentId: "sketcher", kind: "mockup" as const, notes: [], basedOn: [] };
   rooms.addProposal(room.id, { ...base, title: "Home screen", summary: "List of plants.", elements: [{ type: "rectangle", x: 0, y: 0, width: 10, height: 10, label: { text: "Plant list" } }] });
-  rooms.addProposal(room.id, { ...base, agentId: "architect", title: "Rejected idea", summary: "No.", elements: [] });
-  const host = rooms.join(room.id, "Ana");
-  rooms.vote(room.id, room.proposals[0].id, host.id, "approve");
-  rooms.vote(room.id, room.proposals[1].id, host.id, "reject");
+  rooms.addProposal(room.id, { ...base, agentId: "engineer", kind: "build", title: "Build card", summary: "No.", elements: [] });
   const brief = makeBrief(rooms.get(room.id)!);
   assert.match(brief, /^# Plant app\n\nProduct idea: An app that reminds you to water plants\n/);
   assert.match(brief, /## Decisions\n- Mobile first/);
   assert.match(brief, /## To do\n- Pick colours/);
   assert.match(brief, /## Approved designs \(1\)\n\n### Home screen \(mockup\)\nList of plants\.\n\n- rectangle "Plant list" at \(0, 0\) 10x10/);
-  assert.doesNotMatch(brief, /Rejected idea/);
+  assert.doesNotMatch(brief, /Build card/);
 });
 
 test("makeBrief includes what people said, without muted lines or the replay voice", () => {
@@ -51,9 +48,8 @@ test("makeBrief includes what people said, without muted lines or the replay voi
 test("#93: a revised drawing goes to the build as its current version only", () => {
   const rooms = createRooms();
   const room = rooms.createRoom("Plant app");
-  const host = rooms.join(room.id, "Ana");
   const el = (text: string) => [{ type: "rectangle" as const, id: text, x: 0, y: 0, width: 10, height: 10, label: { text } }];
-  const approve = (np: Parameters<typeof rooms.addProposal>[1]) => rooms.vote(room.id, rooms.addProposal(room.id, np).id, host.id, "approve");
+  const approve = (np: Parameters<typeof rooms.addProposal>[1]) => rooms.addProposal(room.id, np); // drawings land at once
   approve({ agentId: "sketcher", kind: "mockup", title: "Home v1", summary: "", notes: [], basedOn: [], elements: el("Old list") });
   approve({ agentId: "architect", kind: "architecture", title: "Backend", summary: "", notes: [], basedOn: [], elements: el("API") });
   approve({ agentId: "sketcher", kind: "mockup", title: "Home v2", summary: "", notes: [], basedOn: [], elements: el("New grid"), revises: "d1", before: el("Old list") });

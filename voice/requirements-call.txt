@@ -1,0 +1,7 @@
+# Optional, for shared_mic.py --call (#216): records the computer's sound output (a Zoom, Discord or Meet call)
+# with the mic. soundcard is BSD-3-Clause and needs cffi (MIT-0, with pycparser, BSD-3-Clause) and numpy (BSD-3-Clause).
+# Windows: WASAPI loopback. Linux: the PulseAudio/PipeWire monitor (soundcard loads the system's own libpulse).
+# macOS has no loopback: see docs/shared-mic.md.
+#   pip install -r voice/requirements-call.txt
+soundcard==0.4.6
+numpy

@@ -3,33 +3,169 @@ on:
   pull_request:
   push:
     branches: [main]
+
+# Least privilege (#234): jobs that need more ask for it themselves.
+permissions:
+  contents: read
+
+# A new push to a PR cancels the run still going for the old one; main runs every push.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Third-party actions are pinned to a full commit SHA; Dependabot keeps the version comment current.
 jobs:
+  # Docs-only PRs skip the slow jobs. A job skipped by `if` still counts as passed for branch
+  # protection, which a workflow-level paths-ignore would not (the required check never reports).
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ -z "$BASE" ]; then echo "code=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --name-only "$BASE"...HEAD | grep -qvE '^docs/|\.md$'; then code=true; else code=false; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
   ci:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: npm test
+      # npm test, plus a line-coverage floor: fail if coverage drops more than 1 point below
+      # ci/coverage-floor.txt (docs/ci.md). Keep the globs in step with package.json (ci/coverage.test.ts).
+      - name: Unit tests with coverage
+        run: |
+          min=$(awk '{ print $1 - 1 }' ci/coverage-floor.txt)
+          node --test --experimental-test-coverage --test-coverage-exclude='**/*.test.ts' --test-coverage-lines="$min" \
+            "server/**/*.test.ts" "src/**/*.test.ts" "ci/**/*.test.ts"
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: oxlint (TypeScript, React)
+        run: npm run lint
+      - name: ruff (voice/, rules in voice/ruff.toml)
+        run: pipx run ruff==0.17.7 check voice --output-format github
+      # Code scanning in place of CodeQL (paid on private repos). No Semgrep: its engine is LGPL.
+      - name: eslint-plugin-security (server/, eslint.config.js)
+        run: npm run lint:security
+      - name: bandit (voice/, medium and high severity)
+        run: pipx run bandit==1.9.4 -r voice -ll
+  # Production dependencies: licences and known vulnerabilities (#234). The voice requirements are installed into a venv
+  # (CPU-only torch) so the Python tools see the real resolved set.
+  deps:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: voice/requirements*.txt
+      - run: npm ci
+      - name: Install the voice requirements
+        run: |
+          python -m venv /tmp/voice
+          /tmp/voice/bin/pip install -q --index-url https://download.pytorch.org/whl/cpu torch torchaudio
+          # Every requirements file, so a new one (e.g. a TTS sidecar's) is checked as soon as it lands.
+          /tmp/voice/bin/pip install -q $(for f in voice/requirements*.txt; do printf -- '-r %s ' "$f"; done)
+      - name: Licences (allow list in ci/licences.json)
+        run: |
+          npx --yes license-checker-rseidelsohn@5.0.1 --production --json --out /tmp/npm-licences.json
+          pipx run pip-licenses==6.0.2 --python /tmp/voice/bin/python --from=mixed --format=json --output-file /tmp/pip-licences.json
+          node ci/licences.ts /tmp/npm-licences.json /tmp/pip-licences.json
+      - name: npm audit (production deps, high and critical)
+        run: npm audit --omit=dev --audit-level=high
+      - name: pip-audit (the resolved voice requirements)
+        run: |
+          # Audit exactly what was installed; drop local tags like "+cpu" so PyPI advisories match.
+          /tmp/voice/bin/pip freeze | sed 's/+[a-z0-9.]*$//' > /tmp/voice-freeze.txt
+          pipx run pip-audit==2.10.1 -r /tmp/voice-freeze.txt --no-deps --disable-pip --progress-spinner off
+  # Secrets (#234): gitleaks over the commits this PR (or push) adds. Runs on docs-only PRs too.
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: sh ci/gitleaks-install.sh /tmp/gitleaks
+      - name: gitleaks over the new commits
+        env:
+          FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          range="$FROM..HEAD"
+          # New branch, or a force push whose old head is gone: scan the last commit only.
+          git cat-file -e "$FROM^{commit}" 2>/dev/null || range="HEAD~1..HEAD"
+          /tmp/gitleaks/gitleaks git --redact --no-banner --verbose --log-opts="$range" .
+  # The production image (#234): it builds, has no fixable HIGH/CRITICAL CVE, and starts with no key.
+  docker:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image
+        run: docker build -t overhear:ci .
+      - run: sh ci/trivy-install.sh /tmp/trivy
+      - name: Trivy (HIGH and CRITICAL with a fix available)
+        run: /tmp/trivy/trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress --table-mode detailed overhear:ci
+      - name: Start with OVERHEAR_MODEL=api and no key; GET /api/health
+        run: |
+          docker run -d --name overhear -p 8787:8787 -e OVERHEAR_MODEL=api overhear:ci
+          for i in $(seq 30); do
+            if curl -fsS http://127.0.0.1:8787/api/health; then echo; exit 0; fi
+            sleep 1
+          done
+          echo "::error title=Docker::GET /api/health did not answer within 30 s"
+          docker logs overhear
+          exit 1
   e2e:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run build
+      # #234 item 8: the demo's lines through a fake-model server in full and lean mode (docs/lean-mode.md), so the
+      # toggle can't quietly break either one. About 35 s.
+      - name: Demo in both modes (fake model)
+        run: |
+          PORT=8790 OVERHEAR_MODEL=fake OVERHEAR_PERSIST=0 OVERHEAR_GITHUB=0 node server/index.ts &
+          for i in $(seq 50); do curl -sf http://127.0.0.1:8790/api/health >/dev/null && break; sleep 0.2; done
+          node scripts/compare-engines.ts http://127.0.0.1:8790 --speed 20 --out /tmp/modes/report.md --check
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
       - if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-traces
           path: test-results/
@@ -37,8 +173,8 @@ jobs:
   voice:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: python -m unittest discover voice

@@ -64,11 +64,13 @@ test("steer: rejects, empty text, idle builds and early undo", async () => {
   assert.equal(t.rooms.get(t.id)!.build.changes![0].status, "rejected");
 });
 
-test("voiceChange picks out spoken change requests only", () => {
-  assert.equal(voiceChange("Helper, make it dark"), "make it dark");
-  assert.equal(voiceChange("hey helper add a price filter"), "add a price filter");
+test("voiceChange: what an Engineer line asks for; Helper lines and plain talk are not build changes (#212)", () => {
+  assert.equal(voiceChange("Engineer, make it dark"), "make it dark");
+  assert.equal(voiceChange("hey engineer add a price filter"), "add a price filter");
+  assert.equal(voiceChange("Hey, Engineer's turn: use bigger fonts"), "turn: use bigger fonts");
   assert.equal(voiceChange("make it dark"), undefined);
-  assert.equal(voiceChange("Helper, research desks"), undefined);
+  assert.equal(voiceChange("Helper, make it dark"), undefined);
+  assert.equal(voiceChange("we need an engineer, make it dark"), undefined);
 });
 
 test("steer: a change streams its preview live, and a newer change mid-edit takes over with both", async () => {
@@ -120,4 +122,18 @@ test("steer: a failed edit puts the preview back to the live page", async () => 
   assert.equal(b.status, "live");
   assert.match(b.error!, /length limit/);
   assert.equal(b.previewRev, before + 2); // one for the draft, one to reload the restored page
+});
+
+test("steer: a change to the live app is an \"edit\" call (lean runs it on Sonnet); the first build is not", async () => {
+  const rooms = createRooms(); const r = rooms.createRoom("S"); const host = rooms.join(r.id, "Persia");
+  const built = new Map<string, string>(); const jobs = new Map<string, Promise<void>>(); const history = new Map<string, string[]>();
+  const purposes: Array<string | undefined> = [];
+  const run = async ({ purpose }: { purpose?: string }) => { purposes.push(purpose); return "<html>ok</html>"; };
+  const deploy = async () => "https://x/v";
+  const build = createBuilder({ rooms, run, deploy, built, jobs, history });
+  const steer = createSteer({ rooms, run, deploy, build, built, jobs, history, now: () => 1 });
+  await build(r.id);
+  steer.change(r.id, host.id, "make it dark");
+  await jobs.get(r.id);
+  assert.deepEqual(purposes, ["build", "edit"]);
 });

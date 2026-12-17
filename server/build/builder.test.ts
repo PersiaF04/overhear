@@ -94,3 +94,12 @@ test("builds tell the model which room they work for (#52: so it can use the roo
   await build(r.id);
   assert.deepEqual(seen, [r.id]);
 });
+
+test("#215: a recorded page is published as it is, with no model call (replay demo's build card)", async () => {
+  const { rooms, roomId } = setup();
+  const deployed: string[] = [];
+  const build = createBuilder({ rooms, run: async () => { throw new Error("no model offline"); }, deploy: async (id, html) => { deployed.push(html); return `/apps/${id}/`; } });
+  await build(roomId, { recorded: '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body>demo</body></html>' });
+  assert.equal(rooms.get(roomId)!.build.status, "live");
+  assert.match(deployed[0], /demo/);
+});

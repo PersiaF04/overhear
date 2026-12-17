@@ -1,6 +1,7 @@
 // After the meeting (#121, docs/recap.md): a deterministic recap of a room, plus an optional model-written summary.
 import type { Note, Recap, RoomState } from "../../src/shared/contract.ts";
 import type { RunModel } from "../ports.ts";
+import { engineFor } from "../engine.ts";
 
 const RANK = { high: 0, normal: 1, low: 2 } as const;
 
@@ -37,7 +38,7 @@ export function withOrigin(r: Recap, origin: string): Recap {
 
 export function toMarkdown(r: Recap): string {
   const out = [`# ${esc(r.title)}`, "", `${r.date} · ${r.people.map(esc).join(", ") || "no one joined"}`, ""];
-  if (r.summary) out.push(r.summary, "");
+  if (r.summary) out.push(esc(r.summary), ""); // #231: a lean summary quotes the notes, so it is literal like them
   const section = (title: string, rows: string[]) => { if (rows.length) out.push(`## ${title}`, "", ...rows, ""); };
   section("Decisions", r.decisions.map(line));
   section("Todos", r.todos.map((n) => line(n) + (n.exported?.github ? ` → ${n.exported.github}` : "")));
@@ -47,6 +48,14 @@ export function toMarkdown(r: Recap): string {
   section("Drawings", r.drawings.map((d) => `- ${esc(d.title)} (v${d.version})`));
   if (r.app) section("Built app", [`- Live: ${r.app.url}`, ...r.app.versions.map((v) => `- v${v.n}: ${v.url}${v.change ? ` (${esc(v.change)})` : ""}`)]);
   return out.join("\n");
+}
+
+/** Lean mode (#231): the summary from the recap's top decisions, todos and questions, with no model call. */
+export function templateSummary(r: Recap): string | undefined {
+  const top = (ns: Note[]) => ns.slice(0, 3).map((n) => n.text.trim().replace(/[.;\s]+$/, "")).join("; ");
+  const parts: Array<[string, Note[]]> = [["Decided", r.decisions], ["Next", r.todos], ["Still open", r.questions]];
+  const end = (t: string) => /[?!]$/.test(t) ? t : `${t}.`; // "who demos?" needs no full stop
+  return parts.filter(([, ns]) => ns.length).map(([label, ns]) => end(`${label}: ${top(ns)}`)).join(" ") || undefined;
 }
 
 const SYSTEM = "You summarise a team meeting for someone who missed it. Reply with two to four plain sentences: " +
@@ -61,12 +70,13 @@ export function createRecapper(get: (roomId: string) => RoomState | undefined, r
     const room = get(roomId);
     if (!room) return undefined;
     const recap = buildRecap(room, now);
+    if (engineFor(room) === "lean") { const summary = templateSummary(recap); return summary ? { ...recap, summary } : recap; }
     let hit = cache.get(roomId);
     if (!hit || ((hit.stale || hit.version !== room.version) && !hit.running)) {
       const prompt = toMarkdown(recap) + "\n\n## Transcript (last lines)\n" +
         room.transcript.filter((u) => !u.ignored).slice(-80).map((u) => `${u.speakerName}: ${u.text}`).join("\n");
       const next: NonNullable<typeof hit> = { version: room.version, running: false };
-      const summary = run?.({ system: SYSTEM, prompt, timeoutMs: 60_000, roomId })
+      const summary = run?.({ system: SYSTEM, prompt, timeoutMs: 60_000, roomId, purpose: "recap" })
         .then((t) => t.trim().slice(0, 1200) || undefined, (e) => { if ((e as { unrun?: boolean })?.unrun) next.stale = true; return undefined; });
       Object.assign(next, { version: room.version, running: !!summary, summary }); // after run(): charging the run bumps the version
       void summary?.finally(() => { next.running = false; });

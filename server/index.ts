@@ -9,8 +9,9 @@ import { pickRunModel } from "./agents/runApi.ts";
 import { createReplay } from "./replay/player.ts";
 import { gateCoordinator, limitConcurrency } from "./wiring.ts";
 import { createStatic } from "./static.ts";
-import { createTts } from "./tts.ts";
-import { createSteer, voiceChange } from "./build/steer.ts";
+import { ttsFromEnv } from "./tts.ts";
+import { createSteer } from "./build/steer.ts";
+import { createEngineer } from "./build/voice.ts";
 import type { Coordinator, RunModel } from "./ports.ts";
 import { createFileStore } from "./backends/store.ts";
 import { createDataRoutes } from "./backends/routes.ts";
@@ -29,9 +30,11 @@ import { createApiSaver, createGithubSaver, createRepoSave, githubEnabled } from
 import { createJsonRoomStore } from "./persist/rooms.ts";
 import { appPages, loadAppFiles } from "./persist/apps.ts";
 import { startRetention, sweepOrphanData } from "./privacy.ts";
+import { withEngine } from "./engine.ts";
 import { createMemorySync } from "./memory/sync.ts";
 import { graphFromEnv } from "./memory/neo4j.ts";
 import { authFromEnv, createAuthRoutes, isAuthPath, signedIn } from "./auth/routes.ts";
+import { listenClock, siteLinks, trialFor, trialFromEnv } from "./trial.ts";
 
 const port = Number(process.env.PORT ?? 8787);
 /** OVERHEAR_MAX_CLAUDE: concurrent claude calls; anything not a whole number >= 1 means 1. */
@@ -45,7 +48,8 @@ const team = process.env.OVERHEAR_TEAM;
 const memory = team ? createMemorySync({ store: graphFromEnv(process.env), team }) : undefined;
 export const rooms = createRooms({ ...persist && { store: createJsonRoomStore("data/rooms") }, onChange: memory?.onChange,
   // #119: a deleted room (by its host, or by the retention sweep) takes its built app, saved data and team memory with it.
-  beforeRemove: (roomId) => { forget(roomId); void memory?.forget(roomId); } });
+  beforeRemove: (roomId) => { forget(roomId); void memory?.forget(roomId); },
+  onApproved: (roomId, p) => engineer.onApproved(roomId, p) }); // #213: an approved build card starts the build
 for (const id of rooms.ids()) memory?.onChange(rooms.get(id)!);
 void memory?.prune(rooms.ids());
 const saved = persist ? loadAppFiles("data/apps") : undefined;
@@ -58,17 +62,21 @@ const replay = createReplay(rooms);
 // OVERHEAR_MODEL=api calls the Anthropic API directly (hosting, #118); the claude CLI is the default.
 // Per-room usage counters and caps (#120, docs/usage.md): every call is counted (and refused once capped) before it queues.
 const runModel = pickRunModel();
-const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic") });
+// #236: trial rooms get the free-trial caps only with OVERHEAR_TRIAL_LIMITS=on (docs/usage.md "Free trial").
+const trialLimits = trialFromEnv();
+const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: (id) => !!vault.token(id, "anthropic"),
+  trial: (id) => trialFor(trialLimits, rooms.get(id)) });
 // A public server's whole-day guard on its own key (docs/hosting.md): checked before a room is charged, counted at dispatch.
 const daily = createDailyCap();
 const dailyCheck = (roomId?: string) => roomId && vault.token(roomId, "anthropic") ? undefined : daily.check();
 const admitted = (inner: RunModel): RunModel => (input) => { const over = dailyCheck(input.roomId); return over ? Promise.reject(over) : inner(input); };
-const run = admitted(usage.wrap(limitConcurrency(usage.recheck((input) => {
+// #224: every call made for a room carries that room's engine ("ai" | "lean", docs/lean-mode.md).
+const run = withEngine(admitted(usage.wrap(limitConcurrency(usage.recheck((input) => {
   const apiKey = input.roomId ? vault.token(input.roomId, "anthropic") : undefined;
   const over = apiKey ? undefined : daily.take();
   if (over) return Promise.reject(over);
   return runModel(apiKey ? { ...input, apiKey } : input);
-}), maxClaude())));
+}), maxClaude()))), rooms.get);
 // Without VERCEL_TOKEN, built apps are kept in memory and served at /apps/:roomId/.
 const apps = saved?.apps ?? new Map<string, string>();
 const built = saved?.built ?? new Map<string, string>();
@@ -109,18 +117,12 @@ const buildApp = createBuilder({ rooms: watched, run, built, previews, running, 
 const steer = usage.guardSteer(createSteer({ rooms: watched, run, deploy, build: buildApp, built, jobs, history, previews, versionUrl, atomic: saved?.atomic }));
 /** "Build it" from the route: refused in plain words once the room is capped, else counted (#120). */
 const build: typeof buildApp = (roomId, opts) => { const over = dailyCheck(roomId); if (over) throw over; usage.startBuild(roomId); return buildApp(roomId, opts); };
-// "Helper, make it dark" from someone in the room changes the app once a build exists; anything else goes to the agents.
-const steerByVoice = (inner: Coordinator): Coordinator => ({
-  nudge: (roomId) => inner.nudge(roomId),
-  onUtterance(roomId, u) {
-    const text = voiceChange(u.text); const room = rooms.get(roomId);
-    if (text && !u.ignored && room && room.build.status !== "idle" && room.participants.some((p) => p.id === u.speakerId)) {
-      // A claimed shared-mic voice steers as that voice, not as its claimer: a mic can't prove who spoke (#104).
-      try { steer.change(roomId, u.voiceId ?? u.speakerId, text); return; } catch { /* not steerable now: let the agents hear it */ }
-    }
-    inner.onUtterance(roomId, u);
-  },
-});
+// #212: "Engineer, make it dark" from someone in the room changes the app once a build exists; "Helper, …" and the rest go to the agents.
+// #213: "Engineer, build it" proposes a build card; approving it runs the same build as the button.
+const refusal = (roomId: string) => { try { usage.check(roomId, "builds"); return dailyCheck(roomId)?.message; } catch (e) { return (e as Error).message; } };
+// #215: the replay's build card carries a recorded app, so the demo builds offline.
+const engineer = createEngineer({ rooms, steer, build: (roomId, card) => build(roomId, { recorded: replay.recordedPage(card.id) }), refusal });
+const steerByVoice = (inner: Coordinator): Coordinator => engineer.route(inner);
 // Live agents stay quiet in a room while its recorded demo plays. OVERHEAR_AGENTS=off disables them.
 if (process.env.OVERHEAR_AGENTS !== "off") {
   rooms.setCoordinator(steerByVoice(gateCoordinator(usage.guardAgents(createCoordinator(rooms, errors.watchAgents(run), { memory: memory?.context })), replay.isReplaying)));
@@ -132,8 +134,9 @@ export const deps: RouteDeps = {
   steer,
   usage,
   createToken: process.env.OVERHEAR_CREATE_TOKEN || undefined,
+  links: siteLinks(),
   waitlist: createWaitlist({ file: "data/waitlist.json", adminToken: process.env.OVERHEAR_ADMIN_TOKEN || undefined, trustProxy: process.env.OVERHEAR_TRUST_PROXY === "1" }),
-  speak: createTts(),
+  speak: ttsFromEnv(),
   previews,
   recap: createRecapper((id) => rooms.get(id), run),
   exportIssues: createIssueExporter({ get: rooms.get, token: (id) => vault.token(id, "github"), setNoteExport: rooms.setNoteExport }),
@@ -200,6 +203,7 @@ export const server = createServer((req, res) => {
 if (import.meta.main) {
   server.on("error", (e) => { console.error("server failed to start:", e); process.exit(1); });
   startRetention(rooms, { also: () => sweepOrphanData(store, rooms) }); // hourly: deletes rooms quiet for longer than their retentionDays (docs/privacy.md)
+  setInterval(listenClock(rooms, usage), 15_000).unref(); // #236: listening seconds per room (docs/usage.md)
   server.listen(port, () => {
     // Once serving, a demo must not die on one bad request or agent turn: log it and keep going.
     process.on("uncaughtException", (e) => errors.capture("server", e));

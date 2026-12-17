@@ -13,6 +13,7 @@ import { useSpeech } from "./features/transcript/useSpeech.ts";
 import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 import { ResearchPopup } from "./features/research/ResearchPopup.tsx";
 import { LiveApp } from "./features/app/LiveApp.tsx";
+import { TrialNotice } from "./features/trial/TrialNotice.tsx";
 
 export function Room({ roomId }: { roomId: string }) {
   const [pid, setPid] = useState(() => { const me = loadIdentity(roomId); return me?.key ? me.participantId : null; });
@@ -42,11 +43,12 @@ export function Room({ roomId }: { roomId: string }) {
     return <ConsentPrompt roomId={roomId} me={me} onSkip={() => setConsentSkipped(true)} />;
 
   const props = { room, me };
-  if (phone) return <><PhoneRoom {...props} /><ResearchPopup {...props} /><LiveApp {...props} /></>;
+  if (phone) return <><PhoneRoom {...props} /><ResearchPopup {...props} /><LiveApp {...props} /><TrialNotice {...props} /></>;
   return (
     <>
     <ResearchPopup {...props} />
     <LiveApp {...props} />
+    <TrialNotice {...props} />
     <div className="grid h-full grid-cols-[320px_1fr_360px] grid-rows-[56px_1fr] overflow-hidden">
       <TopBar {...props} />
       <aside className="min-h-0 overflow-y-auto border-r border-line bg-panel"><TranscriptRail {...props} /></aside>
@@ -138,7 +140,7 @@ function PhoneRoom(props: Parameters<typeof TopBar>[0]) {
   const [tab, setTab] = useState<Tab>("talk");
   const speech = useSpeech(props.room.id, props.me?.id ?? null);
   const pending = props.room.proposals.filter((p) => p.status === "pending").length;
-  const tabs: [Tab, string][] = [["talk", "Talk"], ["canvas", "Canvas"], ["approve", pending ? `Approve (${pending})` : "Approve"], ["notes", "Notes"]];
+  const tabs: [Tab, string][] = [["talk", "Talk"], ["canvas", "Canvas"], ["approve", pending ? `Build (${pending})` : "Build"], ["notes", "Notes"]];
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <div className="relative z-40 h-14 shrink-0 [&>header]:h-full [&>header]:gap-2 [&>header]:px-3"><TopBar {...props} /></div>

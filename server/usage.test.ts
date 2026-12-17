@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRooms, RoomError } from "./room.ts";
-import { createDailyCap, createUsage } from "./usage.ts";
+import { addLine, callerOf, createDailyCap, createUsage } from "./usage.ts";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRoutes } from "./routes.ts";
 
 function setup(env: Record<string, string> = { OVERHEAR_MAX_RUNS_PER_ROOM: "3", OVERHEAR_MAX_BUILDS_PER_ROOM: "2" }) {
   const rooms = createRooms(); const r = rooms.createRoom("U"); let own = false;
+  rooms.update(r.id, (x) => { x.engine = "ai"; }); // full mode, whatever OVERHEAR_ENGINE the shell has
   const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: () => own, env });
   const calls: string[] = [];
   const run = usage.wrap(async (i) => { calls.push(i.prompt); return "four"; });
@@ -18,7 +19,8 @@ const status = (fn: () => unknown) => { try { fn(); } catch (e) { return e insta
 test("usage: counts runs and chars per room, then refuses once out of runs", async () => {
   const { rooms, id, run, calls } = setup();
   await run({ system: "ab", prompt: "cde", timeoutMs: 1, roomId: id });
-  assert.deepEqual(rooms.get(id)!.usage, { runs: 1, builds: 0, changes: 0, inputChars: 5, outputChars: 4, limits: { runs: 3, builds: 2 } });
+  const line = { agent: "other", engine: "ai", runs: 1, skipped: 0, inputChars: 5, outputChars: 4, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  assert.deepEqual(rooms.get(id)!.usage, { runs: 1, builds: 0, changes: 0, inputChars: 5, outputChars: 4, listenedSeconds: 0, limits: { runs: 3, builds: 2 }, byAgent: [line] });
   await run({ system: "", prompt: "x", timeoutMs: 1, roomId: id }); await run({ system: "", prompt: "y", timeoutMs: 1, roomId: id });
   assert.equal(rooms.get(id)!.usage!.capped, "runs");
   await assert.rejects(run({ system: "", prompt: "z", timeoutMs: 1, roomId: id }), { status: 429 });
@@ -133,4 +135,36 @@ test("usage: a run the daily cap refused gives the room its run back, so the roo
   assert.equal(rooms.get(id)!.usage!.capped, undefined);
   await assert.rejects(run({ system: "", prompt: "boom", timeoutMs: 1, roomId: id }), { status: 429 });
   assert.equal(rooms.get(id)!.usage!.runs, 0);
+});
+
+test("usage: #226 each call lands on its agent, mode and model line with the API's tokens", async () => {
+  const rooms = createRooms(); const id = rooms.createRoom("U").id;
+  const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: () => false, env: {} });
+  const seen: string[] = [];
+  const run = usage.wrap(async (i) => {
+    if (i.prompt === "boom") throw new Error("timeout");
+    if (i.engine === "lean") i.onUsage?.({ model: "claude-haiku-5-5", inputTokens: 10, outputTokens: 5, cacheReadTokens: 300, cacheWriteTokens: 0 });
+    return "out";
+  });
+  const call = (extra: object, prompt = "p") => run({ system: "s", prompt, timeoutMs: 1, roomId: id, onUsage: (u) => seen.push(u.model), ...extra });
+  await call({ agentId: "scribe", purpose: "agent", engine: "lean" });
+  await call({ agentId: "scribe", purpose: "agent", engine: "lean" });
+  await call({ agentId: "scribe", purpose: "agent", engine: "ai" });
+  await call({ purpose: "build", engine: "ai" });
+  await assert.rejects(call({ agentId: "sketcher", engine: "ai" }, "boom")); // no reply and nothing billed: runs only
+  const u = rooms.get(id)!.usage!;
+  assert.deepEqual(u.byAgent!.map((l) => [l.agent, l.engine, l.model ?? "-", l.runs, l.inputTokens, l.cacheReadTokens, l.outputChars]), [
+    ["scribe", "lean", "claude-haiku-5-5", 2, 20, 600, 6], ["scribe", "ai", "-", 1, 0, 0, 3], ["build", "ai", "-", 1, 0, 0, 3]]);
+  assert.equal(u.byAgent!.reduce((n, l) => n + l.runs, 0), u.runs - 1);
+  assert.deepEqual(seen, ["claude-haiku-5-5", "claude-haiku-5-5"]); // the caller's own onUsage still hears it
+});
+
+test("usage: #226 addLine and callerOf", () => {
+  const key = { agent: "edit", engine: "lean" as const, model: "claude-sonnet-5-5" };
+  const one = addLine(undefined, key, { runs: 1, outputTokens: 7 });
+  const two = addLine(one, key, { runs: 1, cacheWriteTokens: 3 });
+  assert.equal(one[0].runs, 1); // not changed in place
+  assert.deepEqual([two.length, two[0].runs, two[0].outputTokens, two[0].cacheWriteTokens], [1, 2, 7, 3]);
+  assert.equal(addLine(two, { ...key, model: "claude-opus-5-5" }, { runs: 1 }).length, 2);
+  assert.deepEqual([callerOf({ agentId: "architect", purpose: "agent" }), callerOf({ purpose: "recap" }), callerOf({})], ["architect", "recap", "other"]);
 });

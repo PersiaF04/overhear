@@ -45,11 +45,12 @@ export function AgentsStrip({ room }: PanelProps) {
             <button type="button" data-state={a.state} aria-expanded={openId === a.id}
               title={`${a.name} (${a.state}): ${task}`}
               onClick={() => setOpenId(openId === a.id ? null : a.id)}
-              className="agent-chip flex min-w-0 items-center gap-2 rounded-md border border-line bg-panel px-2.5 py-1 text-sm">
+              className="agent-chip flex min-w-0 items-center gap-2 overflow-hidden rounded-md border border-line bg-panel px-2.5 py-1 text-sm">
               <span className="agent-dot size-2.5 shrink-0 rounded-full" aria-hidden />
               <span className="shrink-0 font-semibold">{a.name}</span>
               {a.state === "drawing" && <Pen />}
-              <span className="max-w-[220px] truncate text-muted">{task}</span>
+              {/* Names always fit; the task only shows when the strip has room for it (the full task is in the title and the card). */}
+              <span className="hidden max-w-[220px] truncate text-muted @2xl:inline">{task}</span>
             </button>
           </li>
         );

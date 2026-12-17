@@ -17,7 +17,9 @@ function setup(replies: Record<string, { status?: number; body: unknown }> = {})
     return { ok: (r.status ?? 200) < 300, status: r.status ?? 200, json: async () => r.body };
   };
   const seen: Profile[] = [];
-  const users: Users = { get: () => undefined, remove: () => false, upsert: (p) => (seen.push(p), { id: "u_1", name: p.name }) };
+  const users: Users = { get: () => undefined, remove: () => false, upsert: (p) => (seen.push(p), { id: "u_1", name: p.name }),
+    byEmail: () => undefined, secret: () => undefined, version: () => 0, setPassword: () => ({ id: "u_1", name: "" }),
+    passkeys: () => [], byPasskey: () => undefined, savePasskey: () => false, removePasskey: () => false };
   const sessions = createSessions("k".repeat(32));
   const oauth = createOAuth({ clients: { github: { clientId: "gh-id", clientSecret: "gh-secret" } }, sessions, users, fetch: fake, log: () => {} });
   return { oauth, sessions, calls, seen };

@@ -91,7 +91,7 @@ export function parseMap(raw: string, repo: RepoFiles): { summary: string; map: 
 
 /** Asks the model (on the room's own account when it has one); falls back to the plain map on any failure. */
 export async function mapRepo(repo: RepoFiles, run: RunModel, roomId: string): Promise<{ summary: string; map: RepoMap }> {
-  const input: RunInput & { roomId: string } = { system: MAP_SYSTEM, prompt: mapPrompt(repo), timeoutMs: MAP_TIMEOUT_MS, roomId };
+  const input: RunInput & { roomId: string } = { system: MAP_SYSTEM, prompt: mapPrompt(repo), timeoutMs: MAP_TIMEOUT_MS, roomId, purpose: "repo" };
   const parsed = await run(input).then((raw) => parseMap(raw, repo), () => null);
   if (parsed) return parsed;
   const map = fallbackMap(repo), langs = map.languages.length ? ` in ${map.languages.join(", ")}` : "";

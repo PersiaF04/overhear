@@ -1,11 +1,18 @@
+import contextlib
 import json
+import os
 import threading
 import time
 import unittest
+from array import array
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from types import SimpleNamespace
+from unittest import mock
 
 import shared_mic
-from shared_mic import Room, group_lines, stream
+from call_audio import Backlog, capture, loopback, mix, open_input, to_pcm16
+from shared_mic import Matching, Room, engine, group_lines, heard, listen_local, needs_speakers, parse_args, stream
+from test_local_stt import FakeVad, frames
 
 
 def w(text, spk, kind="word"):
@@ -207,6 +214,170 @@ class StreamTest(unittest.TestCase):
         room.ids["speaker_2"] = "p2"
         room.alias("speaker_2", "speaker_0")  # both joined already: speaker_0 keeps its own
         self.assertEqual(room.ids["speaker_0"], "p1")
+
+
+class LocalTest(unittest.TestCase):  # #232
+    def run_local(self, audio, voices, texts):
+        posted, reads = [], iter(audio)
+
+        class FakeRoom:
+            def matching(self):
+                return voices
+
+            def post_lines(self, lines):
+                posted.append(lines)
+
+        def read():
+            chunk = next(reads, None)
+            if chunk is None:
+                raise KeyboardInterrupt
+            return chunk
+
+        stt = mock.Mock(text=mock.Mock(side_effect=texts))
+        bank = mock.Mock(match=lambda words, pcm, rate: {"speaker_0": f"voice_{len(pcm)}"})
+        listen_local(read, FakeRoom(), Matching(lambda: bank), FakeVad(), stt)
+        return posted
+
+    def test_each_utterance_posts_its_lines_and_ctrl_c_keeps_the_last(self):
+        audio = [frames(30, 7) + frames(19), frames(10, 7)]  # a pause, then speech cut short by Ctrl+C
+        posted = self.run_local(audio, True, ["Nice. Helper, draw it.", "Bye."])
+        self.assertEqual([[t for _, t in lines] for lines in posted], [["Nice.", "Helper, draw it."], ["Bye."]])
+
+    def test_voice_matching_off_posts_nothing_and_transcribes_nothing(self):
+        posted, stt = [], mock.Mock(text=mock.Mock(return_value="Hello."))
+        reads = iter([frames(30, 7) + frames(19)])
+
+        class FakeRoom:
+            def matching(self):
+                return False
+
+            def post_lines(self, lines):
+                posted.append(lines)
+
+        def read():
+            chunk = next(reads, None)
+            if chunk is None:
+                raise KeyboardInterrupt
+            return chunk
+
+        listen_local(read, FakeRoom(), Matching(lambda: mock.Mock()), FakeVad(), stt)
+        self.assertEqual((posted, stt.text.call_count), ([], 0))
+
+    def test_local_refuses_to_start_without_the_speaker_model(self):
+        with self.assertRaises(SystemExit):
+            needs_speakers(lambda name: None)
+        needs_speakers(lambda name: object())
+
+    def test_voice_matching_on_gives_each_utterance_its_voice(self):
+        posted = self.run_local([frames(30, 7) + frames(19)], True, ["Hello."])
+        self.assertEqual(posted, [[(f"voice_{49 * 1024}", "Hello.")]])
+
+    def test_a_failed_utterance_does_not_stop_the_mic(self):
+        posted = self.run_local([frames(30, 7) + frames(19), frames(30, 7) + frames(19)], True,
+                                [RuntimeError("model"), "Still here."])
+        self.assertEqual([[t for _, t in lines] for lines in posted], [["Still here."]])
+
+    def test_engine_is_the_flag_then_overhear_stt_then_elevenlabs(self):
+        with mock.patch.dict(os.environ, {"OVERHEAR_STT": ""}):
+            self.assertEqual(engine(), "elevenlabs")
+        with mock.patch.dict(os.environ, {"OVERHEAR_STT": "local"}):
+            self.assertEqual((engine(), engine("elevenlabs")), ("local", "elevenlabs"))
+        with mock.patch.dict(os.environ, {"OVERHEAR_STT": "whisper"}), self.assertRaises(SystemExit):
+            engine()
+
+
+def pcm(*samples):
+    return array("h", samples).tobytes()
+
+
+class Frames(list):  # what soundcard's record() returns, as far as capture() uses it
+    def ravel(self):
+        return self
+
+    def tolist(self):
+        return list(self)
+
+
+class FakeSoundcard:
+    """The sound output: one 0.1 s block at half scale, then silence; got is set once that block is in the backlog."""
+
+    def __init__(self):
+        self.got, self.asked, self.opened, self.blocks = threading.Event(), None, None, 0
+
+    def default_speaker(self):
+        return SimpleNamespace(name="Speakers (Realtek)")
+
+    def get_microphone(self, name, include_loopback):
+        if name == "nothing":
+            raise IndexError("no device")
+        self.asked = (name, include_loopback)
+        return self
+
+    @contextlib.contextmanager
+    def recorder(self, samplerate, channels):
+        self.opened = (samplerate, channels)
+        yield self
+
+    def record(self, n):
+        self.blocks += 1
+        if self.blocks > 1:
+            self.got.set()
+            time.sleep(0.05)
+        return Frames([0.5 if self.blocks == 1 else 0.0] * n)
+
+
+class FakeSounddevice:
+    def InputStream(self, samplerate, channels, dtype):
+        mic = mock.Mock()
+        mic.read = lambda n: (mock.Mock(tobytes=lambda: pcm(*[100] * n)), False)
+        return contextlib.nullcontext(mic)
+
+
+class CallAudioTest(unittest.TestCase):  # #216
+    def test_mix_sums_clips_and_takes_the_mic_length(self):
+        self.assertEqual(mix(pcm(1000, -1000, 30000, -30000), pcm(5, 5, 5000, -5000)), pcm(1005, -995, 32767, -32768))
+        self.assertEqual(mix(pcm(1, 2, 3), pcm(10)), pcm(11, 2, 3))  # missing call audio is silence
+        self.assertEqual(mix(pcm(1), pcm(10, 20, 30)), pcm(11))
+
+    def test_to_pcm16_scales_and_clips(self):
+        self.assertEqual(to_pcm16([0.0, 0.5, -1.0, 1.5, -1.5]), pcm(0, 16384, -32767, 32767, -32768))
+
+    def test_backlog_pads_with_silence_and_drops_the_oldest_past_its_cap(self):
+        b = Backlog(seconds=2 / 16000)  # room for 2 samples
+        b.add(pcm(1, 2, 3))
+        self.assertEqual(b.take(6), pcm(2, 3, 0))
+        self.assertEqual(b.take(2), pcm(0))
+
+    def test_without_call_the_mic_is_read_as_before(self):
+        with open_input(None, sd=FakeSounddevice(), sc=None) as read:
+            self.assertEqual(read(2), pcm(100, 100))
+
+    def test_call_mixes_the_default_output_into_the_mic(self):
+        sc = FakeSoundcard()
+        with open_input("", sd=FakeSounddevice(), sc=sc) as read:
+            self.assertTrue(sc.got.wait(2))
+            self.assertEqual(read(2), pcm(16484, 16484))
+        self.assertEqual((sc.asked, sc.opened), (("Speakers (Realtek)", True), (16000, 1)))
+
+    def test_a_named_device_and_a_missing_one(self):
+        sc = FakeSoundcard()
+        loopback("BlackHole", sc)
+        self.assertEqual(sc.asked, ("BlackHole", True))
+        with self.assertRaises(SystemExit):
+            loopback("nothing", sc)
+        with self.assertRaises(SystemExit):  # no loopback on a Mac: it must be named, never guessed
+            loopback("", sc, platform="darwin")
+
+    def test_call_flag_is_off_by_default_and_may_name_a_device(self):
+        calls = [parse_args(["--room", "A"] + extra).call for extra in ([], ["--call"], ["--loopback", "BlackHole"])]
+        self.assertEqual(calls, [None, "", "BlackHole"])
+        self.assertEqual((heard(None), heard("")), ("the default mic", "the default mic and the sound output"))
+
+    def test_a_failed_capture_ends_quietly(self):
+        recorder = mock.Mock(record=mock.Mock(side_effect=RuntimeError("unplugged")))
+        with mock.patch("builtins.print") as out:
+            capture(recorder, Backlog(), threading.Event())
+        out.assert_called_once_with("call audio stopped: unplugged")
 
 
 if __name__ == "__main__":

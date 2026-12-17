@@ -46,7 +46,7 @@ export function Landing() {
         <h1 className="flex items-center gap-3 text-3xl font-semibold tracking-tight">
           <span className="size-3 rounded-full bg-air" aria-hidden />Overhear
         </h1>
-        <p className="mt-3 text-xl">The room that listens while you talk.</p>
+        <p className="mt-3 text-xl">Your ideas, drawn as you talk.</p>
         <ol className="mt-6 flex flex-col gap-2.5">
           {STEPS.map((s, i) => (
             <li key={s} className="flex items-baseline gap-3 text-muted">

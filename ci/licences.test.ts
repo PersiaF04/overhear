@@ -13,6 +13,12 @@ test("plain, OR and AND expressions", () => {
   assert.ok(permitted("BSD-3-Clause; MIT", allow));
 });
 
+test("allowed names with brackets match the classifiers pip reports", () => {
+  assert.ok(permitted("ISC License; ISC License (ISCL)", ["ISC License", "ISC License (ISCL)"]));
+  assert.ok(permitted("The Unlicense (Unlicense)", ["The Unlicense (Unlicense)"]));
+  assert.ok(!permitted("ISC License; GPL-3.0", ["ISC License (ISCL)", "ISC License"]));
+});
+
 test("copyleft, non-commercial, guessed and unknown licences fail", () => {
   for (const l of ["GPL-3.0", "AGPL-3.0-only", "LGPL-2.1", "SSPL-1.0", "CC-BY-NC-4.0", "MIT*", "UNKNOWN", "UNLICENSED", ""]) {
     assert.ok(!permitted(l, allow), l);

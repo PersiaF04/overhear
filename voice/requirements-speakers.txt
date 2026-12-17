@@ -4,4 +4,4 @@
 speechbrain>=1.0
 # torch needs setuptools, and the CPU torch index serves an old one (PYSEC-2025-49, GHSA-xmj3-9gf7-h52w):
 # installing this file after torch raises it from PyPI (#234).
-setuptools>=84.1
+setuptools>=84.2.1

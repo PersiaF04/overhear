@@ -26,6 +26,12 @@ externalSystems:
   - id: oauth
     name: GitHub and Google sign-in
     description: Optional OAuth (code + PKCE) so a person stays themselves across devices (#94)
+  - id: resend
+    name: Resend
+    description: Sends the sign-up and password-reset links for email sign-in, only when OVERHEAR_RESEND_API_KEY is set
+  - id: hibp
+    name: Have I Been Pwned
+    description: Pwned Passwords range API; a new password is refused if it appears in a breach (first 5 SHA-1 characters only)
   - id: callapp
     name: Call app
     description: Zoom, Discord, Meet or any app playing remote callers on the shared-mic laptop (#216)
@@ -105,6 +111,8 @@ relations:
   - { from: ui, to: vault, description: Tokens once, write-only, technology: HTTPS JSON }
   - { from: ui, to: auth, description: Sign in, my rooms, my key, technology: HTTPS JSON + cookie }
   - { from: auth, to: oauth, description: Exchanges the code once; keeps no provider token, technology: HTTPS OAuth 2 }
+  - { from: auth, to: resend, description: Emails a one-use sign-in link, technology: HTTPS JSON }
+  - { from: auth, to: hibp, description: Checks a new password against breaches (k-anonymity), technology: HTTPS }
   - { from: server, to: datastore, description: Reads and writes built-app data }
   - { from: server, to: teammemory, description: Writes each room's notes, drawings and repo map through; removes a deleted room }
   - { from: coordinator, to: teammemory, description: Reads what the team decided before about the repo's parts }

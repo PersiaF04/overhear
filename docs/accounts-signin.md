@@ -1,7 +1,7 @@
 # Sign in (optional user accounts, #94)
 
 Rooms work without an account, as before: anyone with the link joins as a guest and gets a join key. Signing in
-with GitHub or Google only adds two things:
+with GitHub, Google, or an email and password only adds two things:
 
 - **You stay you across devices.** Join a room signed in and your participant is linked to your account
   (`Participant.userId`). On your phone, signed in to the same account, `POST /api/me/rooms/:id/key` gives you the
@@ -43,10 +43,37 @@ Authorization code flow with PKCE (S256) and a `state` value, using only node bu
 3. It finds or creates the User for that provider account, sets the session cookie and redirects to `returnTo`.
    Any failure redirects to `returnTo?signin=failed` with no session.
 
+## Email and password
+
+On when a mailer is set: `OVERHEAR_RESEND_API_KEY` and `OVERHEAR_MAIL_FROM` (a Resend account with your domain verified),
+or `OVERHEAR_MAIL_CONSOLE=1` for local work, which prints each email to the server log. `GET /api/auth/providers` then says
+`"email": true`. It follows OWASP's authentication and password-storage cheat sheets and NIST 800-63B:
+
+- **One emailed link both signs up and resets.** `POST /api/auth/email { email }` always answers 204, whether or not the
+  email has an account, so no one can test which emails are registered. The link (`/account/password?token=`) lasts 30
+  minutes; on that page you choose a password. Only the inbox's owner can ever set a password, so there is no separate
+  "verify your email" step and no way to pre-register someone else's address.
+- **Each link works once.** The token is signed (HMAC, purpose "email") and carries the account's session version from
+  when it was sent; setting a password raises the version, so the link (and any older one) stops working.
+- **Passwords:** 12 to 128 characters, no composition rules; refused if it is the email or appears in a known breach
+  ([Have I Been Pwned's range API](https://haveibeenpwned.com/API/v3#PwnedPasswords): only the first 5 hex characters
+  of its SHA-1 leave the server, with padding; if the service is down the check is skipped and logged). Stored as
+  scrypt (N=2^17, r=8, p=1, 16-byte salt); the parameters are in the hash so they can be raised later.
+- **Sign-in:** `POST /api/auth/login { email, password }`. Unknown email and wrong password get the same 401 message, and
+  an unknown email still spends a scrypt on a decoy hash, so timing doesn't tell them apart either.
+- **Limits** (in memory, per server): 5 wrong passwords per email and 30 per address per 15 minutes; 3 emails per address
+  and 10 per IP per hour; 20 password sets per IP per 15 minutes. Then 429 in plain words.
+- **Changing your password signs out every other device**: sessions carry the account's version (`sv`) and a cookie with
+  an older one counts as signed out.
+- **Login CSRF:** these POSTs accept JSON only, which a cross-site form can't send without a CORS preflight.
+- **Linking:** a Google sign-in whose email Google has verified joins the account with that same verified email (and the
+  other way round: an emailed link for a Google account's email adds a password to it). GitHub's email isn't verified, so
+  it never links.
+
 ## The session cookie
 
-`__Host-overhear_session`: `HttpOnly; Secure; SameSite=Lax; Path=/`, valid 30 days. It holds only the user id and
-an expiry, signed with HMAC-SHA256 under `OVERHEAR_SESSION_SECRET`; a changed or forged cookie counts as signed
+`__Host-overhear_session`: `HttpOnly; Secure; SameSite=Lax; Path=/`, valid 30 days. It holds only the user id, the
+account's session version and an expiry, signed with HMAC-SHA256 under `OVERHEAR_SESSION_SECRET`; a changed or forged cookie counts as signed
 out. `POST /api/auth/logout` clears it. SameSite=Lax keeps other sites from sending it with their POSTs.
 
 ## Join keys for signed-in people
@@ -58,7 +85,8 @@ same key to each of your devices without storing it. Only its hash is saved, as 
 ## What is stored
 
 `data/users.json`, one entry per account: Overhear's id, the provider and the provider's account id, name, email
-(if the provider shares it), avatar URL, and when it was created. **No provider tokens**: the access token is used
+(if the provider shares it) and whether it is verified, avatar URL, when it was created, other sign-ins linked to it,
+the session version, and a scrypt hash if a password was set. **No provider tokens**: the access token is used
 once to read the profile and then dropped. Rooms store only `userId` on the participant.
 
 ## Deleting an account

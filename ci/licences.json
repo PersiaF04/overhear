@@ -4,7 +4,8 @@
     "MIT", "MIT License", "MIT-0", "ISC", "ISC License (ISCL)", "0BSD", "BSD", "BSD License", "BSD-2-Clause", "BSD-3-Clause",
     "BSD 3-Clause License", "Apache-2.0", "Apache Software License", "Apache License 2.0", "Apache-2.0 WITH LLVM-exception",
     "BSL-1.0", "Zlib", "Unlicense", "The Unlicense (Unlicense)", "CC0-1.0", "OFL-1.1", "Python-2.0", "PSF-2.0",
-    "Python Software Foundation License"
+    "Python Software Foundation License",
+    "BSD 3-clause", "Apache 2.0", "Apache 2.0 License", "ISC License", "CNRI-Python"
   ],
   "exceptions": {
     "overhear": "Our own package: private, so npm reports it as UNLICENSED.",

@@ -9,9 +9,11 @@ export type Dep = { name: string; version: string; licence: string };
 
 /** SPDX-ish: "A OR B" needs one side allowed, "A AND B" (or pip's "A; B") needs both. A guessed "MIT*" is unknown. */
 export function permitted(licence: string, allow: string[]): boolean {
-  const ok = new Set(allow.map((a) => a.toLowerCase()));
-  const expr = licence.replace(/[()]/g, "").trim();
-  return expr.split(/\s+OR\s+/i).some((alt) => alt.split(/\s+AND\s+|;\s*/i).every((l) => ok.has(l.trim().toLowerCase())));
+  // Brackets are dropped on both sides, so an allowed classifier name like "ISC License (ISCL)" still matches.
+  const bare = (s: string) => s.replace(/[()]/g, "").trim().toLowerCase();
+  const ok = new Set(allow.map(bare));
+  const expr = bare(licence);
+  return expr.split(/\s+or\s+/).some((alt) => alt.split(/\s+and\s+|;\s*/).every((l) => ok.has(l.trim())));
 }
 
 /** license-checker-rseidelsohn --json: { "name@version": { licenses: string | string[] } }. */

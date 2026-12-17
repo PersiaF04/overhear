@@ -35,7 +35,7 @@ class TtsServerTest(unittest.TestCase):
     def post(self, body, path="/speak"):
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         try:
-            with urllib.request.urlopen(urllib.request.Request(self.base + path, data=data, method="POST")) as r:
+            with urllib.request.urlopen(urllib.request.Request(self.base + path, data=data, method="POST")) as r:  # nosec B310
                 return r.status, r.headers["content-type"], r.read()
         except urllib.error.HTTPError as e:
             return e.code, e.headers["content-type"], e.read()
@@ -61,7 +61,7 @@ class TtsServerTest(unittest.TestCase):
         self.assertEqual(self.post({"text": "still here"})[0], 200)
 
     def test_health(self):
-        with urllib.request.urlopen(self.base + "/health") as r:
+        with urllib.request.urlopen(self.base + "/health") as r:  # nosec B310
             self.assertEqual(r.read(), b"ok")
 
 

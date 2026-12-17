@@ -354,8 +354,11 @@ export interface UsageLine {
  * Absent: neither, so trial limits never apply (signed-in creators, older rooms). */
 export type RoomTier = "trial" | "paid";
 
-/** #236: the one plain line a room shows (and the 429 says) when a free-trial limit is reached. */
-export const TRIAL_LIMIT_MESSAGE = "Free trial limit reached. Sign up to keep going.";
+/** #236: the one plain line a room shows (and the 429 says) when a free-trial limit is reached and nobody in the
+ * room is signed in yet: signing in raises the room's caps (server/trial.ts signedInTrial). */
+export const TRIAL_LIMIT_MESSAGE = "Free trial limit reached. Sign in to keep going.";
+/** The same, once someone signed in is in the room: its caps are already raised, so signing in adds nothing more. */
+export const TRIAL_LIMIT_SIGNED_IN_MESSAGE = "This room has used its free trial, including the extra for signing in.";
 
 /** #236: links on the marketing site, from the server's env (docs/usage.md). Absent = not configured: hide that link. */
 export interface SiteLinks {
@@ -464,6 +467,10 @@ export const API = {
    * #94: signed in (session cookie), the participant gets userId; if you already joined this room signed in,
    * you get that same participant and key back instead of a second you. */
   join: (roomId: string) => `/api/rooms/${roomId}/join`,
+  /** POST { participantId } (with that person's key) -> { participantId, key }: someone who joined as a guest and then
+   * signed in becomes linked to their account, as if they had joined signed in, so the trial caps go up (#236). The key
+   * is replaced by the account's: save it. 401 not signed in; 409 the account already has another person in this room. */
+  link: (roomId: string) => `/api/rooms/${roomId}/link`,
   /** POST { participantId, listening } -> 204. #236: 429 TRIAL_LIMIT_MESSAGE to start listening once usage.capped is "trial". */
   listening: (roomId: string) => `/api/rooms/${roomId}/listening`,
   /** POST { participantId, text } -> Utterance. #236: 429 TRIAL_LIMIT_MESSAGE once usage.capped is "trial". */

@@ -8,6 +8,7 @@ import { createRoutes } from "./routes.ts";
 
 function setup(env: Record<string, string> = { OVERHEAR_MAX_RUNS_PER_ROOM: "3", OVERHEAR_MAX_BUILDS_PER_ROOM: "2" }) {
   const rooms = createRooms(); const r = rooms.createRoom("U"); let own = false;
+  rooms.update(r.id, (x) => { x.engine = "ai"; }); // full mode, whatever OVERHEAR_ENGINE the shell has
   const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: () => own, env });
   const calls: string[] = [];
   const run = usage.wrap(async (i) => { calls.push(i.prompt); return "four"; });

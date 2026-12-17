@@ -8,9 +8,16 @@ import { createRecapper, esc, templateSummary, toMarkdown, withOrigin } from "./
 import { createUsage } from "../usage.ts";
 import type { Recap } from "../../src/shared/contract.ts";
 
+/** A room in full mode ("ai"): with no engine set it would follow OVERHEAR_ENGINE in the shell. */
+function fullRoom(rooms: ReturnType<typeof createRooms>, title: string) {
+  const r = rooms.createRoom(title);
+  rooms.update(r.id, (x) => { x.engine = "ai"; });
+  return r;
+}
+
 function room() {
   const rooms = createRooms();
-  const r = rooms.createRoom("Launch sync");
+  const r = fullRoom(rooms, "Launch sync");
   const ana = rooms.join(r.id, "Ana");
   rooms.join(r.id, "Ben");
   rooms.addUtterance(r.id, "Ana", "let's ship friday", ana.id);
@@ -85,7 +92,7 @@ test("recap: literal text in Markdown, full app links, one summary at a time per
 });
 
 test("recap: a summary the daily cap refused is asked again later, same room version (#118)", async () => {
-  const rooms = createRooms(); const id = rooms.createRoom("R").id;
+  const rooms = createRooms(); const id = fullRoom(rooms, "R").id;
   let refuse = true, calls = 0;
   const recap = createRecapper((x) => rooms.get(x), async () => { calls++; if (refuse) throw Object.assign(new Error("cap"), { unrun: true }); return "Later."; });
   assert.equal((await recap(id))!.summary, undefined);
@@ -96,7 +103,7 @@ test("recap: a summary the daily cap refused is asked again later, same room ver
 });
 
 test("recap: a model failure stays cached: asking again with no new content doesn't charge another run", async () => {
-  const rooms = createRooms(); const id = rooms.createRoom("R").id;
+  const rooms = createRooms(); const id = fullRoom(rooms, "R").id;
   const usage = createUsage({ get: rooms.get, setUsage: rooms.setUsage, ownKey: () => false, env: {} });
   const recap = createRecapper((x) => rooms.get(x), usage.wrap(async () => { throw new Error("no key"); }));
   assert.equal((await recap(id))!.summary, undefined);

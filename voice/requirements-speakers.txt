@@ -1,7 +1,7 @@
 # Optional, for stable speakers on a shared mic (#104). CPU-only torch is enough:
 #   pip install --index-url https://download.pytorch.org/whl/cpu torch torchaudio
 #   pip install -r voice/requirements-speakers.txt
-speechbrain>=1.0
+speechbrain>=1.1.2
 # torch needs setuptools, and the CPU torch index serves an old one (PYSEC-2025-49, GHSA-xmj3-9gf7-h52w):
 # installing this file after torch raises it from PyPI (#234).
 setuptools>=84.2.1

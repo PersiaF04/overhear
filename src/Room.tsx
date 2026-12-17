@@ -13,6 +13,7 @@ import { useSpeech } from "./features/transcript/useSpeech.ts";
 import { AgentsStrip } from "./features/agents/AgentsStrip.tsx";
 import { ResearchPopup } from "./features/research/ResearchPopup.tsx";
 import { LiveApp } from "./features/app/LiveApp.tsx";
+import { TrialNotice } from "./features/trial/TrialNotice.tsx";
 
 export function Room({ roomId }: { roomId: string }) {
   const [pid, setPid] = useState(() => { const me = loadIdentity(roomId); return me?.key ? me.participantId : null; });
@@ -42,11 +43,12 @@ export function Room({ roomId }: { roomId: string }) {
     return <ConsentPrompt roomId={roomId} me={me} onSkip={() => setConsentSkipped(true)} />;
 
   const props = { room, me };
-  if (phone) return <><PhoneRoom {...props} /><ResearchPopup {...props} /><LiveApp {...props} /></>;
+  if (phone) return <><PhoneRoom {...props} /><ResearchPopup {...props} /><LiveApp {...props} /><TrialNotice {...props} /></>;
   return (
     <>
     <ResearchPopup {...props} />
     <LiveApp {...props} />
+    <TrialNotice {...props} />
     <div className="grid h-full grid-cols-[320px_1fr_360px] grid-rows-[56px_1fr] overflow-hidden">
       <TopBar {...props} />
       <aside className="min-h-0 overflow-y-auto border-r border-line bg-panel"><TranscriptRail {...props} /></aside>

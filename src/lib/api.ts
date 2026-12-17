@@ -1,5 +1,5 @@
 // Typed helpers for every route in src/shared/contract.ts.
-import { API, type AccountKind, type AppKey, type ApprovalMode, type AuthProvider, type BuildMode, type ConnectedAccount, type ExportedIssue, type MyRoom, type Note, type NoteKind, type Participant, type ParticipantId, type Proposal, type Recap, type RoomState, type User, type Utterance, type Vote } from "../shared/contract.ts";
+import { API, type AccountKind, type AppKey, type ApprovalMode, type AuthOptions, type BuildMode, type ConnectedAccount, type ExportedIssue, type MyRoom, type Note, type PasskeySummary, type NoteKind, type Participant, type ParticipantId, type Proposal, type Recap, type RoomState, type User, type Utterance, type Vote } from "../shared/contract.ts";
 
 /** Headers for a POST in a room: the secret this browser got when it joined (#54). */
 export function authHeaders(url: string): Record<string, string> {
@@ -121,8 +121,21 @@ export const api = {
   /** #122: join the launch list; 204 even when the email is already on it. */
   waitlist: (email: string) => call<void>(API.waitlist, { email }),
   // docs/accounts-signin.md (#94): optional accounts; the session is an httpOnly cookie
-  // (same-origin fetches send it automatically). providers: [] = sign-in is off, hide it all.
-  authProviders: () => getJson<{ providers: AuthProvider[] }>(API.authProviders),
+  // (same-origin fetches send it automatically). Nothing offered = sign-in is off, hide it all.
+  authProviders: () => getJson<AuthOptions>(API.authProviders),
+  /** Emails a link that creates the account or sets a new password (always succeeds, whether or not there is an account). */
+  emailLink: (email: string, returnTo: string) => call<void>(API.emailLink, { email, returnTo }),
+  /** What the page behind an emailed link shows; throws when the link is used or expired. */
+  checkLink: (token: string) => getJson<{ email: string; newAccount: boolean; returnTo: string }>(`${API.password}?token=${encodeURIComponent(token)}`),
+  setPassword: (token: string, password: string, name?: string) => call<void>(API.password, { token, password, name }),
+  login: (email: string, password: string) => call<void>(API.login, { email, password }),
+  /** Passkey ceremonies: the JSON goes to and from @simplewebauthn/browser (src/features/auth/passkey.ts). */
+  passkeyOptions: () => call<unknown>(API.passkeyOptions, {}),
+  passkeyLogin: (response: unknown) => call<void>(API.passkeyLogin, { response }),
+  myPasskeys: () => getJson<{ passkeys: PasskeySummary[] }>(API.myPasskeys),
+  myPasskeyOptions: () => call<unknown>(API.myPasskeyOptions, {}),
+  addPasskey: (response: unknown, name?: string) => call<PasskeySummary>(API.myPasskeys, { response, name }),
+  removePasskey: (id: string) => call<void>(API.removePasskey(id), {}),
   /** The signed-in User, or null when this browser has no session (401). */
   me: async (): Promise<User | null> => {
     const res = await fetch(API.me);

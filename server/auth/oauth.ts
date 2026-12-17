@@ -20,7 +20,7 @@ const SPEC: Record<AuthProvider, { authorize: string; token: string; profile: st
   google: {
     authorize: "https://accounts.google.com/o/oauth2/v2/auth", token: "https://oauth2.googleapis.com/token",
     profile: "https://openidconnect.googleapis.com/v1/userinfo", scope: "openid email profile",
-    toProfile: (j) => s(j.sub) ? { subject: s(j.sub)!, name: s(j.name) ?? "", email: j.email_verified === true ? s(j.email) : undefined, avatarUrl: s(j.picture) } : null,
+    toProfile: (j) => s(j.sub) ? { subject: s(j.sub)!, name: s(j.name) ?? "", email: j.email_verified === true ? s(j.email) : undefined, emailVerified: j.email_verified === true, avatarUrl: s(j.picture) } : null,
   },
 };
 
@@ -74,7 +74,8 @@ export function createOAuth(opts: { clients: Partial<Record<AuthProvider, Client
       const code = query.get("code");
       if (!c || !a || a.provider !== p || !a.state || query.get("state") !== a.state || !code) return { location: failed(to), cookies };
       try {
-        cookies.push(opts.sessions.issue(await signIn(p, c, code, a.verifier, origin)));
+        const uid = await signIn(p, c, code, a.verifier, origin);
+        cookies.push(opts.sessions.issue(uid, opts.users.version(uid)));
         return { location: to, cookies };
       } catch (e) {
         log(`auth: ${p} sign-in failed: ${(e as Error).message}`);

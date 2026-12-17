@@ -3,10 +3,13 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 export const SESSION_COOKIE = "__Host-overhear_session";
 export const OAUTH_COOKIE = "__Host-overhear_oauth";
+export const WEBAUTHN_COOKIE = "__Host-overhear_webauthn";
+/** An emailed sign-in link works for this long. */
+export const EMAIL_LINK_MS = 30 * 60_000;
 const SESSION_DAYS = 30;
 
 /** Each use signs under its own label, so an OAuth cookie can never pass as a session (or as a join key). */
-type Purpose = "session" | "oauth" | "joinkey";
+type Purpose = "session" | "oauth" | "joinkey" | "email" | "webauthn";
 const mac = (secret: string, purpose: Purpose, data: string) => createHmac("sha256", secret).update(`${purpose}\n${data}`).digest();
 
 /** base64url(JSON) + "." + base64url(HMAC). Carries an expiry; not encrypted, so never put a secret in it. */
@@ -43,19 +46,29 @@ export const setCookie = (name: string, value: string, maxAgeSec: number) =>
 export function createSessions(secret: string, now: () => number = Date.now) {
   if (secret.length < 32) throw new Error("OVERHEAR_SESSION_SECRET must be at least 32 characters");
   const ttl = SESSION_DAYS * 86_400_000;
+  const read = (cookieHeader: string | undefined): { uid: string; sv: number } | null => {
+    const s = verify<{ uid?: unknown; sv?: unknown }>(secret, "session", parseCookies(cookieHeader)[SESSION_COOKIE], now());
+    return typeof s?.uid === "string" ? { uid: s.uid, sv: typeof s.sv === "number" ? s.sv : 0 } : null;
+  };
   return {
-    /** Set-Cookie for a fresh 30-day session. */
-    issue: (userId: string) => setCookie(SESSION_COOKIE, sign(secret, "session", { uid: userId }, ttl, now()), ttl / 1000),
-    /** The signed-in user id from a Cookie header, or null. */
-    userId(cookieHeader: string | undefined): string | null {
-      const s = verify<{ uid?: unknown }>(secret, "session", parseCookies(cookieHeader)[SESSION_COOKIE], now());
-      return typeof s?.uid === "string" ? s.uid : null;
-    },
+    /** Set-Cookie for a fresh 30-day session. sv: the account's session version (users.version); a newer one ends this session. */
+    issue: (userId: string, sv = 0) => setCookie(SESSION_COOKIE, sign(secret, "session", { uid: userId, sv }, ttl, now()), ttl / 1000),
+    /** The signed-in user id from a Cookie header, or null. Callers must also check the version (see routes.ts currentUser). */
+    userId: (cookieHeader: string | undefined): string | null => read(cookieHeader)?.uid ?? null,
+    /** The session's user id and version (0 for cookies made before versions existed). */
+    read,
     clear: () => setCookie(SESSION_COOKIE, "", 0),
     /** Short-lived (10 min) state for one sign-in attempt; see oauth.ts. */
     oauthCookie: (data: object) => setCookie(OAUTH_COOKIE, sign(secret, "oauth", data, 600_000, now()), 600),
     oauthState: <T extends object>(cookieHeader: string | undefined) => verify<T>(secret, "oauth", parseCookies(cookieHeader)[OAUTH_COOKIE], now()),
     clearOauth: () => setCookie(OAUTH_COOKIE, "", 0),
+    /** The token in an emailed link (30 minutes). Signed, not encrypted: it holds the email it was sent to, nothing secret. */
+    emailToken: (data: object) => sign(secret, "email", data, EMAIL_LINK_MS, now()),
+    readEmailToken: <T extends object>(token: unknown) => typeof token === "string" ? verify<T>(secret, "email", token, now()) : null,
+    /** A passkey ceremony's challenge (5 minutes), so the server needn't keep it. */
+    webauthnCookie: (data: object) => setCookie(WEBAUTHN_COOKIE, sign(secret, "webauthn", data, 300_000, now()), 300),
+    webauthnState: <T extends object>(cookieHeader: string | undefined) => verify<T>(secret, "webauthn", parseCookies(cookieHeader)[WEBAUTHN_COOKIE], now()),
+    clearWebauthn: () => setCookie(WEBAUTHN_COOKIE, "", 0),
     /** A signed-in person's join key: derived, so every device gets the same one and nothing new is stored. */
     joinKey: (roomId: string, participantId: string, userId: string) =>
       mac(secret, "joinkey", `${roomId}\n${participantId}\n${userId}`).subarray(0, 18).toString("base64url"),

@@ -155,6 +155,13 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # #234 item 8: the demo's lines through a fake-model server in full and lean mode (docs/lean-mode.md), so the
+      # toggle can't quietly break either one. About 35 s.
+      - name: Demo in both modes (fake model)
+        run: |
+          PORT=8790 OVERHEAR_MODEL=fake OVERHEAR_PERSIST=0 OVERHEAR_GITHUB=0 node server/index.ts &
+          for i in $(seq 50); do curl -sf http://127.0.0.1:8790/api/health >/dev/null && break; sleep 0.2; done
+          node scripts/compare-engines.ts http://127.0.0.1:8790 --speed 20 --out /tmp/modes/report.md --check
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
       - if: failure()

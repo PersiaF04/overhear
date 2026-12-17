@@ -108,6 +108,10 @@ node scripts/compare-engines.ts http://localhost:8787 --source replay   # offlin
   drawing card as it arrives, so later turns revise it, and asks for the recap once at the end.
 - **Replay** plays the recorded agent outputs and pauses the live agents, so nothing is measured. It shows that the
   script and the report work with no key.
+- **CI (`--check`, #234):** the `e2e` job runs the live demo at `--speed 20` against a server on `OVERHEAR_MODEL=fake`
+  in both modes (about 35 s). `server/compare/check.ts` then fails the job unless every agent ran in full mode, the
+  lean gate skipped batches, lean made fewer model calls than full mode, and the lean recap used its template. The
+  fake model draws nothing, so this guards the toggle's plumbing, not the drawings.
 - **Report:** what's real and what's recorded; runs, skips, tokens and an estimated $ per mode and per agent, from
   `usage.byAgent` (docs/usage.md); then each mode's notes and final drawings side by side. Prices are in one table,
   `PRICES` in `server/compare/report.ts`, with their source and date. A line from the claude CLI has no tokens, so

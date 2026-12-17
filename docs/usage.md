@@ -68,8 +68,10 @@ not wall-clock time, so a room nobody is talking in doesn't burn it. The tag and
 | `OVERHEAR_TRIAL_CHANGES` | 3 | "Change something…" requests per trial room |
 
 The numbers must be whole and at least 1; anything else falls back to the default. While the caps apply,
-`usage.trial` carries them. Once someone signed in joins a trial room, its caps go up a little (twice the listening,
-one more build, three more changes) rather than going away, so "Sign up to keep going" gives a bit more in the same room.
+`usage.trial` carries them. Once someone signed in is in a trial room, its caps go up a little (twice the listening,
+one more build, three more changes) rather than going away, so "Sign in to keep going" gives a bit more in the same room.
+That is someone who joined signed in, or a guest who signed in afterwards: the UI then calls `POST /api/rooms/:id/link`,
+which links that person to the account and gives them the account's key.
 The tag stays, for measuring. A room that isn't a trial is never limited by them.
 
 When a cap is used up, the room keeps everything it made: transcript, notes, drawings and the built app.
@@ -77,7 +79,8 @@ When a cap is used up, the room keeps everything it made: transcript, notes, dra
   are refused (429), and the agents stop quietly, as at any cap.
 - **Builds and changes:** a build or change past the cap is refused (429).
 
-Every refusal says `TRIAL_LIMIT_MESSAGE`: "Free trial limit reached. Sign up to keep going."
+A refusal says `TRIAL_LIMIT_MESSAGE` ("Free trial limit reached. Sign in to keep going.") while nobody in the room is
+signed in. Once someone is, the caps are already raised, so it says `TRIAL_LIMIT_SIGNED_IN_MESSAGE` instead.
 
 Turn the limits on only on a server with sign-in configured (docs/accounts-signin.md). Without it, nobody can sign up
 to get past them. Trial rooms should run in lean mode (#224) once it lands. That isn't wired yet.

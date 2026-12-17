@@ -132,6 +132,20 @@ export function createRooms(opts: RoomsOptions = {}) {
     return { participantId: p.id, key: k };
   }
 
+  /** #236: a guest who signed in after joining becomes linked to the account, as if they had joined signed in. Their
+   * key becomes the account's derived one (keyFor), so "Your rooms" opens this same person on any device. */
+  function linkUser(roomId: string, participantId: string, user: { id: string; key: (participantId: string) => string }): { participantId: string; key: string } {
+    const room = must(roomId), p = member(room, participantId);
+    if (p.kind === "shared-mic-speaker") throw new RoomError(400, "a voice from the shared mic can't be signed in");
+    if (p.userId && p.userId !== user.id) throw new RoomError(409, "this person is signed in to another account");
+    if (!p.userId) {
+      if (room.participants.some((x) => x.userId === user.id)) throw new RoomError(409, "your account is already in this room as someone else; open it from Your rooms");
+      p.userId = user.id;
+      changed(room, false);
+    }
+    return keyFor(roomId, user.id, user.key)!;
+  }
+
   /** The secret this participant got at join (never in RoomState, which every browser sees). Memory only, for the join reply. */
   const issued = new Map<string, string>();
   function keyOf(participantId: string): string | undefined { return issued.get(participantId); }
@@ -424,7 +438,7 @@ export function createRooms(opts: RoomsOptions = {}) {
   return {
     ...ops,
     update, removeRoom, saveNow, setVoiceMatching, list: () => [...rooms.values()],
-    createRoom, join, claimSpeaker, keyOf, keyFor, keyMatches, setListening, dropDevice, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
+    createRoom, join, linkUser, claimSpeaker, keyOf, keyFor, keyMatches, setListening, dropDevice, setMuted, setApprovalMode, vote, subscribe, setBuild, setAccounts, setUsage, setRepo, editNote, setNoteExport,
     setCoordinator(c: Coordinator | undefined) { coordinator = c; },
     getCoordinator: () => coordinator,
     /** Room ids (loaded and new), e.g. to recompute each room's accounts view after a restart. */

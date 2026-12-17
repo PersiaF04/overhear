@@ -1,5 +1,5 @@
 // Per-room usage counters and cost caps (#120, docs/usage.md). Counters live in RoomState.usage, so they persist with the room.
-import { TRIAL_LIMIT_MESSAGE, type RoomState, type RoomUsage, type UsageLine } from "../src/shared/contract.ts";
+import { TRIAL_LIMIT_MESSAGE, TRIAL_LIMIT_SIGNED_IN_MESSAGE, type RoomState, type RoomUsage, type UsageLine } from "../src/shared/contract.ts";
 import { engineFor } from "./engine.ts";
 import type { Coordinator, ModelUsage, RunInput, RunModel } from "./ports.ts";
 import { RoomError } from "./room.ts";
@@ -47,11 +47,14 @@ export function createUsage({ get, setUsage, ownKey, env = process.env, trial = 
     const capped = c.runs >= limits.runs ? "runs" : c.builds >= limits.builds ? "builds" : t && c.listenedSeconds >= t.listenSeconds ? "trial" : undefined;
     return { ...c, limits, ...(t ? { trial: t } : {}), ...(capped ? { capped } : {}), ...(u?.byAgent ? { byAgent: u.byAgent } : {}) };
   }
-  /** #236: TRIAL_LIMIT_MESSAGE as a 429 once this trial cap is used up (never for a room the caps don't apply to). */
+  /** #236: a 429 once this trial cap is used up (never for a room the caps don't apply to): "sign in" while that would
+   * raise the caps, else the line saying the raised caps are used up too. */
   function checkTrial(roomId: string, what: "listenSeconds" | "builds" | "changes"): void {
     const u = view(roomId);
     const used = what === "listenSeconds" ? u.listenedSeconds ?? 0 : u[what];
-    if (u.trial && used >= u.trial[what]) throw new RoomError(429, TRIAL_LIMIT_MESSAGE);
+    if (!u.trial || used < u.trial[what]) return;
+    const raised = get(roomId)?.participants.some((p) => p.userId);
+    throw new RoomError(429, raised ? TRIAL_LIMIT_SIGNED_IN_MESSAGE : TRIAL_LIMIT_MESSAGE);
   }
   /** Adds to the room's counters and, with `line`, to its line in byAgent (#226), in one change. */
   const bump = (roomId: string, add: Partial<Record<Counter, number>>, line?: { key: LineKey; add: Partial<Tally> }) => {

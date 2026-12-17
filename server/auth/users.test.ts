@@ -69,3 +69,36 @@ test("a failed write changes nothing in memory, so delete can be retried", (t) =
   rmSync(`${file}.${process.pid}.tmp`, { recursive: true });
   assert.equal(users.remove(a.id), true);
 });
+
+test("linking: a provider's verified email joins the account with that email; an unverified one never does", (t) => {
+  const users = createUsers(tmp(t));
+  const mine = users.setPassword("Ana@Example.com", "scrypt$hash", "Ana");
+  assert.deepEqual(mine, { id: mine.id, name: "Ana", email: "ana@example.com", hasPassword: true });
+  assert.equal(users.version(mine.id), 1);
+  assert.notEqual(users.upsert({ provider: "github", subject: "7", name: "Ana", email: "ana@example.com" }).id, mine.id, "GitHub's email isn't vouched for");
+  const g = users.upsert({ provider: "google", subject: "g1", name: "Ana G", email: "ana@example.com", emailVerified: true, avatarUrl: "https://a/g.png" });
+  assert.equal(g.id, mine.id);
+  assert.equal(users.upsert({ provider: "google", subject: "g1", name: "Ana G", email: "ana@example.com", emailVerified: true }).id, mine.id, "found again by the linked identity");
+  assert.equal(users.secret(mine.id)?.passwordHash, "scrypt$hash");
+  assert.equal(users.byEmail("ANA@example.com ")?.id, mine.id);
+});
+
+test("a Google account can add a password; that raises its session version", (t) => {
+  const users = createUsers(tmp(t));
+  const g = users.upsert({ provider: "google", subject: "g2", name: "Bo", email: "bo@example.com", emailVerified: true });
+  assert.equal(users.version(g.id), 0);
+  assert.equal(users.setPassword("bo@example.com", "h", "ignored").id, g.id);
+  assert.equal(users.version(g.id), 1);
+  assert.equal(users.get(g.id)?.name, "Bo");
+});
+
+test("a changed, unvouched email is no longer verified; no email from the provider keeps the old one", (t) => {
+  const users = createUsers(tmp(t));
+  const g = users.upsert({ provider: "google", subject: "g3", name: "Cy", email: "cy@example.com", emailVerified: true });
+  users.upsert({ provider: "google", subject: "g3", name: "Cy" });
+  assert.equal(users.get(g.id)?.email, "cy@example.com");
+  assert.equal(users.byEmail("cy@example.com")?.id, g.id);
+  users.upsert({ provider: "google", subject: "g3", name: "Cy", email: "new@example.com" });
+  assert.equal(users.byEmail("new@example.com"), undefined);
+  assert.equal(users.byEmail("cy@example.com"), undefined);
+});

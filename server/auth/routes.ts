@@ -24,10 +24,16 @@ export function authFromEnv(env: Record<string, string | undefined>, usersFile =
   return { sessions, users, oauth: createOAuth({ clients, sessions, users, fetch }) };
 }
 
+/** The signed-in user id, if the cookie checks, the account still exists and no password change has ended this session since. */
+export function currentUser(auth: Auth | undefined, cookieHeader: string | undefined): string | undefined {
+  const s = auth?.sessions.read(cookieHeader);
+  return s && auth!.users.get(s.uid) && auth!.users.version(s.uid) === s.sv ? s.uid : undefined;
+}
+
 /** For RouteDeps.signedIn: the signed-in user on a request (a deleted account counts as a guest) and their key per room. */
 export const signedIn = (auth: Auth | undefined) => (req: IncomingMessage) => {
-  const uid = auth?.sessions.userId(req.headers.cookie);
-  if (!auth || !uid || !auth.users.get(uid)) return undefined;
+  const uid = currentUser(auth, req.headers.cookie);
+  if (!auth || !uid) return undefined;
   return { id: uid, key: (roomId: string, participantId: string) => auth.sessions.joinKey(roomId, participantId, uid) };
 };
 
@@ -82,7 +88,7 @@ export function createAuthRoutes(auth: Auth | undefined, rooms: AuthRooms, publi
       return send(res, 302, undefined, { location: r.location, "set-cookie": r.cookies });
     }
     if (path === "/api/auth/logout" && post) return send(res, 204, undefined, { "set-cookie": auth.sessions.clear() });
-    const uid = auth.sessions.userId(req.headers.cookie), user = uid ? auth.users.get(uid) : undefined;
+    const uid = currentUser(auth, req.headers.cookie), user = uid ? auth.users.get(uid) : undefined;
     if (!path.startsWith("/api/me")) return send(res, 404, { error: "not found" });
     if (!uid || !user) return send(res, 401, { error: "not signed in" });
     if (path === "/api/me" && req.method === "GET") return send(res, 200, user);
